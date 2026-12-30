@@ -293,6 +293,26 @@ type HeikoHttp = {
 	request: (request: HttpRequest) -> (HttpResponse?, string?),
 }
 
+type HeikoSchema = {
+	string: (description: (string | { [string]: any })?, opts: { [string]: any }?) -> { [string]: any },
+	integer: (description: (string | { [string]: any })?, opts: { [string]: any }?) -> { [string]: any },
+	number: (description: (string | { [string]: any })?, opts: { [string]: any }?) -> { [string]: any },
+	boolean: (description: (string | { [string]: any })?, opts: { [string]: any }?) -> { [string]: any },
+	enum: (values: { string }, description: string?) -> { [string]: any },
+	array: (items: { [string]: any }, description: (string | { [string]: any })?, opts: { [string]: any }?) -> { [string]: any },
+	object: (properties: { [string]: any }?, required: { string }?, opts: { [string]: any }?) -> { [string]: any },
+	empty: () -> { [string]: any },
+}
+
+type HeikoArgs = {
+	trim: (value: any) -> string,
+	need_string: (tbl: any, key: string, message: string?) -> string,
+	opt_string: (tbl: any, key: string, fallback: string?) -> string?,
+	opt_bool: (tbl: any, key: string, fallback: boolean?) -> boolean,
+	opt_int: (tbl: any, key: string, opts: { min: number?, max: number?, default: number? }?) -> number?,
+	string_list: (value: any, label: string?) -> { string },
+}
+
 type HeikoTime = {
 	SOONEST: number,
 	FURTHEST: number,
@@ -576,6 +596,7 @@ type HeikoUi = {
 	select: (id: string, options: { string }, opts: { label: string?, initial: string?, multi: boolean?, keep: boolean? }?) -> UiPiece,
 	field: (key: string, opts: { kind: ("text" | "number")?, placeholder: string? }?) -> UiPiece,
 	status_line: (text: string, detail: string?) -> { text: string, detail: string? },
+	map: (piece: UiPiece, lift: (action: string, args: { [string]: any }) -> (string, { [string]: any }?)) -> UiPiece,
 	receipt: HeikoUiReceipt,
 	form: HeikoUiForm,
 }
@@ -817,6 +838,8 @@ export type Heiko = {
 	cmd: HeikoCmd,
 	ui: HeikoUi,
 	text: HeikoText,
+	schema: HeikoSchema,
+	args: HeikoArgs,
 	tests: HeikoTests,
 	count: HeikoCount,
 	values: HeikoValues,

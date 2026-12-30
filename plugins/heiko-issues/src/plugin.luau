@@ -178,119 +178,32 @@ end
 -- Why a run with no issue has no move of its own to propose (ADR 0075).
 local NO_ISSUE = "this run works on no issue: name the issue to move by its id"
 
+local schema = heiko.schema
+local steps = require("steps")
+
 local function string_list(desc)
-	return { type = "array", items = { type = "string" }, description = desc }
+	return schema.array(schema.string(), desc)
 end
 
-local PRIORITY = { type = "string", enum = issues.PRIORITIES, description = "P0 drop everything, to P4 some day; P2 by default." }
-local TYPE = { type = "string", enum = { "bug", "feature", "task", "epic", "chore" } }
-local ID = { type = "string", description = "The issue's id, such as is-4e1b." }
+local PRIORITY = schema.enum(issues.PRIORITIES, "P0 drop everything, to P4 some day; P2 by default.")
+local TYPE = schema.enum({ "bug", "feature", "task", "epic", "chore" })
+local ID = schema.string("The issue's id, such as is-4e1b.")
 
 local function object(properties, required)
-	return { type = "object", properties = properties, required = array(required or {}), additionalProperties = false }
+	return schema.object(properties, required, { closed = true, required = array(required or {}) })
 end
 
 -- Codemode can pass an owner-local issue directly to agent_change.
 -- The full record and a brief share these fields. Extra detail varies by view.
-local ISSUE = {
-	type = "object",
-	properties = { id = ID, title = { type = "string" }, column = { type = "string" } },
-	required = array({ "id", "title", "column" }),
-}
-local LIST = { type = "array", items = ISSUE }
+local ISSUE = schema.object({ id = ID, title = schema.string(), column = schema.string() }, { "id", "title", "column" })
+local LIST = schema.array(ISSUE)
 
--- A change's step: the issue's title, what the call did, and an undo.
-local function change_step(input)
-	local result = input.result
-	return {
-		subject = result.issue and result.issue.title or result.line,
-		receipt = { ui.receipt.measure(result.line or "") },
-		action = result.undo and ui.button("undo", "undo", result.undo, "ghost", nil, "small") or nil,
-	}
-end
-
--- The run's note of the issue `id`, if it has one. A run's notes
--- (`model.notes`, oldest first) are the issues it filed, each with what
--- the run did to it since and the calls that did it: each call a step
--- in the chat with the issue's id, the last with the undo.
-local function note_of(model, id)
-	for _, note in ipairs(model.notes or {}) do
-		if note.id == id then
-			return note
-		end
-	end
-	return nil
-end
-
--- Folds the call going on into the note of `issue`, when the run has
--- one: `said` joins what happened to it, and `undo` is what its undo
--- now undoes. Gives the note.
-local function fold(model, env, issue, said, undo)
-	local note = note_of(model, issue.id)
-	if not note then
-		return nil
-	end
-	note.title = issue.title
-	if said and note.said[#note.said] ~= said then
-		table.insert(note.said, said)
-	end
-	if undo then
-		note.undo = undo
-	end
-	table.insert(note.calls, env.run.call)
-	return note
-end
-
--- How the calls about a noted issue draw (ADR 0060): each a step whose
--- receipt is the issue's id, `undone` after it on the last once undone,
--- and the undo at the end of the last one's line.
-local function note_calls(note, calls)
-	local undone = note.said[#note.said] == "undone"
-	for at, call in ipairs(note.calls) do
-		local last = at == #note.calls
-		calls[call] = {
-			receipt = { ui.receipt.measure((last and undone) and (note.id .. " · undone") or note.id) },
-			-- Only the last call keeps an undo.
-			action = (last and note.undo) and ui.button("undo", "undo", note.undo, "ghost", nil, "small") or false,
-		}
-	end
-end
-
--- How the run's calls draw where issues has something to say: the calls
--- about an issue the run filed as steps with its id ([note_calls]).
-local function folded(model)
-	local calls = nil
-	for _, note in ipairs(model.notes or {}) do
-		calls = calls or {}
-		note_calls(note, calls)
-	end
-	return calls
-end
-
--- A read's step: how many issues it found, and them.
-local function read_step(input)
-	local result = input.result
-	local found = result.issues or result.ready or result.blocked or {}
-	if result.issue and not result.line then
-		found = { result.issue }
-	end
-	if #found == 0 then
-		return { receipt = { ui.receipt.measure("no issues") } }
-	end
-	local rows = {}
-	for _, issue in ipairs(found) do
-		table.insert(rows, { issue.id, issue.priority or "", issue.title, graph.TITLES[issue.column] or "" })
-	end
-	return {
-		receipt = { ui.receipt.count(#found, "issue") },
-		body = ui.form.tree(ui.table({ "Id", "P", "Title", "Column" }, rows), { folds = true }),
-	}
-end
-
--- `text` as a move's title: on one line, cut short.
-local function headline(text)
-	return heiko.text.cut(heiko.text.one_line(text), 120)
-end
+local change_step = steps.change_step
+local note_of = steps.note_of
+local fold = steps.fold
+local folded = steps.folded
+local read_step = steps.read_step
+local headline = steps.headline
 
 -- `names` as a sentence lists them: "a", "a and b", "a, b and c".
 

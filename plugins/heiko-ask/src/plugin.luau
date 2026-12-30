@@ -14,6 +14,7 @@
 -- actions below, and the last answer, or Send, gives the call its
 -- answers (`heiko.cmd.answer`).
 local heiko = require("heiko")
+local schema = heiko.schema
 local ui = heiko.ui
 local ask = require("ask")
 local panel = require("panel")
@@ -26,63 +27,31 @@ Each question has a short header (at most 12 characters, shown beside its answer
 The result gives each question's answer and any note the person added to it, or says they declined.]]
 
 -- The JSON Schema of what the model sends: the limits `ask.check` holds.
-local PARAMETERS = {
-	type = "object",
-	description = "What the agent asks.",
-	required = { "questions" },
-	properties = {
-		questions = {
-			description = "One to four questions, asked together.",
-			type = "array",
-			minItems = 1,
-			maxItems = ask.MAX_QUESTIONS,
-			items = {
-				description = "One question.",
-				type = "object",
-				required = { "question", "header", "options" },
-				properties = {
-					question = {
-						description = "The whole question, ending in a question mark.",
-						type = "string",
-					},
-					header = {
-						description = 'A word or two that names it beside its answer, at most 12 characters: "Auth method".',
-						type = "string",
-						minLength = 1,
-						maxLength = ask.MAX_HEADER,
-					},
-					options = {
-						description = 'Two to four choices. The person can always write their own answer instead, so do not offer an "Other". Put a recommended choice first and end its label with "(Recommended)".',
-						type = "array",
-						minItems = ask.MIN_CHOICES,
-						maxItems = ask.MAX_CHOICES,
-						items = {
-							description = "One choice.",
-							type = "object",
-							required = { "label", "description" },
-							properties = {
-								label = { description = "One to five words.", type = "string" },
-								description = {
-									description = "What picking it means, or what follows from it.",
-									type = "string",
-								},
-								preview = {
-									description = "Something to look at while the choice is in focus: a code snippet, a mockup, a diagram. Markdown, shown in a monospace box. Only for questions where one choice is picked.",
-									type = "string",
-								},
-							},
-						},
-					},
-					multi_select = {
-						description = "Whether several choices can be picked.",
-						type = "boolean",
-						default = false,
-					},
-				},
-			},
-		},
-	},
-}
+local PARAMETERS = schema.object({
+	questions = schema.array(
+		schema.object({
+			question = schema.string("The whole question, ending in a question mark."),
+			header = schema.string(
+				'A word or two that names it beside its answer, at most 12 characters: "Auth method".',
+				{ minLength = 1, maxLength = ask.MAX_HEADER }
+			),
+			options = schema.array(
+				schema.object({
+					label = schema.string("One to five words."),
+					description = schema.string("What picking it means, or what follows from it."),
+					preview = schema.string(
+						"Something to look at while the choice is in focus: a code snippet, a mockup, a diagram. Markdown, shown in a monospace box. Only for questions where one choice is picked."
+					),
+				}, { "label", "description" }, { description = "One choice." }),
+				'Two to four choices. The person can always write their own answer instead, so do not offer an "Other". Put a recommended choice first and end its label with "(Recommended)".',
+				{ minItems = ask.MIN_CHOICES, maxItems = ask.MAX_CHOICES }
+			),
+			multi_select = schema.boolean("Whether several choices can be picked.", { default = false }),
+		}, { "question", "header", "options" }, { description = "One question." }),
+		"One to four questions, asked together.",
+		{ minItems = 1, maxItems = ask.MAX_QUESTIONS }
+	),
+}, { "questions" }, { description = "What the agent asks." })
 
 -- Before anything moved the keys: the ask takes them as it first
 -- appears.

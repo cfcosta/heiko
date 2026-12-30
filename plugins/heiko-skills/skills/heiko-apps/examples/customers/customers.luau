@@ -1,13 +1,11 @@
-local ui = require("heiko").ui
+local heiko = require("heiko")
+local ui = heiko.ui
+local trim = heiko.args.trim
 
 -- One customer record shared by all three pages. Stable keys survive
 -- reordering and removing another customer.
 local customers = {}
 customers.stages = { "Lead", "In talks", "Proposal", "Won" }
-
-local function trim(text)
-	return string.match(text, "^%s*(.-)%s*$")
-end
 
 local function amount(text)
 	local raw = trim(text)

@@ -1,11 +1,7 @@
-local ui = require("heiko").ui
-
-local function trim(value)
-	if type(value) ~= "string" then
-		return ""
-	end
-	return (value:gsub("^%s+", ""):gsub("%s+$", ""))
-end
+local heiko = require("heiko")
+local ui = heiko.ui
+local args_util = heiko.args
+local trim = args_util.trim
 
 local function format_tokens(n)
 	n = tonumber(n) or 0

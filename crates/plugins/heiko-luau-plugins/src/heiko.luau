@@ -1837,6 +1837,9 @@ load_module("heiko_actor")(heiko, { tool_text = tool_text })
 -- `heiko.time`, `heiko.compaction`, and `heiko.tests`.
 local STD_PARTS: { string } = table.freeze({
 	"text",
+	"schema",
+	"args",
+	"ui",
 	"count",
 	"values",
 	"store",

@@ -21,21 +21,15 @@ local context = require("./context")
 local entries = require("./entries")
 local memory = require("./memory")
 local render = require("./render")
+local tools = require("./tools")
 local tree = require("./tree")
 local ui_notes = require("./ui_notes")
 local ui_settings = require("./ui_settings")
+local schema = heiko.schema
 local ui: any = heiko.ui
 
-type MemoryEnv = {
-	settings: { [string]: any },
-	run: memory.Run?,
-	owner: {
-		id: string,
-		name: string?,
-	}?,
-	models: { any }?,
-	now: any,
-}
+type MemoryEnv = tools.MemoryEnv
+type DistillRequest = tools.DistillRequest
 
 type GivenState = {
 	brief: string?,
@@ -51,17 +45,6 @@ type PluginModel = {
 	turn_since: number?,
 	given: GivenState?,
 	notes: number?,
-}
-
-type DistillRequest = {
-	has_person: boolean,
-	saved: { ui_notes.Saved },
-	by: string,
-}
-
-type StepInput = {
-	call: { [string]: any },
-	result: { [string]: any }?,
 }
 
 type BeforeRequest = {
@@ -92,248 +75,16 @@ type RunEndEvent = {
 
 local MAX_ROUNDS = 4
 local EDITS: { string } = { "edit", "write" }
-local USER: string = memory.USER
 
 local TOOLS: { string } = { "memory_context", "memory_note", "memory_zoom", "memory_recall", "memory_forget" }
-local DISTILL_TOOLS: { string } = { "memory_recall", "memory_zoom", "memory_note" }
 
 local now_ms = heiko.now_ms
-local without_nulls = heiko.values.strip_nulls
+local personal = tools.personal
 
 local function log(model: PluginModel, entry: ui_notes.MarkEntry): ()
-	local entries: { ui_notes.MarkEntry } = model.log or {}
-	model.log = entries
-	table.insert(entries, entry)
-end
-
-local function need_string(args: { [string]: any }, key: string): string
-	local value = args[key]
-	if type(value) ~= "string" then
-		error(`missing field \`{key}\``, 0)
-	end
-	return value
-end
-
-
-local function parse_supersedes(raw: unknown, want_user_scope: boolean): number?
-	if raw == nil then
-		return nil
-	end
-	if type(raw) == "number" then
-		if raw < 0 or raw ~= math.floor(raw) then
-			error("`supersedes` must be a non-negative integer memory id", 0)
-		end
-		return raw
-	end
-	if type(raw) ~= "string" then
-		error("`supersedes` must be a memory id such as `12` or `#12`", 0)
-	end
-	local s: string = tree.strip_hash(heiko.text.trim(raw))
-	if s == "" then
-		return nil
-	end
-	if heiko.text.starts_with(s, USER) then
-		if not want_user_scope then
-			error(`cannot supersede \`{USER}\` memory from owner scope; pass \`scope = "user"\``, 0)
-		end
-		s = string.sub(s, #USER + 1)
-	end
-	local id = string.match(s, "^(%d+)$")
-	if id == nil then
-		error(string.format("%q is not a single memory id to supersede (pass an integer id like `12`)", tostring(raw)), 0)
-	end
-	return tonumber(id)
-end
-
--- Tracks writes performed inside a plugin-owned `distill` coroutine so
--- `rewritten` and `run_end` can record transcript `"Saved"` marks.
-local requests: { [thread]: DistillRequest } = setmetatable({}, { __mode = "k" }) :: any
-
-local function tool(
-	call: (args: { [string]: any }, env: MemoryEnv) -> (string, { [string]: any })
-): (args: { [string]: any }?, _model: PluginModel, env: MemoryEnv) -> any
-	return function(args: { [string]: any }?, _model: PluginModel, env: MemoryEnv): any
-		local answer, details = call(without_nulls(args or {}), env)
-		return heiko.reply(answer, details)
-	end
-end
-
-local function personal(env: MemoryEnv): boolean
-	return env.owner ~= nil and (env.owner.id == "personal" or env.owner.name == "ceo")
-end
-
-local function writable(env: MemoryEnv, id: string, requested: unknown): (memory.Scope, string)
-	local scopes = memory.scopes(env)
-	local scope, target, err = memory.resolve(scopes, id, requested)
-	if scope == nil or target == nil then
-		error(err, 0)
-	end
-	if scope == scopes.user then
-		local request = requests[coroutine.running()]
-		if not personal(env) or (request ~= nil and not request.has_person) then
-			error("Shared preferences are read-only here. Use owner scope for workspace notes.", 0)
-		end
-	end
-	return scope, target
-end
-
-local function note_call(args: { [string]: any }, env: MemoryEnv): (string, { [string]: any })
-	local request = requests[coroutine.running()]
-	local text = need_string(args, "text")
-	local scope = writable(env, "", args.scope)
-	local supersedes = parse_supersedes(args.supersedes, scope.prefix == USER)
-	local at_ms: number = now_ms(env)
-	local date_str: string = memory.date_of(env, at_ms)
-	local by = if request ~= nil then request.by else "agent"
-	local written, why = scope:note({
-		text = text,
-		detail = args.detail,
-		files = args.files,
-		supersedes = supersedes,
-		source = {
-			by = by,
-			run = if env.run ~= nil then env.run.id else nil,
-			model = if env.run ~= nil then env.run.model else nil,
-		},
-	}, at_ms, date_str)
-	if written == nil then
-		error(why, 0)
-	end
-	local headline = if written.redacted == 0 then written.text else nil
-	if request then
-		table.insert(request.saved, { id = written.qualified_id, text = headline })
-	end
-	return render.render_noted(written),
-		{
-			id = written.qualified_id,
-			prefix = written.prefix,
-			text = headline,
-			detail = if written.redacted == 0 then written.detail else nil,
-			files = written.files,
-			supersedes = written.supersedes,
-			redacted = written.redacted,
-		}
-end
-
-local function zoom_call(args: { [string]: any }, env: MemoryEnv): (string, { [string]: any })
-	local raw_id = need_string(args, "id")
-	local scope, target, err = memory.resolve(memory.scopes(env), raw_id, args.scope)
-	if scope == nil then
-		error(err, 0)
-	end
-	local zoomed, zoom_err = scope:zoom(target)
-	if zoomed == nil then
-		error(zoom_err, 0)
-	end
-	return zoomed.text,
-		{
-			id = zoomed.id,
-			kind = zoomed.kind,
-			text = zoomed.text,
-		}
-end
-
-local function recall_call(args: { [string]: any }, env: MemoryEnv): (string, { [string]: any })
-	local query = need_string(args, "query")
-	local page = memory.recall(memory.scopes(env), query, {
-		regex = args.regex,
-		limit = args.limit,
-		scope = args.scope,
-	})
-	local ids: { string } = array({})
-	local texts: { string } = array({})
-	for _, hit in page.hits do
-		table.insert(ids, `#{hit.id}`)
-		table.insert(texts, `#{hit.id} {hit.entry.text}`)
-	end
-	return render.render_hits(page),
-		{
-			ids = ids,
-			texts = texts,
-			total = page.total,
-			has_more = page.total > #page.hits,
-			regex = args.regex == true,
-		}
-end
-
-local function forget_call(args: { [string]: any }, env: MemoryEnv): (string, { [string]: any })
-	local raw_id = need_string(args, "id")
-	local scope, target = writable(env, raw_id, args.scope)
-	local dropped, forget_err = scope:forget(target)
-	if dropped == nil then
-		error(forget_err, 0)
-	end
-	local names: { string } = array({})
-	for _, b in dropped do
-		table.insert(names, `#{scope.prefix}{tree.format_id(b[1], b[2])}`)
-	end
-	local first = names[1] or `#{scope.prefix}{target}`
-	return string.format(
-		"Dropped %s (%s); raw memories remain intact and will re-compress in the background.",
-		heiko.count.plural(#names, "summary block", "summary blocks"),
-		table.concat(names, ", ")
-	),
-		{
-			id = string.sub(first, 2),
-			dropped = #names,
-			blocks = names,
-		}
-end
-
-local function lines_of(text: string?): number
-	local _, breaks = string.gsub(text or "", "\n", "")
-	return breaks + 1
-end
-
-local steps = {}
-
-function steps.memory_note(input: StepInput): { [string]: any }
-	local written: { [string]: any } = input.result or {}
-	local id_stamp = `#{tostring(written.id or "?")}`
-	if written.supersedes ~= nil then
-		id_stamp ..= ` · supersedes #{tostring(written.prefix or "")}{tostring(written.supersedes)}`
-	end
-	if (written.redacted or 0) > 0 then
-		return {
-			subject = `#{tostring(written.id or "?")}`,
-			receipt = { ui.receipt.stamp(`{id_stamp} · redacted`, "warn") },
-		}
-	end
-	return {
-		subject = written.text or `#{tostring(written.id or "?")}`,
-		receipt = { ui.receipt.stamp(id_stamp) },
-		body = if written.detail then ui.form.code("markdown", written.detail) else nil,
-	}
-end
-
-function steps.memory_zoom(input: StepInput): { [string]: any }
-	local zoomed: { [string]: any } = input.result or {}
-	local text: string = zoomed.text or ""
-	return {
-		subject = `#{tostring(zoomed.id or input.call.id or "?")}`,
-		receipt = { ui.receipt.count(lines_of(text), "line") },
-		body = ui.form.code("markdown", text),
-	}
-end
-
-function steps.memory_recall(input: StepInput): { [string]: any }
-	local found: { [string]: any } = input.result or {}
-	local texts: { string } = found.texts or {}
-	return {
-		subject = input.call.query,
-		receipt = { ui.receipt.count(#texts, "memory") },
-		body = if #texts > 0 then ui.form.names(texts, "memory") else nil,
-	}
-end
-
-function steps.memory_forget(input: StepInput): { [string]: any }
-	local res: { [string]: any } = input.result or {}
-	local blocks: { string } = res.blocks or {}
-	return {
-		subject = `#{tostring(res.id or input.call.id or "?")}`,
-		receipt = { ui.receipt.count(res.dropped or #blocks, "block") },
-		body = if #blocks > 0 then ui.form.names(blocks, "block") else nil,
-	}
+	local items: { ui_notes.MarkEntry } = model.log or {}
+	model.log = items
+	table.insert(items, entry)
 end
 
 local function head_of(messages: { any }): string
@@ -350,17 +101,15 @@ local function distill(model: PluginModel, env: MemoryEnv, messages: { any }, pr
 	if not personal(env) or not request.has_person then
 		prompt ..= "\nShared preferences are read-only here. Write only to owner scope."
 	end
-	requests[coroutine.running()] = request
 	local answer = heiko.infer({
 		task = `<conversation>\n{transcript}\n</conversation>`,
 		context = json.null,
 		instructions = prompt,
-		tools = DISTILL_TOOLS,
+		tools = tools.distill_tools(request),
 		wait_for = { "memory_recall", "memory_zoom" },
 		rounds = MAX_ROUNDS,
 		effort = "low",
 	})
-	requests[coroutine.running()] = nil
 	local saved = request.saved
 	if #saved > 0 then
 		log(model, { kind = "saved", notes = saved })
@@ -397,17 +146,13 @@ local plugin = heiko.plugin({
 		transcript = true,
 	},
 	settings = {
-		schema = {
-			type = "object",
-			properties = {
-				after_each_run = { type = "boolean" },
-				wake_lines = {
-					type = "integer",
-					minimum = tree.MIN_WAKE_LINES,
-					maximum = tree.MAX_WAKE_LINES,
-				},
-			},
-		},
+		schema = schema.object({
+			after_each_run = schema.boolean(),
+			wake_lines = schema.integer(nil, {
+				minimum = tree.MIN_WAKE_LINES,
+				maximum = tree.MAX_WAKE_LINES,
+			}),
+		}),
 		default = {
 			after_each_run = false,
 			wake_lines = tree.OWNER_WAKE_LINES,
@@ -416,131 +161,7 @@ local plugin = heiko.plugin({
 			return ui_settings.pane(settings)
 		end,
 	},
-	tools = {
-		memory_context = {
-			audience = "agent",
-			kind = "change",
-			description = "Read a named agent's private memory/context.md with {}. New sessions load these facts and resumed sessions receive changes. To replace them, pass previous (the exact text you read) and text (up to 4096 UTF-8 bytes, empty to clear). Keep unrelated facts. Use memory_note for chronological findings.",
-			parameters = {
-				type = "object",
-				properties = { previous = { type = "string" }, text = { type = "string" } },
-				additionalProperties = false,
-			},
-			output_schema = {
-				type = "object",
-				properties = { text = { type = "string" }, redacted = { type = "integer" } },
-				required = { "text" },
-			},
-			call = tool(context.call),
-		},
-		memory_note = {
-			kind = "change",
-			description = "Append one durable, non-obvious finding to chronological memory for future runs: an architectural decision and why, a hidden repository invariant, a non-default build/test command, a gotcha (symptom, cause, fix, and failed attempts not to repeat), or a lasting preference the user explicitly asked to keep. Keep `text` to one dense line (at most 280 UTF-8 bytes) so it fits the wake timeline; put exact commands, flags, versions, error strings, or multi-step details in `detail`, and tracked repository paths in `files`. If this finding replaces an outdated memory `#k`, pass `supersedes = k`. Never record task progress, TODOs, plans, git history, or facts trivially visible from `ls` or manifest files.",
-			parameters = {
-				type = "object",
-				properties = {
-					text = {
-						type = "string",
-						description = "One-line durable claim (at most 280 UTF-8 bytes, no line breaks)",
-					},
-					detail = {
-						type = "string",
-						description = "Optional full prose Markdown (exact commands, flags, versions, error strings, or attempts) shown when zoomed",
-					},
-					files = {
-						type = "array",
-						items = { type = "string" },
-						description = "Paths in the current checkout that this note depends on. Edits or commits in that repository flag it as potentially stale. Omit when no checkout is open.",
-					},
-					supersedes = {
-						type = { "integer", "string" },
-						description = "Optional existing memory id (such as 12 or \"#12\" or \"user:3\") that this newer finding replaces",
-					},
-					scope = {
-						type = "string",
-						description = "owner for this workspace (default) or user for lasting shared preferences (writable by the lead agent)",
-					},
-				},
-				required = { "text" },
-			},
-			call = tool(note_call),
-			subject = "text",
-			step = steps.memory_note,
-		},
-		memory_zoom = {
-			kind = "look",
-			description = "Drill one level deeper into a summary block (`\"16-31\"` -> its two child halves `#16-23` and `#24-31`, down to raw memory lines) or open a single memory (`\"42\"` or `\"user:3\"`) to read its full Markdown `detail`, provenance, supersession links, staleness notice, and tracked files.",
-			parameters = {
-				type = "object",
-				properties = {
-					id = {
-						type = "string",
-						description = "Block range (like \"16-31\" or \"#16-31\") or single memory id (like \"42\" or \"user:3\") copied from wake or recall",
-					},
-					scope = {
-						type = "string",
-						description = "Optional scope: owner (default) or user (inferred automatically when `id` starts with `user:`)",
-					},
-				},
-				required = { "id" },
-			},
-			call = tool(zoom_call),
-			subject = "id",
-			step = steps.memory_zoom,
-		},
-		memory_recall = {
-			kind = "search",
-			description = "Search every raw memory headline, detail, and tracked file path across this workspace and user preferences (BM25 full-text search by default, or case-insensitive regular expression when `regex` is true). Use this whenever looking for a specific identifier, flag, path, or error string that may be compressed inside an older `#a-b` wake block.",
-			parameters = {
-				type = "object",
-				properties = {
-					query = {
-						type = "string",
-						description = "Words, identifiers, paths, error text, or regular expression (when `regex` is true) to search for",
-					},
-					regex = {
-						type = "boolean",
-						description = "When true, match `query` as a case-insensitive regular expression across all raw memories",
-					},
-					limit = {
-						type = "integer",
-						minimum = 1,
-						maximum = 50,
-						description = "Maximum matches to return (default 12, at most 50)",
-					},
-					scope = {
-						type = "string",
-						description = "Optional filter: owner or user (searches both by default)",
-					},
-				},
-				required = { "query" },
-			},
-			call = tool(recall_call),
-			subject = "query",
-			step = steps.memory_recall,
-		},
-		memory_forget = {
-			kind = "change",
-			description = "Invalidate a compressed summary block (`\"16-31\"` or `\"user:0-7\"`) and any larger ancestor summaries built from it when zooming reveals the summary dropped an important detail. Raw memories are never deleted; background compression rebuilds the dropped summaries cleanly.",
-			parameters = {
-				type = "object",
-				properties = {
-					id = {
-						type = "string",
-						description = "Aligned power-of-two block range (such as \"16-31\" or \"user:0-7\") to rebuild",
-					},
-					scope = {
-						type = "string",
-						description = "Optional scope: owner (default) or user (writable by the lead agent)",
-					},
-				},
-				required = { "id" },
-			},
-			call = tool(forget_call),
-			subject = "id",
-			step = steps.memory_forget,
-		},
-	},
+	tools = tools.declarations,
 
 	start = function(_: any, state: PluginModel, env: MemoryEnv): any?
 		local scopes = memory.scopes(env)
