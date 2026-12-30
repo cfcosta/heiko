@@ -463,6 +463,7 @@ export type HeikoCmd = {
 		ask: (args: { question: string, choices: { string }? }) -> Command,
 		waiting: (args: {}) -> Command,
 		peers: (args: {}) -> Command,
+		create: (args: { name: string, purpose: string }) -> Command,
 		repositories: (args: {}) -> Command,
 		request_repository: (args: { repo: string }) -> Command,
 		github: (args: { repo: string, kind: "issue" | "pull", number: number }) -> Command,

@@ -31,8 +31,35 @@ return tools.app_publish(saved.revision)
 
 Saving leaves the live app running. For unchanged files use draft.revision directly. Record edits leave your source revision intact. If the draft or installed code changes, read again, merge your edits, save and retest.
 
-Every module must return a function or a table. Each file is Luau. Paths are relative to apps/<id>/. Put the entry in app.luau, sibling modules in <name>.luau and tests in tests/<suite>.luau. For a multi-page app keep app.luau as the entry that composes pages and routes actions. By default give each page its own module named after it. For example, apps/customers/ holds app.luau, customers.luau, pipeline.luau, follow-ups.luau and tests/. Load follow-ups.luau with require("follow-ups"). No filesystem, network, secrets or agent commands are available to the app. Every evaluation starts fresh. Return JSON tables and use array({}) for empty lists.
+Every module must return a function or a table. Each file is Luau. Paths are relative to apps/<id>/. Put the entry in app.luau, sibling modules in <name>.luau and tests in tests/<suite>.luau. For a multi-page app keep app.luau as the entry that composes pages and routes actions. By default give each page its own module named after it. For example, apps/customers/ holds app.luau, customers.luau, pipeline.luau, follow-ups.luau and tests/. Load follow-ups.luau with require("follow-ups"). No filesystem, raw shell, or secret store access is available to the app. Every evaluation starts fresh. Return JSON tables and use array({}) for empty lists.
 Export init(ctx), view(data, ctx) and update(data, action, args, fields, ctx). ctx.today is the host's local date as YYYY-MM-DD. Put daily = true next to title and pages for a view that changes with the date. The host will render it again at local midnight or after a restart without waking you.
+
+Live harness reads: put reads = { ... } next to title and pages to subscribe to live host state, injected automatically into ctx on every view and update call without waking the agent. Supported read sources:
+- "agents": ctx.agents array of {name, purpose, status, paused, error, used_today, daily_cap, grant_tokens, queued, last_at, last_line, model, effort, triggers, notices_count, scheduled_count, apps_count}
+- "notices": ctx.notices array of {agent, id, at, kind, text, choices?, repo?}
+- "schedules": ctx.schedules array of {agent, id, name, action, label, next, next_local, note}
+- "handoffs": ctx.handoffs array of {sender, recipient, title, delivery}
+- "issues": ctx.issues array of {owner, id, title, status, priority, kind, labels, updated}
+- "memory": ctx.memory array of {owner, notes, edited}
+- "mcp": ctx.mcp array of {name, state, tools, resources, error?}
+- "models": ctx.models table {default, available}
+- "repos": ctx.repos array of {agent, repositories, github}
+Always guard live fields with `ctx.agents or {}` so tests running without live host data work cleanly.
+
+Live harness actions (effects): update(data, action, args, fields, ctx) may return a second value — an array of up to 8 validated host effects: `return data, { { effect = "pause", agent = "writer" } }`. Effects execute atomically before data is saved; if any effect fails, the app rolls back and shows the error banner. Supported effects:
+- {effect = "say", agent, text} — send a message to an agent's chat
+- {effect = "pause", agent} / {effect = "resume", agent} — pause or resume an agent
+- {effect = "command", agent, command, args?} — invoke an agent's declared /command
+- {effect = "create_agent", name, purpose} — hire a new agent
+- {effect = "configure_agent", agent, model?, effort?, daily_cap?} — update agent settings
+- {effect = "allow_more", agent} — extend an agent's daily token allowance
+- {effect = "answer_notice", agent, notice, answer} / {effect = "dismiss_notice", agent, notice} — answer or dismiss a notice
+- {effect = "schedule", agent, plan} / {effect = "unschedule", agent, name} — manage agent schedules
+- {effect = "notify", text} — post a notice from the app's owning agent
+- {effect = "handoff", to, key, brief} — send a handoff to a teammate
+- {effect = "issue_create", owner?, title, description?, criteria?} / {effect = "issue_update", owner?, issue, status} — create or triage local issues
+- {effect = "memory_note", owner?, text} — record a memory note
+- {effect = "mcp_call", tool, args?} — call an enabled MCP tool available to the owning agent
 Start with an empty collection in init. Enter real records through the published app’s actions. Keep source and tests free of private records because a handoff shares those files. Updates and reverts reuse existing data. Provide defaults for missing fields and preserve unfamiliar fields when saving edits.
 For an empty notes folder, set draft.files to tools.app_guide({}).example.files to start with a tested notebook.
 

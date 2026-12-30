@@ -15,7 +15,10 @@ use heiko_ui_plugin::{
 use serde_json::Value;
 
 use super::{Registry, WeakRegistry};
-use crate::{names::ISSUES, runtime::Hook};
+use crate::{
+    names::{ISSUES, MEMORY},
+    runtime::Hook,
+};
 
 impl Registry {
     pub fn tracker(&self) -> Arc<dyn Tracker> {
@@ -24,23 +27,24 @@ impl Registry {
 }
 
 impl WeakRegistry {
-    async fn issue_hook(
+    async fn plugin_hook(
         &self,
+        plugin_name: &str,
         owner: &OwnerId,
         hook: Hook,
         input: Value,
     ) -> anyhow::Result<Value> {
         let host = self
             .upgrade()
-            .ok_or_else(|| anyhow::anyhow!("Tracker has closed"))?;
-        let tracker = host
-            .plugin(ISSUES, (*owner).into())
+            .ok_or_else(|| anyhow::anyhow!("Plugin host has closed"))?;
+        let plugin = host
+            .plugin(plugin_name, (*owner).into())
             .filter(|active| hook.declared_in(&active.loaded.declaration))
             .ok_or_else(|| {
-                anyhow::anyhow!("Local issue tracker is unavailable")
+                anyhow::anyhow!("Plugin '{plugin_name}' is unavailable")
             })?;
         let result =
-            host.call_owner_hook(&tracker, *owner, &hook, input).await?;
+            host.call_owner_hook(&plugin, *owner, &hook, input).await?;
         if !matches!(hook, Hook::OwnerData | Hook::WorkIssue)
             && !matches!(
                 (&hook, &result),
@@ -50,6 +54,15 @@ impl WeakRegistry {
             host.invalidate_views();
         }
         Ok(result)
+    }
+
+    async fn issue_hook(
+        &self,
+        owner: &OwnerId,
+        hook: Hook,
+        input: Value,
+    ) -> anyhow::Result<Value> {
+        self.plugin_hook(ISSUES, owner, hook, input).await
     }
 }
 
@@ -140,6 +153,90 @@ impl Tracker for WeakRegistry {
                 )
                 .await?;
             Ok(serde_json::from_value(result)?)
+        })
+    }
+
+    fn list<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+    ) -> HostFuture<'a, anyhow::Result<Vec<IssueHead>>> {
+        Box::pin(async move {
+            let data =
+                self.issue_hook(owner, Hook::OwnerData, Value::Null).await?;
+            let book =
+                crate::issue_book::parse(&data["issues"]).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Local tracker returned an invalid issue book"
+                    )
+                })?;
+            Ok(book.issues)
+        })
+    }
+
+    fn create_issue<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        title: &'a str,
+        description: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            self.issue_hook(
+                owner,
+                Hook::Action("save".to_owned()),
+                serde_json::json!({
+                    "title": title,
+                    "description": description,
+                }),
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn triage_issue<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        issue: &'a IssueId,
+        status: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            self.issue_hook(
+                owner,
+                Hook::Action("triage".to_owned()),
+                serde_json::json!({
+                    "issue": issue,
+                    "to": status,
+                }),
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn memory_summary<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+    ) -> HostFuture<'a, anyhow::Result<Value>> {
+        Box::pin(async move {
+            self.plugin_hook(MEMORY, owner, Hook::OwnerData, Value::Null)
+                .await
+        })
+    }
+
+    fn memory_note<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        text: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            self.plugin_hook(
+                MEMORY,
+                owner,
+                Hook::Action("remember".to_owned()),
+                serde_json::json!({ "text": text }),
+            )
+            .await?;
+            Ok(())
         })
     }
 }

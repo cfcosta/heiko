@@ -697,6 +697,22 @@ local plugin = heiko.plugin({
 	},
 
 	actions = {
+		remember = function(args: { text: unknown }, _model: PluginModel, env: MemoryEnv): nil
+			if type(args.text) ~= "string" or args.text == "" then
+				error("Enter a memory note", 0)
+			end
+			local scope = assert(memory.scopes(env).owner)
+			local at_ms: number = now_ms(env)
+			local date_str: string = memory.date_of(env, at_ms)
+			local written, why = scope:note({
+				text = args.text,
+				source = { by = "app" },
+			}, at_ms, date_str)
+			if written == nil then
+				error(why, 0)
+			end
+			return nil
+		end,
 		forget = function(args: { id: unknown, scope: string? }, _model: PluginModel, env: MemoryEnv): nil
 			if type(args.id) ~= "string" or args.id == "" then
 				return nil

@@ -116,6 +116,13 @@ pub trait Env: Send + Sync {
     ) -> HostFuture<'_, Option<std::collections::BTreeSet<String>>> {
         Box::pin(std::future::ready(None))
     }
+
+    /// Live status snapshots of configured MCP servers on the host.
+    fn mcp_server_statuses(
+        &self,
+    ) -> HostFuture<'_, Vec<heiko_ui_plugin::McpServerStatus>> {
+        Box::pin(std::future::ready(Vec::new()))
+    }
 }
 
 /// The host's [`Env`], over what it gives every plugin.
@@ -281,6 +288,17 @@ impl Env for HostEnv {
             match self.cx.outside_resources() {
                 Some(resources) => resources.servers().await,
                 None => None,
+            }
+        })
+    }
+
+    fn mcp_server_statuses(
+        &self,
+    ) -> HostFuture<'_, Vec<heiko_ui_plugin::McpServerStatus>> {
+        Box::pin(async move {
+            match self.cx.outside_resources() {
+                Some(resources) => resources.server_statuses().await,
+                None => Vec::new(),
             }
         })
     }

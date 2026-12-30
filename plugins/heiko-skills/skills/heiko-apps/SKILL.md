@@ -37,8 +37,19 @@ Paths in `files` are relative to `apps/<id>/`. Reserve `agent.luau` for the work
 The host starts fresh Luau for every call. Keep records in the returned data. All pages see the same records.
 
 - `init(ctx)` creates an empty workspace on first install. Use `array({})` for an empty list. Enter real records through the published app’s actions. Keep real records out of source and tests because a handoff shares those files.
-- `view(data, ctx)` returns a title and pages. Each page has a title and a body built with `require("heiko").ui`. Put `daily = true` on the view when the result depends on `ctx.today`, the local date in YYYY-MM-DD format.
-- `update(data, action, args, fields, ctx)` handles one button. Return the new data. Give records stable ids. Parse the entire edit before changing any fields. Apply only the fields the form owns. Use `error("Enter a valid date", 0)` for a problem the person can fix.
+- `view(data, ctx)` returns a title, pages, and optional `reads` list. Each page has a title and a body built with `require("heiko").ui`. Put `daily = true` on the view when the result depends on `ctx.today`, the local date in YYYY-MM-DD format.
+- `update(data, action, args, fields, ctx)` handles one button. Return `data`, or `data, effects` (up to 8 host effects). Give records stable ids. Parse the entire edit before changing any fields. Apply only the fields the form owns. Use `error("Enter a valid date", 0)` for a problem the person can fix.
+
+## Live harness data and actions
+
+Apps do not have to be static CRUD tables. When the person asks for a dashboard, control center, or workflow tool that observes or controls the team, declare `reads` on the view and return `effects` from `update`:
+
+- **Declarative `reads`:** Set `reads = { "agents", "notices", "schedules", "handoffs", "issues", "memory", "mcp", "models", "repos" }` (include only the slices the app needs) alongside `title` and `pages`. The host re-renders the view automatically whenever subscribed state changes and injects each slice into `ctx` (`ctx.agents`, `ctx.notices`, `ctx.schedules`, `ctx.handoffs`, `ctx.issues`, `ctx.memory`, `ctx.mcp`, `ctx.models`, `ctx.repos`). Always default missing slices with `ctx.agents or {}` so unit tests run cleanly without live data.
+- **Pure `effects`:** Return a second value from `update(data, action, args, fields, ctx)` — an array of up to 8 validated effect tables:
+  - Agent control: `say`, `pause`, `resume`, `command`, `create_agent`, `configure_agent`, `allow_more`, `notify`, `handoff`.
+  - Notices & schedules: `answer_notice`, `dismiss_notice`, `schedule`, `unschedule`.
+  - Workspace & tools: `issue_create`, `issue_update`, `memory_note`, `mcp_call`.
+- Effects run atomically before app data commits; if any effect fails, the app rolls back and shows the error message. Apps still cannot access the filesystem, raw shell, secret values, or repository-grant approvals directly.
 
 Publishing an update or reverting to earlier code keeps the current data. Supply defaults when a field is missing on an older record. Preserve unfamiliar fields when saving so an edit after a revert keeps values added by newer code. Test both cases with fictional records.
 
@@ -46,7 +57,7 @@ On every editor page reused for different records, set `record` to a short, stab
 
 Use `ui.input(id, { initial = value })` for an editable record. Untouched fields retain that value. Edit buffers stay in the window until a successful action. Use `keep = true` only for a draft that should survive a successful action.
 
-Keep secrets and private fields out of views and button arguments. An app has no ambient access to tools, accounts, files, or network services. Perform outside work as the agent using granted tools.
+Keep secrets and private fields out of views and button arguments. Perform privileged or external work as the agent using granted tools.
 
 ## UI components
 
@@ -91,9 +102,12 @@ As the assignee, read the local issue. Pass the event’s `request` to `tools.ap
 
 As the owner, inspect `tools.app_review({key = "export-notes"})`. Check the code, criteria and tests. When `outdated` is true, the published program changed after the handoff. Even a current proposal can miss unpublished edits. Compare `review.files` with the latest workspace and merge approved edits into the draft. Save, test against current records and publish as above.
 
-## Worked example
+## Worked examples
 
-The customers example includes a customer list, sales pipeline, and daily follow-ups. Load it from the skill in Codemode. Read the modules and tests, then adapt them to the workflow the person requested. If the person wants an Inbox reminder when follow-ups are due, publish the app first, then load the `due-follow-ups` program example from the `heiko-agents` skill.
+- `customers`: a customer list, sales pipeline, and daily follow-ups.
+- `team-console`: a live agent activity dashboard subscribing to `reads` (`agents`, `notices`, `schedules`, `handoffs`, `issues`, `mcp`) and controlling agents, notices, and issues via returned `effects`.
+
+Load an example from the skill in Codemode. Read the modules and tests, then adapt them to the workflow the person requested. If the person wants an Inbox reminder when follow-ups are due, publish the app first, then load the `due-follow-ups` program example from the `heiko-agents` skill.
 
 ```luau
 local example = tools.skill_example({ name = "heiko-apps", example = "customers" })

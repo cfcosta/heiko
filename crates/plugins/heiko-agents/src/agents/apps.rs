@@ -106,16 +106,26 @@ impl Agents {
                 return registry.review(owner, &share, &proposal).await;
             }
             Command::Test(request) => {
-                return registry.preview_app(owner, request).await;
+                let ctx = self.full_app_context().await;
+                return registry
+                    .preview_app_with_ctx(owner, request, ctx)
+                    .await;
             }
             Command::Publish(publish) => {
-                registry.publish_app(owner, publish).await?
+                let ctx = self.full_app_context().await;
+                let app =
+                    registry.publish_app_with_ctx(owner, publish, ctx).await?;
+                self.0.live_views.invalidate(owner, &app.target.app);
+                app
             }
-            Command::Press(submit) => {
-                registry.submit_app(owner, submit).await?
-            }
+            Command::Press(submit) => self.submit_app(owner, submit).await?,
             Command::Revert(target) => {
-                registry.revert_app(owner, target).await?
+                let app_id = target.app.clone();
+                let ctx = self.full_app_context().await;
+                let app =
+                    registry.revert_app_with_ctx(owner, target, ctx).await?;
+                self.0.live_views.invalidate(owner, &app_id);
+                app
             }
         };
         Ok(json!(response))

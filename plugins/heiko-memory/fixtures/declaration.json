@@ -221,7 +221,8 @@
     "models": false
   },
   "actions": [
-    "forget"
+    "forget",
+    "remember"
   ],
   "events": [],
   "fills": [],

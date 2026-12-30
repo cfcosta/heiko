@@ -45,6 +45,10 @@ pub(super) enum Ask {
         inbox: RunId,
         done: oneshot::Sender<anyhow::Result<github::Access>>,
     },
+    RepositoriesSummary {
+        agent: AgentId,
+        done: oneshot::Sender<anyhow::Result<github::Access>>,
+    },
     RequestRepository {
         actor: Actor,
         inbox: RunId,
@@ -237,6 +241,13 @@ impl Conversations for HostConversations {
         self.ask(move |done| Ask::Repositories { agent, inbox, done })
     }
 
+    fn agent_repositories_summary(
+        &self,
+        agent: AgentId,
+    ) -> HostFuture<'_, anyhow::Result<github::Access>> {
+        self.ask(move |done| Ask::RepositoriesSummary { agent, done })
+    }
+
     fn request_repository(
         &self,
         actor: Actor,
@@ -385,8 +396,15 @@ impl Host {
         inbox: &RunId,
     ) -> anyhow::Result<github::Access> {
         self.inbox_control(agent, inbox).await?;
+        Ok(self.agent_repositories_summary(agent))
+    }
+
+    pub(super) fn agent_repositories_summary(
+        &self,
+        agent: AgentId,
+    ) -> github::Access {
         let catalog = self.catalog_state();
-        Ok(github::Access {
+        github::Access {
             repositories: catalog
                 .list
                 .entries()
@@ -394,6 +412,6 @@ impl Host {
                 .filter_map(|repo| repo.for_agent(agent))
                 .collect(),
             github: catalog.list.github_reads.repos(agent).cloned().collect(),
-        })
+        }
     }
 }

@@ -493,6 +493,17 @@ pub trait Conversations: Send + Sync {
         Box::pin(async { anyhow::bail!("Repository access is unavailable") })
     }
 
+    /// Read-only summary of repositories granted to `agent` (for live agent apps).
+    fn agent_repositories_summary(
+        &self,
+        _agent: crate::agents::AgentId,
+    ) -> crate::registry::HostFuture<
+        '_,
+        anyhow::Result<crate::agents::github::Access>,
+    > {
+        Box::pin(async { Ok(crate::agents::github::Access::default()) })
+    }
+
     /// An Inbox can ask for local access. No credentials or repository
     /// content leave the host, and the request itself has no authority.
     fn request_repository(
@@ -702,6 +713,17 @@ impl std::fmt::Display for WatchError {
     }
 }
 
+/// Summary of one configured MCP server's live connection state.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct McpServerStatus {
+    pub name: String,
+    pub state: String,
+    pub tools: usize,
+    pub resources: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// One plugin's MCP resources outside any run: what an agent's `mcp`
 /// triggers watch and read (ADR 0037).
 pub trait ResourceSource: Send + Sync {
@@ -733,6 +755,14 @@ pub trait ResourceSource: Send + Sync {
     /// Enabled MCP server names available to agents, or `None` when this
     /// source does not enumerate servers.
     fn servers(&self) -> crate::registry::HostFuture<'_, Option<Vec<String>>> {
+        Box::pin(std::future::ready(None))
+    }
+
+    /// Live status snapshot of configured MCP servers, or `None` when this
+    /// source does not report statuses.
+    fn server_statuses(
+        &self,
+    ) -> crate::registry::HostFuture<'_, Option<Vec<McpServerStatus>>> {
         Box::pin(std::future::ready(None))
     }
 }
@@ -806,6 +836,17 @@ impl OutsideResources {
             }
         }
         found
+    }
+
+    /// Live MCP server statuses reported by registered sources.
+    pub async fn server_statuses(&self) -> Vec<McpServerStatus> {
+        let mut out = Vec::new();
+        for source in &self.sources() {
+            if let Some(statuses) = source.server_statuses().await {
+                out.extend(statuses);
+            }
+        }
+        out
     }
 }
 

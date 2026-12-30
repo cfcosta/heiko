@@ -3192,3 +3192,195 @@ fn program_read_reports_team_enabled_mcp_servers_from_host() {
     let read: Value = script(&f, "reviewer", "return tools.program_read({})");
     assert_eq!(read["servers"], json!(["github", "linear"]));
 }
+
+#[test]
+fn live_harness_app_reads_team_state_caches_views_and_executes_effects() {
+    let f = Fixture::with(QUIET);
+    f.create("writer", "Draft product updates");
+    let code = r#"
+local ui = require("heiko").ui
+return {
+    init = function() return { count = 0 } end,
+    update = function(data, action, args, fields)
+        data.count = (data.count or 0) + 1
+        if action == "pause_writer" then
+            return data, { { effect = "pause", agent = "writer" } }
+        elseif action == "hire" then
+            return data, { { effect = "create_agent", name = fields.name, purpose = fields.purpose } }
+        end
+        return data
+    end,
+    view = function(data, ctx)
+        local agents = (ctx and ctx.agents) or {}
+        local summary = {}
+        for _, a in ipairs(agents) do
+            table.insert(summary, a.name .. ":" .. a.status)
+        end
+        return {
+            title = "Team Console",
+            reads = { "agents", "notices" },
+            pages = {
+                {
+                    title = "Live",
+                    body = ui.stack({
+                        ui.text(table.concat(summary, ",")),
+                        ui.button("Pause writer", "pause_writer", {}, "ghost"),
+                        ui.input("name", { placeholder = "Name" }),
+                        ui.input("purpose", { placeholder = "Purpose" }),
+                        ui.button("Hire", "hire", {}, "primary"),
+                    }),
+                },
+            },
+        }
+    end,
+}
+"#;
+    block_on_io(async {
+        let revision = common::save(
+            &f.agents,
+            f.id(),
+            Some("console"),
+            json!({"app.luau": code}),
+        )
+        .await
+        .unwrap();
+        f.agents
+            .registry()
+            .publish_app(f.id(), serde_json::from_value(revision).unwrap())
+            .await
+            .unwrap();
+    });
+
+    let first_overview = block_on_io(f.agents.overview());
+    let app1 = &first_overview.owner(f.id().scope()).unwrap().apps[0];
+    let text1 = json!(app1.view)["pages"][0]["body"]["children"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(text1.contains("writer:waiting"), "got: {text1}");
+    assert!(f.turns().is_empty());
+
+    // Repeated overview with unchanged harness state reuses the cached ViewVersion.
+    let second_overview = block_on_io(f.agents.overview());
+    let app2 = &second_overview.owner(f.id().scope()).unwrap().apps[0];
+    assert_eq!(app1.target, app2.target);
+
+    // Pressing button 1 pauses `writer` via AppEffect::Pause.
+    let pause_submit: heiko_ui_plugin::agents::apps::Submit =
+        serde_json::from_value(json!({
+            "target": app2.target,
+            "page": 1,
+            "button": 1,
+            "fields": {},
+        }))
+        .unwrap();
+    block_on_io(f.agents.act(Act::For {
+        agent: f.id(),
+        operation: AgentAction::SubmitApp(pause_submit),
+    }))
+    .unwrap();
+
+    let after_pause = block_on_io(f.agents.overview());
+    let writer = after_pause.agent("writer").unwrap();
+    assert_eq!(writer.status, Status::Paused);
+    let app3 = &after_pause.owner(f.id().scope()).unwrap().apps[0];
+    let text3 = json!(app3.view)["pages"][0]["body"]["children"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(text3.contains("writer:paused"), "got: {text3}");
+
+    // Pressing button 2 hires a new agent via AppEffect::CreateAgent.
+    let hire_submit: heiko_ui_plugin::agents::apps::Submit =
+        serde_json::from_value(json!({
+            "target": app3.target,
+            "page": 1,
+            "button": 2,
+            "fields": { "name": "analyst", "purpose": "Track metrics" },
+        }))
+        .unwrap();
+    block_on_io(f.agents.act(Act::For {
+        agent: f.id(),
+        operation: AgentAction::SubmitApp(hire_submit),
+    }))
+    .unwrap();
+
+    let after_hire = block_on_io(f.agents.overview());
+    assert!(after_hire.agent("analyst").is_some());
+    let app4 = &after_hire.owner(f.id().scope()).unwrap().apps[0];
+    let text4 = json!(app4.view)["pages"][0]["body"]["children"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(text4.contains("analyst:waiting"), "got: {text4}");
+}
+
+#[test]
+fn live_harness_app_rolls_back_data_when_effect_fails() {
+    let f = Fixture::with(QUIET);
+    let code = r#"
+local ui = require("heiko").ui
+return {
+    init = function() return { clicks = 0 } end,
+    update = function(data)
+        data.clicks = (data.clicks or 0) + 1
+        return data, { { effect = "pause", agent = "missing-agent" } }
+    end,
+    view = function(data)
+        return {
+            title = "Rollback Test",
+            reads = { "agents" },
+            pages = {
+                {
+                    title = "Main",
+                    body = ui.stack({
+                        ui.text("clicks=" .. tostring(data.clicks)),
+                        ui.button("Fail", "fail", {}, "primary"),
+                    }),
+                },
+            },
+        }
+    end,
+}
+"#;
+    block_on_io(async {
+        let revision = common::save(
+            &f.agents,
+            f.id(),
+            Some("rollback"),
+            json!({"app.luau": code}),
+        )
+        .await
+        .unwrap();
+        f.agents
+            .registry()
+            .publish_app(f.id(), serde_json::from_value(revision).unwrap())
+            .await
+            .unwrap();
+    });
+
+    let overview = block_on_io(f.agents.overview());
+    let app = &overview.owner(f.id().scope()).unwrap().apps[0];
+    let submit: heiko_ui_plugin::agents::apps::Submit =
+        serde_json::from_value(json!({
+            "target": app.target,
+            "page": 1,
+            "button": 1,
+            "fields": {},
+        }))
+        .unwrap();
+    let err = block_on_io(f.agents.act(Act::For {
+        agent: f.id(),
+        operation: AgentAction::SubmitApp(submit),
+    }))
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("Unknown agent"),
+        "unexpected error: {err:#}"
+    );
+
+    let read =
+        block_on_io(f.agents.registry().read_app(f.id(), &app.target.app))
+            .unwrap();
+    assert_eq!(read["data"]["clicks"], json!(0));
+}

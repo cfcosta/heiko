@@ -98,20 +98,24 @@ fn app_publication_retries_records_but_rejects_changed_source()
         let edited = APP.replace("Counter", "Edited");
         fs::write(&source, &edited)?;
         let request = revision(registry, owner).await?;
-        let first = registry.candidate(owner, request.clone()).await?;
+        let first = registry
+            .candidate(owner, request.clone(), Map::new())
+            .await?;
         let updated = increment(registry, owner, target).await?;
         assert!(matches!(
             first.install(registry).await?,
             Attempt::RecordsChanged
         ));
 
-        let retry = registry.candidate(owner, request.clone()).await?;
+        let retry = registry
+            .candidate(owner, request.clone(), Map::new())
+            .await?;
         fs::write(&source, APP)?;
         assert!(retry.install(registry).await.is_err());
         assert_eq!(registry.apps(owner).await?, [updated]);
 
         fs::write(&source, &edited)?;
-        let late = registry.candidate(owner, request).await?;
+        let late = registry.candidate(owner, request, Map::new()).await?;
         let winner = APP.replace("Counter", "Winner");
         fs::write(&source, &winner)?;
         let published = registry

@@ -11,12 +11,14 @@ use heiko_ui_plugin::{
         Directory,
         apps::{
             App,
+            AppEffect,
             AppId,
             AppRevision,
             AppValue,
             Edition,
             Export,
             Label,
+            MAX_EFFECTS,
             Sheet,
             Submit,
             Target,
@@ -28,7 +30,7 @@ use heiko_ui_plugin::{
     luau::CompiledPackage,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::{
@@ -94,8 +96,12 @@ impl Installed {
         }
     }
 
-    fn intent(&self, submit: &Submit) -> anyhow::Result<Value> {
-        let page = self.view.page(submit.page).context("Unknown app page")?;
+    fn intent_with_view(
+        &self,
+        view: &View,
+        submit: &Submit,
+    ) -> anyhow::Result<Value> {
+        let page = view.page(submit.page).context("Unknown app page")?;
         let (action, args) = page
             .buttons()
             .nth(usize::from(submit.button.get() - 1))
@@ -117,13 +123,17 @@ impl Installed {
             json!({"data":self.data,"action":action,"args":args,"fields":fields}),
         )
     }
+
+    fn intent(&self, submit: &Submit) -> anyhow::Result<Value> {
+        self.intent_with_view(&self.view, submit)
+    }
 }
 
 /// One interaction samples the host clock once, even if rendering the
 /// new state takes it across midnight. Each call runs in a fresh VM.
 struct Runtime<'a> {
     code: &'a dyn CompiledPackage,
-    today: String,
+    ctx: Map<String, Value>,
 }
 
 impl<'a> Runtime<'a> {
@@ -131,10 +141,19 @@ impl<'a> Runtime<'a> {
         clock: &dyn crate::clock::Clock,
         code: &'a dyn CompiledPackage,
     ) -> Self {
-        Self {
-            code,
-            today: crate::clock::day(clock, clock.now()),
-        }
+        Self::with_ctx(clock, code, Map::new())
+    }
+
+    fn with_ctx(
+        clock: &dyn crate::clock::Clock,
+        code: &'a dyn CompiledPackage,
+        mut extra: Map<String, Value>,
+    ) -> Self {
+        extra.insert(
+            "today".to_owned(),
+            Value::String(crate::clock::day(clock, clock.now())),
+        );
+        Self { code, ctx: extra }
     }
 
     async fn run(
@@ -146,7 +165,7 @@ impl<'a> Runtime<'a> {
             .evaluate(
                 self.code.entry(),
                 script,
-                json!({"payload":input,"ctx":{"today":self.today}}),
+                json!({"payload":input,"ctx":self.ctx}),
                 DESCRIBE_LIMIT,
                 CancellationToken::new(),
             )
@@ -161,6 +180,35 @@ impl<'a> Runtime<'a> {
     ) -> anyhow::Result<Data> {
         Data::try_from(self.run(script, input).await?)
             .map_err(anyhow::Error::msg)
+    }
+
+    async fn update(
+        &self,
+        input: Value,
+    ) -> anyhow::Result<(Data, Vec<AppEffect>)> {
+        let raw = self
+            .run(
+                r#"
+                local p = input.payload
+                local result = table.pack(require("app").update(p.data, p.action, p.args, p.fields, input.ctx))
+                assert(result.n >= 1 and result.n <= 2, "Return data, or data and effects")
+                return { data = result[1], effects = result[2] }
+            "#,
+                input,
+            )
+            .await?;
+        let data =
+            Data::try_from(raw["data"].clone()).map_err(anyhow::Error::msg)?;
+        let effects: Vec<AppEffect> = match raw.get("effects") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(value) => serde_json::from_value(value.clone())
+                .context("Invalid app effects")?,
+        };
+        ensure!(
+            effects.len() <= MAX_EFFECTS,
+            "An app update may return at most {MAX_EFFECTS} effects"
+        );
+        Ok((data, effects))
     }
 
     async fn render(&self, data: &Data) -> anyhow::Result<View> {
@@ -219,9 +267,14 @@ impl Trial {
         sandbox: super::Sandbox<'_>,
         data: Option<Data>,
         source: Package<Files<Application>>,
+        extra_ctx: Map<String, Value>,
     ) -> anyhow::Result<Self> {
         let package = source.compile(sandbox.luau).await?.test(()).await?;
-        let runtime = Runtime::new(sandbox.clock, package.stage.code.as_ref());
+        let runtime = Runtime::with_ctx(
+            sandbox.clock,
+            package.stage.code.as_ref(),
+            extra_ctx,
+        );
         let data = match data {
             Some(data) => data,
             None => {
@@ -252,7 +305,7 @@ impl super::Sandbox<'_> {
         entry: std::path::PathBuf,
         files: Files<Application>,
     ) -> anyhow::Result<(super::WorkspaceTest, Value)> {
-        let trial = Trial::run(self, None, Package::new(files)?)
+        let trial = Trial::run(self, None, Package::new(files)?, Map::new())
             .await
             .with_context(|| entry.display().to_string())?;
         let report = super::WorkspaceTest::App {
@@ -284,6 +337,7 @@ impl Candidate {
         id: AppId,
         old: Option<Installed>,
         input: Input,
+        extra_ctx: Map<String, Value>,
     ) -> anyhow::Result<Self> {
         let source = Activation::<Application> {
             owner,
@@ -294,7 +348,8 @@ impl Candidate {
         let package = source.package(registry).await?;
         let (base, data) =
             old.map(|app| ((app.version, app.code), app.data)).unzip();
-        let trial = Trial::run(registry.sandbox()?, data, package).await?;
+        let trial =
+            Trial::run(registry.sandbox()?, data, package, extra_ctx).await?;
         Ok(Self {
             base,
             trial,
@@ -363,13 +418,27 @@ impl Candidate {
     }
 }
 
+/// Intermediate state between running an app's pure `update(...)` and
+/// committing its new data + post-effect rendered view.
+pub(crate) struct PlannedSubmit {
+    pub(crate) target: Target,
+    code: Revision,
+    data: Data,
+    pub(crate) effects: Vec<AppEffect>,
+}
+
 impl Registry {
-    pub(crate) async fn preview_app(
+    pub(crate) async fn preview_app_with_ctx(
         &self,
         owner: AgentId,
         request: AppRevision,
+        extra_ctx: Map<String, Value>,
     ) -> anyhow::Result<Value> {
-        Ok(self.candidate(owner, request).await?.trial.preview())
+        Ok(self
+            .candidate(owner, request, extra_ctx)
+            .await?
+            .trial
+            .preview())
     }
 
     pub(crate) async fn share_app(
@@ -413,7 +482,8 @@ impl Registry {
             source.revision() != share.code,
             "The proposed code is unchanged"
         );
-        let trial = Trial::run(self.sandbox()?, None, source).await?;
+        let trial =
+            Trial::run(self.sandbox()?, None, source, Map::new()).await?;
         trial.package.save(self).await?;
         Ok(Proposal {
             code: trial.package.revision(),
@@ -543,10 +613,19 @@ impl Registry {
         &self,
         owner: AgentId,
         request: AppRevision,
+        extra_ctx: Map<String, Value>,
     ) -> anyhow::Result<Candidate> {
         let AppRevision { app, stamp } = request;
         let old = self.current(owner, &app).await?;
-        Candidate::prepare(self, owner, app, old, Input::Draft(stamp)).await
+        Candidate::prepare(
+            self,
+            owner,
+            app,
+            old,
+            Input::Draft(stamp),
+            extra_ctx,
+        )
+        .await
     }
 
     pub async fn publish_app(
@@ -554,10 +633,21 @@ impl Registry {
         owner: AgentId,
         request: AppRevision,
     ) -> anyhow::Result<App> {
+        self.publish_app_with_ctx(owner, request, Map::new()).await
+    }
+
+    pub(crate) async fn publish_app_with_ctx(
+        &self,
+        owner: AgentId,
+        request: AppRevision,
+        extra_ctx: Map<String, Value>,
+    ) -> anyhow::Result<App> {
         // Reopen the same stamp on every attempt. Record edits can be
         // retried but a new activation or draft will fail the next read.
         for _ in 0..3 {
-            let candidate = self.candidate(owner, request.clone()).await?;
+            let candidate = self
+                .candidate(owner, request.clone(), extra_ctx.clone())
+                .await?;
             if let Attempt::Installed(app) = candidate.install(self).await? {
                 return Ok(app);
             }
@@ -572,6 +662,15 @@ impl Registry {
         owner: AgentId,
         target: Target,
     ) -> anyhow::Result<App> {
+        self.revert_app_with_ctx(owner, target, Map::new()).await
+    }
+
+    pub(crate) async fn revert_app_with_ctx(
+        &self,
+        owner: AgentId,
+        target: Target,
+        extra_ctx: Map<String, Value>,
+    ) -> anyhow::Result<App> {
         let old = self.selected(owner, &target).await?;
         let previous = old.previous.context("No previous version")?;
         let candidate = Candidate::prepare(
@@ -580,6 +679,7 @@ impl Registry {
             target.app,
             Some(old),
             Input::Archive(previous),
+            extra_ctx,
         )
         .await?;
         match candidate.install(self).await? {
@@ -590,6 +690,23 @@ impl Registry {
         }
     }
 
+    /// Re-render an installed app in memory against a live harness context
+    /// without persisting to disk or changing `Installed.version`.
+    pub(crate) async fn live_render_app(
+        &self,
+        owner: AgentId,
+        id: &AppId,
+        extra_ctx: Map<String, Value>,
+    ) -> anyhow::Result<(Revision, ViewVersion, View)> {
+        let app = self.current(owner, id).await?.context("Unknown app")?;
+        let code = self.app_code(app.code).await?;
+        let view =
+            Runtime::with_ctx(self.0.clock.as_ref(), code.as_ref(), extra_ctx)
+                .render(&app.data)
+                .await?;
+        Ok((app.code, app.version, view))
+    }
+
     /// Export the records that produced the selected view. The app
     /// cannot choose a file path or commit changes in this operation.
     pub async fn export_app(
@@ -597,9 +714,29 @@ impl Registry {
         owner: AgentId,
         export: Export,
     ) -> anyhow::Result<Sheet> {
-        let old = self.selected(owner, &export.target).await?;
-        let (action, args) = old
-            .view
+        self.export_app_with_ctx(owner, export, None, Map::new())
+            .await
+    }
+
+    pub(crate) async fn export_app_with_ctx(
+        &self,
+        owner: AgentId,
+        export: Export,
+        live_override: Option<(ViewVersion, &View)>,
+        extra_ctx: Map<String, Value>,
+    ) -> anyhow::Result<Sheet> {
+        let (old, active_view) = match live_override {
+            Some((data_version, live_view)) => {
+                let target = Target {
+                    app: export.target.app.clone(),
+                    version: data_version,
+                };
+                (self.selected(owner, &target).await?, Some(live_view))
+            }
+            None => (self.selected(owner, &export.target).await?, None),
+        };
+        let view_ref = active_view.unwrap_or(&old.view);
+        let (action, args) = view_ref
             .page(export.page)
             .and_then(|page| {
                 page.downloads().nth(usize::from(export.download.get() - 1))
@@ -607,16 +744,72 @@ impl Registry {
             .context("Unknown export")?;
         let code = self.app_code(old.code).await?;
         let input = json!({"data":old.data, "action":action, "args":args});
-        let sheet = Runtime::new(self.0.clock.as_ref(), code.as_ref())
-            .run(
-                r#"
+        let sheet =
+            Runtime::with_ctx(self.0.clock.as_ref(), code.as_ref(), extra_ctx)
+                .run(
+                    r#"
             local p = input.payload
             return require("app").export(p.data, p.action, p.args, input.ctx)
         "#,
-                input,
-            )
-            .await?;
+                    input,
+                )
+                .await?;
         serde_json::from_value(sheet).context("Invalid table for export")
+    }
+
+    /// Phase 1 of an app submission: validate target, run pure `update(...)`,
+    /// and return the planned data + validated effects without committing yet.
+    pub(crate) async fn plan_submit_app(
+        &self,
+        owner: AgentId,
+        submit: &Submit,
+        live_override: Option<(ViewVersion, &View)>,
+        extra_ctx: Map<String, Value>,
+    ) -> anyhow::Result<PlannedSubmit> {
+        let (old, persisted_target, active_view) = match live_override {
+            Some((data_version, live_view)) => {
+                let target = Target {
+                    app: submit.target.app.clone(),
+                    version: data_version,
+                };
+                let old = self.selected(owner, &target).await?;
+                (old, target, Some(live_view))
+            }
+            None => {
+                let old = self.selected(owner, &submit.target).await?;
+                (old, submit.target.clone(), None)
+            }
+        };
+        let input = match active_view {
+            Some(view) => old.intent_with_view(view, submit)?,
+            None => old.intent(submit)?,
+        };
+        let code = self.app_code(old.code).await?;
+        let runtime =
+            Runtime::with_ctx(self.0.clock.as_ref(), code.as_ref(), extra_ctx);
+        let (data, effects) = runtime.update(input).await?;
+        Ok(PlannedSubmit {
+            target: persisted_target,
+            code: old.code,
+            data,
+            effects,
+        })
+    }
+
+    /// Phase 2 of an app submission: render the updated data with fresh
+    /// post-effect harness context and commit atomically.
+    pub(crate) async fn finish_submit_app(
+        &self,
+        owner: AgentId,
+        planned: PlannedSubmit,
+        post_ctx: Map<String, Value>,
+    ) -> anyhow::Result<App> {
+        let code = self.app_code(planned.code).await?;
+        let runtime =
+            Runtime::with_ctx(self.0.clock.as_ref(), code.as_ref(), post_ctx);
+        let view = runtime.render(&planned.data).await?;
+        self.commit_view(owner, planned.target, planned.data, view)
+            .await
     }
 
     pub async fn submit_app(
@@ -624,17 +817,14 @@ impl Registry {
         owner: AgentId,
         submit: Submit,
     ) -> anyhow::Result<App> {
-        let mut old = self.selected(owner, &submit.target).await?;
-        let input = old.intent(&submit)?;
-        let code = self.app_code(old.code).await?;
-        let runtime = Runtime::new(self.0.clock.as_ref(), code.as_ref());
-        old.data = runtime.data(r#"
-            local p = input.payload
-            return require("app").update(p.data, p.action, p.args, p.fields, input.ctx)
-        "#,input).await?;
-        old.view = runtime.render(&old.data).await?;
-        self.commit_view(owner, submit.target, old.data, old.view)
-            .await
+        let planned = self
+            .plan_submit_app(owner, &submit, None, Map::new())
+            .await?;
+        ensure!(
+            planned.effects.is_empty(),
+            "App effects require the host runtime"
+        );
+        self.finish_submit_app(owner, planned, Map::new()).await
     }
 
     async fn app_code(

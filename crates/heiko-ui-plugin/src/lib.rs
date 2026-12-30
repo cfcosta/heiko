@@ -79,6 +79,7 @@ pub use host::{
     HostRecord,
     Interrupted,
     IssueLink,
+    McpServerStatus,
     OutsideResources,
     OutsideTools,
     OwnerId,

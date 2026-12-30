@@ -441,6 +441,9 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
                 host.agent_repositories(agent, &inbox).await
             });
         }
+        conversations::Ask::RepositoriesSummary { agent, done } => {
+            let _ = done.send(Ok(host.agent_repositories_summary(agent)));
+        }
         conversations::Ask::RequestRepository {
             actor,
             inbox,

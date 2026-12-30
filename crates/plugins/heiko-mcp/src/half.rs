@@ -958,6 +958,36 @@ impl heiko_ui_plugin::ResourceSource for Outside {
             Some(names)
         })
     }
+
+    fn server_statuses(
+        &self,
+    ) -> heiko_ui_plugin::registry::HostFuture<
+        '_,
+        Option<Vec<heiko_ui_plugin::McpServerStatus>>,
+    > {
+        Box::pin(async move {
+            let settings = self.settings();
+            let view = self.host.servers(&settings).await;
+            let statuses = view
+                .servers
+                .into_iter()
+                .map(|row| heiko_ui_plugin::McpServerStatus {
+                    name: row.name,
+                    state: row.state.unwrap_or_else(|| {
+                        if row.enabled {
+                            "idle".to_owned()
+                        } else {
+                            "disabled".to_owned()
+                        }
+                    }),
+                    tools: row.tools.len(),
+                    resources: row.resources.len(),
+                    error: row.error,
+                })
+                .collect();
+            Some(statuses)
+        })
+    }
 }
 
 /// heiko-mcp on the host.

@@ -557,4 +557,55 @@ pub trait Tracker: Send + Sync {
         request: &'a Request,
         brief: &'a Brief,
     ) -> HostFuture<'a, anyhow::Result<IssueId>>;
+
+    /// List all issues in `owner`'s local tracker.
+    fn list<'a>(
+        &'a self,
+        _owner: &'a crate::OwnerId,
+    ) -> HostFuture<'a, anyhow::Result<Vec<crate::points::IssueHead>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Create a local issue in `owner`'s tracker.
+    fn create_issue<'a>(
+        &'a self,
+        _owner: &'a crate::OwnerId,
+        _title: &'a str,
+        _description: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        Box::pin(async {
+            anyhow::bail!("Creating issues from apps is unavailable")
+        })
+    }
+
+    /// Triage a local issue in `owner`'s tracker to `status`.
+    fn triage_issue<'a>(
+        &'a self,
+        _owner: &'a crate::OwnerId,
+        _issue: &'a IssueId,
+        _status: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        Box::pin(async {
+            anyhow::bail!("Updating issues from apps is unavailable")
+        })
+    }
+
+    /// Read a summary of `owner`'s memory store.
+    fn memory_summary<'a>(
+        &'a self,
+        _owner: &'a crate::OwnerId,
+    ) -> HostFuture<'a, anyhow::Result<serde_json::Value>> {
+        Box::pin(async { Ok(serde_json::json!({"notes": 0})) })
+    }
+
+    /// Append a memory note to `owner`'s memory store.
+    fn memory_note<'a>(
+        &'a self,
+        _owner: &'a crate::OwnerId,
+        _text: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        Box::pin(async {
+            anyhow::bail!("Writing memory notes from apps is unavailable")
+        })
+    }
 }

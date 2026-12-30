@@ -442,6 +442,129 @@ pub struct Page {
     pub body: Piece,
 }
 
+/// Live harness state slices an app can subscribe to in its rendered `View`.
+/// Only declared slices are assembled and injected into `ctx` when rendering
+/// or handling an action; static apps pay zero overhead.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadSource {
+    Agents,
+    Notices,
+    Schedules,
+    Handoffs,
+    Issues,
+    Memory,
+    Mcp,
+    Models,
+    Repos,
+}
+
+/// Maximum number of harness effects a single `update(...)` call may return.
+pub const MAX_EFFECTS: usize = 8;
+
+/// A validated host side effect returned as the second value from an app's
+/// pure `update(data, action, args, fields, ctx)` function.
+///
+/// Security boundary: apps can never invoke raw shell commands, arbitrary file
+/// writes, secret reads/writes, or repository-grant approvals.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AppEffect {
+    Say {
+        agent: crate::AgentName,
+        text: super::MessageText,
+    },
+    Pause {
+        agent: crate::AgentName,
+    },
+    Resume {
+        agent: crate::AgentName,
+    },
+    Command {
+        agent: crate::AgentName,
+        command: Label,
+        #[serde(default)]
+        args: String,
+    },
+    CreateAgent {
+        name: crate::AgentName,
+        purpose: super::Purpose,
+    },
+    ConfigureAgent {
+        agent: crate::AgentName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<heiko_ai::responses::request::ReasoningEffort>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        daily_cap: Option<u64>,
+    },
+    AllowMore {
+        agent: crate::AgentName,
+    },
+    AnswerNotice {
+        agent: crate::AgentName,
+        notice: super::NoticeId,
+        answer: super::MessageText,
+    },
+    DismissNotice {
+        agent: crate::AgentName,
+        notice: super::NoticeId,
+    },
+    Schedule {
+        agent: crate::AgentName,
+        plan: super::Plan,
+    },
+    Unschedule {
+        agent: crate::AgentName,
+        name: super::TimerName,
+    },
+    Notify {
+        text: super::MessageText,
+    },
+    Handoff {
+        to: crate::AgentName,
+        key: super::work::RequestKey,
+        brief: super::work::Brief,
+    },
+    IssueCreate {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<crate::AgentName>,
+        title: Label,
+        #[serde(default)]
+        description: String,
+        #[serde(default)]
+        criteria: Vec<String>,
+    },
+    IssueUpdate {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<crate::AgentName>,
+        issue: super::work::IssueId,
+        status: Label,
+    },
+    MemoryNote {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<crate::AgentName>,
+        text: super::MessageText,
+    },
+    McpCall {
+        tool: Label,
+        #[serde(default)]
+        args: AppValue,
+    },
+}
+
 /// The parsed tree is also the dispatch table. Render and submission
 /// walk it in the same order. No second tree of action bindings can drift.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -454,6 +577,9 @@ struct Layout {
     /// Recompute the projection when the host's local date changes.
     #[serde(default)]
     daily: bool,
+    /// Live harness slices to inject into `ctx` when rendering or updating.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    reads: BTreeSet<ReadSource>,
     title: Label,
     pages: Vec<Page>,
 }
@@ -544,6 +670,9 @@ impl TryFrom<Layout> for View {
 impl View {
     pub fn daily(&self) -> bool {
         self.0.daily
+    }
+    pub fn reads(&self) -> &BTreeSet<ReadSource> {
+        &self.0.reads
     }
     pub fn title(&self) -> &str {
         self.0.title.as_str()
@@ -770,5 +899,48 @@ mod tests {
         assert_eq!(choices, ["stage"]);
         let searchable: Vec<u16> = page.searchable_tables().collect();
         assert_eq!(searchable, [1]);
+    }
+
+    #[test]
+    fn reads_and_effects_parse_and_reject_unknown_values() {
+        let live: View = serde_json::from_value(json!({
+            "title": "Team Console",
+            "reads": ["agents", "notices", "schedules", "handoffs", "issues", "memory", "mcp", "models", "repos"],
+            "pages": [{"title": "Overview", "body": {"piece": "text", "text": "ok"}}]
+        }))
+        .unwrap();
+        assert_eq!(live.reads().len(), 9);
+        assert!(live.reads().contains(&ReadSource::Agents));
+        assert!(live.reads().contains(&ReadSource::Mcp));
+
+        assert!(
+            serde_json::from_value::<View>(json!({
+                "title": "Bad",
+                "reads": ["secrets"],
+                "pages": [{"title": "Overview", "body": {"piece": "text", "text": "ok"}}]
+            }))
+            .is_err()
+        );
+
+        let pause: AppEffect =
+            serde_json::from_value(json!({"effect": "pause", "agent": "ceo"}))
+                .unwrap();
+        assert!(matches!(pause, AppEffect::Pause { .. }));
+
+        let mcp: AppEffect = serde_json::from_value(json!({
+            "effect": "mcp_call",
+            "tool": "mcp__linear__list_issues",
+            "args": {"limit": 5}
+        }))
+        .unwrap();
+        assert!(matches!(mcp, AppEffect::McpCall { .. }));
+
+        assert!(
+            serde_json::from_value::<AppEffect>(json!({
+                "effect": "shell",
+                "cmd": "rm -rf /"
+            }))
+            .is_err()
+        );
     }
 }

@@ -35,7 +35,8 @@ pub use triggers::{Poll, PollSource, Resource, Rule};
 pub use workspace::{WorkspaceTest, test_workspace};
 mod package;
 pub type Source = Files<AgentEntry>;
-use package::{Package, Passed, Revision};
+pub(crate) use package::Revision;
+use package::{Package, Passed};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Declared {

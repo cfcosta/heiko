@@ -52,6 +52,7 @@ use crate::{
 pub(crate) mod scheduled;
 pub(crate) mod talk;
 
+mod app_harness;
 mod apps;
 mod jobs;
 mod polling;
@@ -116,6 +117,7 @@ struct Inner {
     ticking: Jobs<AgentId>,
     deciding: Jobs<(AgentId, crate::NoticeId)>,
     calendar: std::sync::Mutex<Option<apps::Calendar>>,
+    live_views: app_harness::LiveViewCache,
 }
 
 impl PluginHost for Agents {
@@ -254,6 +256,7 @@ impl Agents {
                 ticking: Jobs::default(),
                 deciding: Jobs::default(),
                 calendar: Default::default(),
+                live_views: Default::default(),
             }),
             Some(Arc::new(shutdown.drop_guard())),
         ))
@@ -719,8 +722,15 @@ impl Agents {
             .with_context(|| format!("No agent {} is live", name.as_str()))
     }
 
-    /// The agents as every interface shows them.
+    /// The agents as every interface shows them, including live-subscribed
+    /// agent apps hydrated against current harness state.
     pub async fn overview(&self) -> Overview {
+        let mut overview = self.overview_raw().await;
+        self.hydrate_live_apps(&mut overview).await;
+        overview
+    }
+
+    pub(super) async fn overview_raw(&self) -> Overview {
         let now = self.0.clock.now();
         let since = clock::midnight(self.0.clock.as_ref(), now);
         let conversations = self.0.env.conversations();
@@ -961,15 +971,21 @@ impl Agents {
                 self.0.roster.rename(agent, name).await?
             }
             AgentAction::SubmitApp(submit) => {
-                self.0.registry.submit_app(agent, submit).await?;
+                self.submit_app(agent, submit).await?;
                 return Ok(None);
             }
             AgentAction::ExportApp(export) => {
-                let sheet = self.0.registry.export_app(agent, export).await?;
+                let sheet = self.export_app(agent, export).await?;
                 return Ok(Some(serde_json::to_value(sheet)?));
             }
             AgentAction::RevertApp(target) => {
-                self.0.registry.revert_app(agent, target).await?;
+                let app_id = target.app.clone();
+                let ctx = self.full_app_context().await;
+                self.0
+                    .registry
+                    .revert_app_with_ctx(agent, target, ctx)
+                    .await?;
+                self.0.live_views.invalidate(agent, &app_id);
                 return Ok(None);
             }
             AgentAction::AllowMore(expected) => {
