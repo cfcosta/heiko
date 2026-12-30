@@ -339,6 +339,7 @@ impl ClientSurface for AgentSettingsSurface {
                     placeholder: "owner/repository".into(),
                     kind: InputKind::Line(String::new()),
                     on_change: None,
+                    on_submit: None,
                 }
                 .mount(),
             );
@@ -374,6 +375,7 @@ impl ClientSurface for AgentSettingsSurface {
                         placeholder: "e.g. milo".into(),
                         kind: InputKind::Line(String::new()),
                         on_change: None,
+                        on_submit: None,
                     }
                     .mount(),
                 );
@@ -385,6 +387,7 @@ impl ClientSurface for AgentSettingsSurface {
                         placeholder: "Help me plan my week and follow up on tasks".into(),
                         kind: InputKind::Paragraph(String::new()),
                         on_change: None,
+                        on_submit: None,
                     }
                     .mount(),
                 );

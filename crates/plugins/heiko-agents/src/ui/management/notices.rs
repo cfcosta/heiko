@@ -160,6 +160,11 @@ impl NoticeTarget {
             placeholder: "Your answer".into(),
             kind: InputKind::Line(String::new()),
             on_change: None,
+            on_submit: Some(json!({
+                "kind": "agent_notice",
+                "target": self,
+                "reply": "submit",
+            })),
         };
         MountedNativeSlot::keyed(
             self.slot(),

@@ -219,6 +219,26 @@ pub(super) fn draw_plugin_input_box(
             );
         });
     }
+    if let Some(payload) = spec.on_submit.clone() {
+        let submit_key = spec.field_key.clone();
+        input = input.on_submit(move |s: &mut RuneShellState, _tx| {
+            if let Some(key) = binding
+                && !heiko_ui_state::plugins::registry()
+                    .client_surfaces()
+                    .find(|surface| surface.key() == key)
+                    .is_some_and(|surface| surface.permits_edit(s, &submit_key))
+            {
+                return;
+            }
+            if s.plugin_inputs
+                .get(&submit_key)
+                .is_some_and(TextEdit::is_composing)
+            {
+                return;
+            }
+            super::client_surfaces::try_dispatch(s, &payload);
+        });
+    }
 
     draw_input_box(theme, (!single_line).then_some(96.0), input)
 }

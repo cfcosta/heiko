@@ -519,6 +519,7 @@ impl ClientSurface for McpEditorSurface {
                             placeholder: "Server name".into(),
                             kind: InputKind::Line(String::new()),
                             on_change,
+                            on_submit: None,
                         }
                         .mount(),
                     );
@@ -531,6 +532,7 @@ impl ClientSurface for McpEditorSurface {
                         placeholder: "{\"url\": \"https://...\"}".into(),
                         kind: InputKind::Secret,
                         on_change,
+                        on_submit: None,
                     }
                     .mount(),
                 );

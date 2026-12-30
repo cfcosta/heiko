@@ -338,6 +338,7 @@ impl<'a> Open<'a> {
                         InputKind::Line(field.initial.as_str().to_owned())
                     },
                     on_change: Some(EDIT),
+                    on_submit: None,
                 }
                 .mount()
             })
@@ -360,6 +361,7 @@ impl<'a> Open<'a> {
                     placeholder: "Filter rows…".into(),
                     kind: InputKind::Line(String::new()),
                     on_change: None,
+                    on_submit: None,
                 }
                 .mount(),
             );
@@ -421,6 +423,7 @@ impl<'a> Open<'a> {
                             placeholder: String::new(),
                             kind: InputKind::Paragraph(String::new()),
                             on_change: None,
+                            on_submit: None,
                         }
                         .mount(),
                     );

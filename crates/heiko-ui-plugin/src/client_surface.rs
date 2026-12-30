@@ -70,6 +70,7 @@ pub struct InputSlot {
     pub placeholder: String,
     pub kind: InputKind,
     pub on_change: Option<&'static str>,
+    pub on_submit: Option<Value>,
 }
 
 impl InputSlot {

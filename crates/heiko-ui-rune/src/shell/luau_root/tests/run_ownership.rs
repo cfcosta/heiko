@@ -793,3 +793,74 @@ fn run_header_and_inspector_omit_uuid_deduplicate_details_and_hide_private_check
         "closed inspector should show Details toggle"
     );
 }
+
+#[test]
+fn pressing_enter_in_run_composer_submits_message() {
+    use rune::{Key, KeyEvent, Mods};
+
+    let mut roots = Roots::default();
+    let installed = register_default_root(&mut roots);
+
+    let mut state = seeded_run_state(1280.0, 800.0, false);
+    state.navigate_workspace(Route::Run(RunId("run-b".into())));
+    state.take_workspace_events();
+
+    let mut runner = RuneScreenRunner::with_root(
+        state,
+        (1280.0, 800.0),
+        &roots,
+        &Choice::Installed(installed),
+    )
+    .expect("mount Run under heiko-default-root");
+    runner.settle();
+
+    runner.click("composer-input").expect("focus composer");
+    runner.settle();
+    for ch in "Hello from Enter".chars() {
+        runner.send_key(KeyEvent {
+            key: Key::Text(ch.to_string()),
+            mods: Mods::default(),
+        });
+    }
+    runner.send_key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    });
+    for ch in "Line two".chars() {
+        runner.send_key(KeyEvent {
+            key: Key::Text(ch.to_string()),
+            mods: Mods::default(),
+        });
+    }
+    runner.settle();
+    assert!(
+        runner.state_mut().take_workspace_events().is_empty(),
+        "Shift+Enter must not submit the run composer"
+    );
+
+    runner.send_key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    runner.settle();
+
+    let sent: Vec<_> = runner
+        .state_mut()
+        .take_workspace_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            WorkspaceEvent::Command(HostCommand::Say { run, text, .. }) => {
+                Some((run.0.to_string(), text))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        vec![("run-b".to_owned(), "Hello from Enter\nLine two".to_owned())]
+    );
+    assert!(runner.state().composer_text().is_empty());
+}

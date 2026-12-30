@@ -513,3 +513,204 @@ fn phone_revoke_is_bound_to_the_exact_pairing_shown_on_screen() {
         "{sent:?}"
     );
 }
+
+#[test]
+fn team_chat_enter_submits_and_shift_enter_inserts_newline() {
+    use heiko_ui_plugin::agents::{AgentId, NAME};
+    use rune::{Key, KeyEvent, Mods};
+
+    let mut roots = Roots::default();
+    let installed = register_default_root(&mut roots);
+
+    let agent: AgentId =
+        "0199b283-f06a-722b-8c75-476700ee1099".parse().unwrap();
+    let owner = agent.scope();
+    let mut state = workspace(1280.0);
+    state.window_size = (1280.0, 800.0);
+    let mut catalog = Catalog {
+        owners: Some(OwnerCatalog::new([
+            (heiko_ui_plugin::OwnerId::Personal, "Personal"),
+            (owner, "Milo"),
+        ])),
+        ..Catalog::default()
+    };
+    catalog.plugin_data.insert(
+        NAME.into(),
+        json!({
+            "agents": [{
+                "id": agent,
+                "name": "Milo",
+                "purpose": "Help coordinate tasks",
+                "status": { "state": "waiting" },
+                "triggers": [],
+                "used_today": 0,
+                "grant": { "since": 0, "tokens": 0 },
+                "queued": 1,
+                "notices": []
+            }]
+        })
+        .into(),
+    );
+    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
+    state.select_owner(owner);
+    state.navigate_workspace(Route::inbox());
+    state.take_workspace_events();
+
+    let mut runner = RuneScreenRunner::with_root(
+        state,
+        (1280.0, 800.0),
+        &roots,
+        &Choice::Installed(installed),
+    )
+    .expect("mount team chat under heiko-default-root");
+    runner.settle();
+
+    runner.click("team-message").expect("focus team-message input");
+    runner.settle();
+    for ch in "First line".chars() {
+        runner.send_key(KeyEvent {
+            key: Key::Text(ch.to_string()),
+            mods: Mods::default(),
+        });
+    }
+    runner.send_key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    });
+    for ch in "Second line".chars() {
+        runner.send_key(KeyEvent {
+            key: Key::Text(ch.to_string()),
+            mods: Mods::default(),
+        });
+    }
+    runner.settle();
+    assert!(
+        runner.state_mut().take_workspace_events().is_empty(),
+        "Shift+Enter must insert a newline without submitting"
+    );
+
+    runner.send_key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    runner.settle();
+
+    let sent = runner.state_mut().take_workspace_events();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [WorkspaceEvent::Command(HostCommand::PluginAct {
+                plugin,
+                action,
+                ..
+            })] if plugin == NAME
+                && action
+                    == &json!({
+                        "act": "for",
+                        "agent": agent,
+                        "operation": { "say": "First line\nSecond line" }
+                    })
+        ),
+        "Enter on team-message must submit AgentAction::Say; got {sent:?}"
+    );
+}
+
+#[test]
+fn agent_free_text_notice_enter_submits_answer() {
+    use heiko_ui_plugin::agents::{AgentId, NAME, NoticeId};
+    use rune::{Key, KeyEvent, Mods};
+
+    let mut roots = Roots::default();
+    let installed = register_default_root(&mut roots);
+
+    let agent: AgentId =
+        "0199b283-f06a-722b-8c75-476700ee1098".parse().unwrap();
+    let owner = agent.scope();
+    let question = NoticeId::allocate();
+    let mut state = workspace(1280.0);
+    state.window_size = (1280.0, 800.0);
+    let mut catalog = Catalog {
+        owners: Some(OwnerCatalog::new([
+            (heiko_ui_plugin::OwnerId::Personal, "Personal"),
+            (owner, "Milo"),
+        ])),
+        ..Catalog::default()
+    };
+    catalog.plugin_data.insert(
+        NAME.into(),
+        json!({
+            "agents": [{
+                "id": agent,
+                "name": "Milo",
+                "purpose": "Help coordinate tasks",
+                "status": { "state": "waiting" },
+                "triggers": [],
+                "used_today": 0,
+                "grant": { "since": 0, "tokens": 0 },
+                "queued": 0,
+                "notices": [{
+                    "id": question,
+                    "at": 1,
+                    "kind": "free_text",
+                    "text": "What should I prioritize?"
+                }]
+            }]
+        })
+        .into(),
+    );
+    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
+    state.select_owner(owner);
+    state.navigate_workspace(Route::inbox());
+    state.take_workspace_events();
+
+    let mut runner = RuneScreenRunner::with_root(
+        state,
+        (1280.0, 800.0),
+        &roots,
+        &Choice::Installed(installed),
+    )
+    .expect("mount agent notice under heiko-default-root");
+    runner.settle();
+
+    let dom_key = format!("agent-answer/{agent}/{question}");
+    runner.click(&dom_key).expect("focus notice answer input");
+    runner.settle();
+    for ch in "Ship it".chars() {
+        runner.send_key(KeyEvent {
+            key: Key::Text(ch.to_string()),
+            mods: Mods::default(),
+        });
+    }
+    runner.send_key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    runner.settle();
+
+    let sent = runner.state_mut().take_workspace_events();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [WorkspaceEvent::Command(HostCommand::PluginAct {
+                plugin,
+                action,
+                ..
+            })] if plugin == NAME
+                && action
+                    == &json!({
+                        "act": "for",
+                        "agent": agent,
+                        "operation": {
+                            "answer": {
+                                "notice": question,
+                                "answer": "Ship it"
+                            }
+                        }
+                    })
+        ),
+        "Enter on free-text notice input must submit the answer; got {sent:?}"
+    );
+}
