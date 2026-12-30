@@ -266,18 +266,16 @@ return heiko.plugin({
 		-- Tool calls summary and per-tool breakdown table.
 		if type(state.tools) == "table" and (state.tools.total or 0) > 0 then
 			table.insert(children, ui.rule())
-			local tool_head = {
-				ui.text("Tools"),
-				ui.spacer(),
+			local tool_meta = {
 				ui.num(heiko.count.plural(state.tools.total, "call")),
 			}
 			if (state.tools.errors or 0) > 0 then
-				table.insert(tool_head, ui.toned(heiko.count.plural(state.tools.errors, "error"), "bad"))
+				table.insert(tool_meta, ui.toned(heiko.count.plural(state.tools.errors, "error"), "bad"))
 			end
 			if (state.tools.measured or 0) > 0 then
-				table.insert(tool_head, ui.num(metrics.format_ms(state.tools.total_ms)))
+				table.insert(tool_meta, ui.num(metrics.format_ms(state.tools.total_ms)))
 			end
-			table.insert(children, ui.row(tool_head))
+			table.insert(children, ui.header("Tools", { meta = tool_meta }))
 
 			local sorted = metrics.sorted_tools(state.tools.by_name)
 			local table_rows = {}

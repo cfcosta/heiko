@@ -53,36 +53,29 @@
     "calls": {
       "call_docs": {
         "body": {
+          "answers": [
+            {
+              "action": "choose",
+              "args": {
+                "row": 0
+              },
+              "kind": "primary",
+              "label": "hooks.rs",
+              "piece": "button",
+              "size": "large"
+            },
+            {
+              "action": "choose",
+              "args": {
+                "row": 1
+              },
+              "kind": "plain",
+              "label": "plugins.md",
+              "piece": "button",
+              "size": "large"
+            }
+          ],
           "children": [
-            {
-              "piece": "text",
-              "text": "hooks.rs and plugins.md disagree on two hooks. Which should the reference follow?"
-            },
-            {
-              "children": [
-                {
-                  "action": "choose",
-                  "args": {
-                    "row": 0
-                  },
-                  "kind": "primary",
-                  "label": "hooks.rs",
-                  "piece": "button",
-                  "size": "large"
-                },
-                {
-                  "action": "choose",
-                  "args": {
-                    "row": 1
-                  },
-                  "kind": "plain",
-                  "label": "plugins.md",
-                  "piece": "button",
-                  "size": "large"
-                }
-              ],
-              "piece": "row"
-            },
             {
               "mono": false,
               "piece": "toned",
@@ -119,7 +112,8 @@
               "piece": "row"
             }
           ],
-          "piece": "card"
+          "piece": "ask",
+          "text": "hooks.rs and plugins.md disagree on two hooks. Which should the reference follow?"
         },
         "subject": "",
         "waits": true

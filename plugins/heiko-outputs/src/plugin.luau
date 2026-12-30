@@ -24,12 +24,11 @@ end
 -- was handed over, the agent's note, and Save, or where it was saved.
 -- On the workspace's page, `opens` adds a way to its run.
 local function row(one, opens)
-	local head = { ui.text(one.title or one.name), ui.spacer(), ui.num(outputs.size(one.size)) }
 	local meta = { { "File", ui.mono(one.path) } }
 	if one.version > 1 then
 		table.insert(meta, { "Version", "v" .. one.version })
 	end
-	local children = { ui.row(head), ui.details(meta) }
+	local children = { ui.header(one.title or one.name, { meta = outputs.size(one.size) }), ui.details(meta) }
 	if one.note ~= nil then
 		table.insert(children, ui.prose(one.note))
 	end

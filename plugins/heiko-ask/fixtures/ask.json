@@ -104,46 +104,39 @@
     "calls": {
       "call_ask": {
         "body": {
+          "answers": [
+            {
+              "action": "choose",
+              "args": {
+                "row": 0
+              },
+              "kind": "primary",
+              "label": "Hold the call open",
+              "piece": "button",
+              "size": "large"
+            },
+            {
+              "action": "choose",
+              "args": {
+                "row": 1
+              },
+              "kind": "plain",
+              "label": "End the turn",
+              "piece": "button",
+              "size": "large"
+            },
+            {
+              "action": "choose",
+              "args": {
+                "row": 2
+              },
+              "kind": "plain",
+              "label": "Hold, then time out",
+              "piece": "button",
+              "size": "large"
+            }
+          ],
           "children": [
-            {
-              "piece": "text",
-              "text": "How should the ask tool wait for your answer?"
-            },
-            {
-              "children": [
-                {
-                  "action": "choose",
-                  "args": {
-                    "row": 0
-                  },
-                  "kind": "primary",
-                  "label": "Hold the call open",
-                  "piece": "button",
-                  "size": "large"
-                },
-                {
-                  "action": "choose",
-                  "args": {
-                    "row": 1
-                  },
-                  "kind": "plain",
-                  "label": "End the turn",
-                  "piece": "button",
-                  "size": "large"
-                },
-                {
-                  "action": "choose",
-                  "args": {
-                    "row": 2
-                  },
-                  "kind": "plain",
-                  "label": "Hold, then time out",
-                  "piece": "button",
-                  "size": "large"
-                }
-              ],
-              "piece": "row"
-            },
             {
               "mono": false,
               "piece": "toned",
@@ -199,7 +192,8 @@
               "piece": "row"
             }
           ],
-          "piece": "card"
+          "piece": "ask",
+          "text": "How should the ask tool wait for your answer?"
         },
         "subject": "",
         "waits": true

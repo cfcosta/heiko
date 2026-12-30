@@ -68,130 +68,49 @@
                 {
                   "children": [
                     {
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#2 · BM25 tokenizer indexes snake_case and CamelCase both whole and split into sub-tokens",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "2"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "1 file",
-                              "tone": "neutral"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "2 days ago",
-                              "tone": "neutral"
-                            }
-                          ],
-                          "piece": "row"
+                      "age": "2 days ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "docbert · src/search/bm25.rs",
+                      "title": "#2 · BM25 tokenizer indexes snake_case and CamelCase both whole and split into sub-tokens",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "2"
                         },
-                        {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "docbert · src/search/bm25.rs",
-                          "tone": "neutral"
-                        }
-                      ],
-                      "piece": "card"
+                        "plugin": null
+                      }
                     },
                     {
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#1 · Run OCR only on PDF pages lacking an embedded text layer so born-digital PDFs stay fast",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "1"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "1 file",
-                              "tone": "neutral"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "3 days ago",
-                              "tone": "neutral"
-                            }
-                          ],
-                          "piece": "row"
+                      "age": "3 days ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "docbert · src/ingest/pdf.rs",
+                      "title": "#1 · Run OCR only on PDF pages lacking an embedded text layer so born-digital PDFs stay fast",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "1"
                         },
-                        {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "docbert · src/ingest/pdf.rs",
-                          "tone": "neutral"
-                        }
-                      ],
-                      "piece": "card"
+                        "plugin": null
+                      }
                     },
                     {
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#0 · BM25 recalls top 200 candidates and ColBERT reranks only the top 50",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "0"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "1 file",
-                              "tone": "neutral"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "4 days ago",
-                              "tone": "neutral"
-                            }
-                          ],
-                          "piece": "row"
+                      "age": "4 days ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "ColBERT late-interaction scoring scales linearly with candidate count; capping at 50 keeps p99 latency under 25 ms.",
+                      "title": "#0 · BM25 recalls top 200 candidates and ColBERT reranks only the top 50",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "0"
                         },
-                        {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "ColBERT late-interaction scoring scales linearly with candidate count; capping at 50 keeps p99 latency under 25 ms.",
-                          "tone": "neutral"
-                        }
-                      ],
-                      "piece": "card"
+                        "plugin": null
+                      }
                     }
                   ],
                   "piece": "stack"
@@ -224,10 +143,9 @@
                               "piece": "spacer"
                             },
                             {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "2 days ago",
-                              "tone": "neutral"
+                              "at": 1789827200000,
+                              "id": "timeline-entry-2",
+                              "piece": "ago"
                             }
                           ],
                           "piece": "row"
@@ -257,10 +175,9 @@
                               "piece": "spacer"
                             },
                             {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "3 days ago",
-                              "tone": "neutral"
+                              "at": 1789740800000,
+                              "id": "timeline-entry-1",
+                              "piece": "ago"
                             }
                           ],
                           "piece": "row"
@@ -290,10 +207,9 @@
                               "piece": "spacer"
                             },
                             {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "4 days ago",
-                              "tone": "neutral"
+                              "at": 1789654400000,
+                              "id": "timeline-entry-0",
+                              "piece": "ago"
                             }
                           ],
                           "piece": "row"
@@ -350,46 +266,19 @@
                 {
                   "children": [
                     {
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "0"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "1 file",
-                              "tone": "neutral"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "1 day ago",
-                              "tone": "neutral"
-                            }
-                          ],
-                          "piece": "row"
+                      "age": "1 day ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "homelab · hosts/nas/backup.nix",
+                      "title": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "0"
                         },
-                        {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "homelab · hosts/nas/backup.nix",
-                          "tone": "neutral"
-                        }
-                      ],
-                      "piece": "card"
+                        "plugin": null
+                      }
                     }
                   ],
                   "piece": "stack"
@@ -422,10 +311,9 @@
                               "piece": "spacer"
                             },
                             {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "1 day ago",
-                              "tone": "neutral"
+                              "at": 1789913600000,
+                              "id": "timeline-entry-0",
+                              "piece": "ago"
                             }
                           ],
                           "piece": "row"
@@ -482,214 +370,79 @@
                 {
                   "children": [
                     {
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#7 · Both 429 rate-limit and 503 overload responses retry and honor retry-after hints",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "7"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "1 file",
-                              "tone": "neutral"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "2 days ago",
-                              "tone": "neutral"
-                            }
-                          ],
-                          "piece": "row"
+                      "age": "2 days ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "429 indicates caller quota pressure while 503 indicates upstream load; retry policy handles both uniformly.",
+                      "title": "#7 · Both 429 rate-limit and 503 overload responses retry and honor retry-after hints",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "7"
                         },
-                        {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "429 indicates caller quota pressure while 503 indicates upstream load; retry policy handles both uniformly.",
-                          "tone": "neutral"
-                        }
-                      ],
-                      "piece": "card"
+                        "plugin": null
+                      }
                     },
                     {
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#6 · Server retry-after headers override local backoff up to max_delay (seconds or HTTP-date)",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "6"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "1 file",
-                              "tone": "neutral"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "4 days ago",
-                              "tone": "neutral"
-                            }
-                          ],
-                          "piece": "row"
+                      "age": "4 days ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "Honors RFC 9110 §10.2.3 delays and HTTP-dates; unparseable headers fall back to exponential backoff.",
+                      "title": "#6 · Server retry-after headers override local backoff up to max_delay (seconds or HTTP-date)",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "6"
                         },
-                        {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "Honors RFC 9110 §10.2.3 delays and HTTP-dates; unparseable headers fall back to exponential backoff.",
-                          "tone": "neutral"
-                        }
-                      ],
-                      "piece": "card"
+                        "plugin": null
+                      }
                     },
                     {
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#5 · Each WebSocket connection caps concurrency at 16 in-flight lanes including draining sockets",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "5"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "1 file",
-                              "tone": "neutral"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "5 days ago",
-                              "tone": "neutral"
-                            }
-                          ],
-                          "piece": "row"
+                      "age": "5 days ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "Pool backpressure counts per socket so draining sockets never exceed upstream stream limits.",
+                      "title": "#5 · Each WebSocket connection caps concurrency at 16 in-flight lanes including draining sockets",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "5"
                         },
-                        {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "Pool backpressure counts per socket so draining sockets never exceed upstream stream limits.",
-                          "tone": "neutral"
-                        }
-                      ],
-                      "piece": "card"
+                        "plugin": null
+                      }
                     },
                     {
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#4 · Transcript rewrites break the delta chain once and force a single full resend",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "4"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "1 file",
-                              "tone": "neutral"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "7 days ago",
-                              "tone": "neutral"
-                            }
-                          ],
-                          "piece": "row"
+                      "age": "7 days ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "Compaction or pruning edits the message prefix; the next request sends the full transcript and resumes deltas afterward.",
+                      "title": "#4 · Transcript rewrites break the delta chain once and force a single full resend",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "4"
                         },
-                        {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "Compaction or pruning edits the message prefix; the next request sends the full transcript and resumes deltas afterward.",
-                          "tone": "neutral"
-                        }
-                      ],
-                      "piece": "card"
+                        "plugin": null
+                      }
                     },
                     {
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#0-3",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "0-3"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "4 memories",
-                              "tone": "neutral"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "1 day ago",
-                              "tone": "neutral"
-                            }
-                          ],
-                          "piece": "row"
+                      "age": "1 day ago",
+                      "links": "4 memories",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "WS pool drains lanes before close with jittered deadlines, call_id|item_id continuations, and offline fake_openai tests",
+                      "title": "#0-3",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "0-3"
                         },
-                        {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "WS pool drains lanes before close with jittered deadlines, call_id|item_id continuations, and offline fake_openai tests",
-                          "tone": "neutral"
-                        }
-                      ],
-                      "piece": "card"
+                        "plugin": null
+                      }
                     }
                   ],
                   "piece": "stack"
@@ -722,10 +475,9 @@
                               "piece": "spacer"
                             },
                             {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "2 days ago",
-                              "tone": "neutral"
+                              "at": 1789827200000,
+                              "id": "timeline-entry-7",
+                              "piece": "ago"
                             }
                           ],
                           "piece": "row"
@@ -755,10 +507,9 @@
                               "piece": "spacer"
                             },
                             {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "4 days ago",
-                              "tone": "neutral"
+                              "at": 1789654400000,
+                              "id": "timeline-entry-6",
+                              "piece": "ago"
                             }
                           ],
                           "piece": "row"
@@ -788,10 +539,9 @@
                               "piece": "spacer"
                             },
                             {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "5 days ago",
-                              "tone": "neutral"
+                              "at": 1789568000000,
+                              "id": "timeline-entry-5",
+                              "piece": "ago"
                             }
                           ],
                           "piece": "row"
@@ -821,10 +571,9 @@
                               "piece": "spacer"
                             },
                             {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "7 days ago",
-                              "tone": "neutral"
+                              "at": 1789395200000,
+                              "id": "timeline-entry-4",
+                              "piece": "ago"
                             }
                           ],
                           "piece": "row"
@@ -854,10 +603,9 @@
                               "piece": "spacer"
                             },
                             {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "9 days ago",
-                              "tone": "neutral"
+                              "at": 1789222400000,
+                              "id": "timeline-entry-3",
+                              "piece": "ago"
                             }
                           ],
                           "piece": "row"
@@ -887,10 +635,9 @@
                               "piece": "spacer"
                             },
                             {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "10 days ago",
-                              "tone": "neutral"
+                              "at": 1789136000000,
+                              "id": "timeline-entry-2",
+                              "piece": "ago"
                             }
                           ],
                           "piece": "row"
@@ -920,10 +667,9 @@
                               "piece": "spacer"
                             },
                             {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "12 days ago",
-                              "tone": "neutral"
+                              "at": 1788963200000,
+                              "id": "timeline-entry-1",
+                              "piece": "ago"
                             }
                           ],
                           "piece": "row"
@@ -953,10 +699,9 @@
                               "piece": "spacer"
                             },
                             {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "14 days ago",
-                              "tone": "neutral"
+                              "at": 1788790400000,
+                              "id": "timeline-entry-0",
+                              "piece": "ago"
                             }
                           ],
                           "piece": "row"
@@ -1007,8 +752,9 @@
               "text": "gpt-6.2-sol"
             },
             {
-              "piece": "num",
-              "text": "14 days ago"
+              "at": 1788790400000,
+              "id": "entry-0",
+              "piece": "ago"
             }
           ],
           "piece": "row"
@@ -1096,8 +842,9 @@
               "text": "gpt-6-luna"
             },
             {
-              "piece": "num",
-              "text": "1 day ago"
+              "at": 1789913600000,
+              "id": "block-0-3",
+              "piece": "ago"
             },
             {
               "action": "forget",
@@ -1198,10 +945,9 @@
                           "piece": "spacer"
                         },
                         {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "9 days ago",
-                          "tone": "neutral"
+                          "at": 1789222400000,
+                          "id": "timeline-entry-3",
+                          "piece": "ago"
                         }
                       ],
                       "piece": "row"
@@ -1231,10 +977,9 @@
                           "piece": "spacer"
                         },
                         {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "10 days ago",
-                          "tone": "neutral"
+                          "at": 1789136000000,
+                          "id": "timeline-entry-2",
+                          "piece": "ago"
                         }
                       ],
                       "piece": "row"
@@ -1264,10 +1009,9 @@
                           "piece": "spacer"
                         },
                         {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "12 days ago",
-                          "tone": "neutral"
+                          "at": 1788963200000,
+                          "id": "timeline-entry-1",
+                          "piece": "ago"
                         }
                       ],
                       "piece": "row"
@@ -1297,10 +1041,9 @@
                           "piece": "spacer"
                         },
                         {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "14 days ago",
-                          "tone": "neutral"
+                          "at": 1788790400000,
+                          "id": "timeline-entry-0",
+                          "piece": "ago"
                         }
                       ],
                       "piece": "row"
@@ -1357,64 +1100,34 @@
                 {
                   "children": [
                     {
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#1 · Keep commits small, logical, and verified green before landing",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "1"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "3 days ago",
-                              "tone": "neutral"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "piece": "card"
+                      "age": "3 days ago",
+                      "links": null,
+                      "piece": "note",
+                      "pill": null,
+                      "text": "",
+                      "title": "#1 · Keep commits small, logical, and verified green before landing",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "1"
+                        },
+                        "plugin": null
+                      }
                     },
                     {
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#0 · Lead with the result before backing detail; skip filler and prompt restatements",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "0"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "6 days ago",
-                              "tone": "neutral"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "piece": "card"
+                      "age": "6 days ago",
+                      "links": null,
+                      "piece": "note",
+                      "pill": null,
+                      "text": "",
+                      "title": "#0 · Lead with the result before backing detail; skip filler and prompt restatements",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "0"
+                        },
+                        "plugin": null
+                      }
                     }
                   ],
                   "piece": "stack"
@@ -1446,10 +1159,9 @@
                               "piece": "spacer"
                             },
                             {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "3 days ago",
-                              "tone": "neutral"
+                              "at": 1789740800000,
+                              "id": "timeline-entry-1",
+                              "piece": "ago"
                             }
                           ],
                           "piece": "row"
@@ -1477,10 +1189,9 @@
                               "piece": "spacer"
                             },
                             {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "6 days ago",
-                              "tone": "neutral"
+                              "at": 1789481600000,
+                              "id": "timeline-entry-0",
+                              "piece": "ago"
                             }
                           ],
                           "piece": "row"
@@ -1525,8 +1236,9 @@
               "tone": "neutral"
             },
             {
-              "piece": "num",
-              "text": "6 days ago"
+              "at": 1789481600000,
+              "id": "entry-0",
+              "piece": "ago"
             }
           ],
           "piece": "row"

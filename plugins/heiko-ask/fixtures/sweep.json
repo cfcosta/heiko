@@ -53,36 +53,29 @@
     "calls": {
       "call_sweep": {
         "body": {
+          "answers": [
+            {
+              "action": "choose",
+              "args": {
+                "row": 0
+              },
+              "kind": "primary",
+              "label": "Delete them",
+              "piece": "button",
+              "size": "large"
+            },
+            {
+              "action": "choose",
+              "args": {
+                "row": 1
+              },
+              "kind": "plain",
+              "label": "Keep them",
+              "piece": "button",
+              "size": "large"
+            }
+          ],
           "children": [
-            {
-              "piece": "text",
-              "text": "Delete the 3 workspaces with no run, or keep them?"
-            },
-            {
-              "children": [
-                {
-                  "action": "choose",
-                  "args": {
-                    "row": 0
-                  },
-                  "kind": "primary",
-                  "label": "Delete them",
-                  "piece": "button",
-                  "size": "large"
-                },
-                {
-                  "action": "choose",
-                  "args": {
-                    "row": 1
-                  },
-                  "kind": "plain",
-                  "label": "Keep them",
-                  "piece": "button",
-                  "size": "large"
-                }
-              ],
-              "piece": "row"
-            },
             {
               "mono": false,
               "piece": "toned",
@@ -119,7 +112,8 @@
               "piece": "row"
             }
           ],
-          "piece": "card"
+          "piece": "ask",
+          "text": "Delete the 3 workspaces with no run, or keep them?"
         },
         "subject": "",
         "waits": true

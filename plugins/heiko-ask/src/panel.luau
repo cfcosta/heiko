@@ -144,19 +144,6 @@ local function foot(questions, draft)
 	return ui.row(row)
 end
 
--- Composes an ask panel card: question prompt, answer buttons, and any
--- follow-up pieces (focus description, preview, own answer, note, foot).
-local function ask_card(question_text, answer_buttons, rest)
-	local body = {
-		ui.text(question_text),
-		ui.row(answer_buttons),
-	}
-	for _, child in ipairs(rest or {}) do
-		table.insert(body, child)
-	end
-	return ui.card(body)
-end
-
 -- The review of several questions: each header and its answer, with a
 -- way back to it; Send answers leads once every one has one.
 local function review(questions, draft)
@@ -173,7 +160,7 @@ local function review(questions, draft)
 			}),
 		})
 	end
-	return ask_card(
+	return ui.ask(
 		"Send these answers?",
 		{ ui.button("Send answers", "send", {}, ask.ready(draft) and "primary" or "plain", nil, "large") },
 		{ ui.details(rows), foot(questions, draft) }
@@ -181,7 +168,7 @@ local function review(questions, draft)
 end
 
 -- The ask of the call `key.call` of the run `key.run`, under its row in
--- the feed: a card holding the question in view or the review.
+-- the feed: an ask card holding the question in view or the review.
 function panel.tree(key, questions, draft, focus)
 	if ask.reviewing(questions, draft) then
 		return review(questions, draft)
@@ -190,7 +177,7 @@ function panel.tree(key, questions, draft, focus)
 	local question = questions.questions[i + 1]
 	local rest = under(key, question, draft, focus, i)
 	table.insert(rest, foot(questions, draft))
-	return ask_card(question.question, answers(question, draft, i), rest)
+	return ui.ask(question.question, answers(question, draft, i), rest)
 end
 
 -- The card's body of a call that asked: each question's header and its

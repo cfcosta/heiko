@@ -109,46 +109,39 @@
     "calls": {
       "call_ask": {
         "body": {
+          "answers": [
+            {
+              "action": "choose",
+              "args": {
+                "row": 0
+              },
+              "kind": "primary",
+              "label": "Run list badge",
+              "piece": "button",
+              "size": "large"
+            },
+            {
+              "action": "choose",
+              "args": {
+                "row": 1
+              },
+              "kind": "plain",
+              "label": "Desktop notification",
+              "piece": "button",
+              "size": "large"
+            },
+            {
+              "action": "choose",
+              "args": {
+                "row": 2
+              },
+              "kind": "primary",
+              "label": "Parent run",
+              "piece": "button",
+              "size": "large"
+            }
+          ],
           "children": [
-            {
-              "piece": "text",
-              "text": "Where else should a pending question show up?"
-            },
-            {
-              "children": [
-                {
-                  "action": "choose",
-                  "args": {
-                    "row": 0
-                  },
-                  "kind": "primary",
-                  "label": "Run list badge",
-                  "piece": "button",
-                  "size": "large"
-                },
-                {
-                  "action": "choose",
-                  "args": {
-                    "row": 1
-                  },
-                  "kind": "plain",
-                  "label": "Desktop notification",
-                  "piece": "button",
-                  "size": "large"
-                },
-                {
-                  "action": "choose",
-                  "args": {
-                    "row": 2
-                  },
-                  "kind": "primary",
-                  "label": "Parent run",
-                  "piece": "button",
-                  "size": "large"
-                }
-              ],
-              "piece": "row"
-            },
             {
               "mono": false,
               "piece": "toned",
@@ -219,7 +212,8 @@
               "piece": "row"
             }
           ],
-          "piece": "card"
+          "piece": "ask",
+          "text": "Where else should a pending question show up?"
         },
         "subject": "",
         "waits": true

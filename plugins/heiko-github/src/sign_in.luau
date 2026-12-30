@@ -21,11 +21,6 @@ local function permissions()
 	return ui.disclosure("Repository permissions", { ui.details(sign_in.PERMISSIONS) }, true)
 end
 
--- A line with a state's icon before it: `working`, `met`, `stopped`.
-local function marked(state, piece)
-	return ui.row({ ui.status(state), piece })
-end
-
 -- What happens on GitHub, in order: numbered steps under a disclosure.
 local function on_github()
 	return ui.disclosure("On GitHub", {
@@ -42,7 +37,7 @@ end
 local function waiting(code)
 	return {
 		ui.alert("info", code.url .. " · expires in " .. code.expires, code.code),
-		marked("working", ui.text("Waiting for you to approve heiko on GitHub…")),
+		ui.status("working", nil, "Waiting for you to approve heiko on GitHub…"),
 		on_github(),
 		ui.stack({
 			ui.button("Copy code and open GitHub again", "heiko.copy", { text = code.code, url = "https://" .. code.url }, "plain"),
@@ -62,7 +57,7 @@ local function token_form(state)
 		ui.secret(github.SECRET, { placeholder = "github_pat_…" }),
 	}
 	if state.state == "checking" then
-		table.insert(children, marked("working", ui.text("Checking the token…")))
+		table.insert(children, ui.status("working", nil, "Checking the token…"))
 	elseif state.state == "failed" then
 		table.insert(children, ui.alert("bad", state.error))
 	end
@@ -86,11 +81,11 @@ function sign_in.form(state, token, done)
 			ui.stack({ ui.button("Sign in with GitHub", "sign_in", {}, "primary"), token_link() }),
 		}
 	elseif state.state == "starting" then
-		children = { marked("working", ui.text("Asking GitHub for a code…")) }
+		children = { ui.status("working", nil, "Asking GitHub for a code…") }
 	elseif state.state == "waiting" then
 		children = waiting(state.code)
 	elseif state.state == "checking" then
-		children = { marked("working", ui.text("Checking…")) }
+		children = { ui.status("working", nil, "Checking…") }
 	elseif state.state == "signed_in" then
 		local buttons = {}
 		if done then

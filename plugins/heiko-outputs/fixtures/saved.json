@@ -90,20 +90,15 @@
         {
           "children": [
             {
-              "children": [
-                {
-                  "piece": "text",
-                  "text": "Latency report"
-                },
-                {
-                  "piece": "spacer"
-                },
+              "actions": [],
+              "meta": [
                 {
                   "piece": "num",
                   "text": "3.9 KB"
                 }
               ],
-              "piece": "row"
+              "piece": "header",
+              "title": "Latency report"
             },
             {
               "piece": "details",
@@ -154,20 +149,15 @@
         {
           "children": [
             {
-              "children": [
-                {
-                  "piece": "text",
-                  "text": "p99 by stage"
-                },
-                {
-                  "piece": "spacer"
-                },
+              "actions": [],
+              "meta": [
                 {
                   "piece": "num",
                   "text": "48.2 KB"
                 }
               ],
-              "piece": "row"
+              "piece": "header",
+              "title": "p99 by stage"
             },
             {
               "piece": "details",

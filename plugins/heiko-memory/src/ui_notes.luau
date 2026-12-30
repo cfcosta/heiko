@@ -146,7 +146,7 @@ local function entries_timeline(list: { MemoryEntry }, now: number): any
 						params = { note = tostring(entry.id) },
 					}),
 					ui.spacer(),
-					ui.toned(M.ago(now, entry.at), "neutral"),
+					ui.ago(`timeline-entry-{entry.id}`, entry.at),
 				}),
 			},
 		})
@@ -155,48 +155,34 @@ local function entries_timeline(list: { MemoryEntry }, now: number): any
 end
 
 local function entry_row(entry: MemoryEntry, now: number): any
-	local head: { any } = {
-		ui.link(`#{entry.id} · {entry.text}`, "notes", {
-			params = { note = tostring(entry.id) },
-		}),
-	}
-	if entry.stale ~= nil then
-		table.insert(head, ui.pill("stale") :: any)
-	elseif entry.superseded_by ~= nil then
-		table.insert(head, ui.pill("superseded") :: any)
-	end
-	table.insert(head, ui.spacer() :: any)
+	local pill: string? = if entry.stale ~= nil
+		then "stale"
+		elseif entry.superseded_by ~= nil then "superseded"
+		else nil
 	local files_count = if entry.tracked then #entry.tracked.paths else 0
-	if files_count > 0 then
-		table.insert(head, ui.toned(heiko.count.plural(files_count, "file"), "neutral") :: any)
-	end
-	table.insert(head, ui.toned(M.ago(now, entry.at), "neutral") :: any)
-	local children: { any } = { ui.row(head) }
-	local subtext = entry_subtext(entry)
-	if subtext ~= nil and subtext ~= "" then
-		table.insert(children, ui.toned(subtext, "neutral") :: any)
-	end
-	return ui.card(children)
+	local links: string? = if files_count > 0 then heiko.count.plural(files_count, "file") else nil
+	return ui.note({
+		title = `#{entry.id} · {entry.text}`,
+		pill = pill,
+		links = links,
+		age = M.ago(now, entry.at),
+		text = entry_subtext(entry) or "",
+		page = "notes",
+		params = { note = tostring(entry.id) },
+	})
 end
 
 local function block_row(item: entries.WakeBlock, now: number): any
 	local span = item.hi - item.lo
-	local head: { any } = {
-		ui.link(`#{item.id}`, "notes", {
-			params = { note = item.id },
-		}),
-		ui.spacer(),
-		ui.toned(heiko.count.plural(span, "memory", "memories"), "neutral"),
-	}
-	if item.at ~= nil then
-		table.insert(head, ui.toned(M.ago(now, item.at), "neutral") :: any)
-	end
-	local children: { any } = { ui.row(head) }
 	local summary = (string.gsub(item.text, "`", ""))
-	if summary ~= "" then
-		table.insert(children, ui.toned(summary, "neutral") :: any)
-	end
-	return ui.card(children)
+	return ui.note({
+		title = `#{item.id}`,
+		links = heiko.count.plural(span, "memory", "memories"),
+		age = if item.at ~= nil then M.ago(now, item.at) else nil,
+		text = summary,
+		page = "notes",
+		params = { note = item.id },
+	})
 end
 
 local function link_params(owner: string?, note_id: string): { [string]: string }
@@ -225,7 +211,7 @@ function M.entry_tree(entry: MemoryEntry, now: number, owner: string?): any
 	if src.model ~= nil then
 		table.insert(top_bar, ui.num(src.model) :: any)
 	end
-	table.insert(top_bar, ui.num(M.ago(now, entry.at)) :: any)
+	table.insert(top_bar, ui.ago(`entry-{entry.id}`, entry.at) :: any)
 
 	local article: { any } = {}
 	if entry.stale ~= nil then
@@ -287,7 +273,7 @@ function M.block_tree(block: entries.BlockDetail, now: number, owner: string?): 
 		table.insert(top_bar, ui.num(block.model) :: any)
 	end
 	if block.at ~= nil then
-		table.insert(top_bar, ui.num(M.ago(now, block.at)) :: any)
+		table.insert(top_bar, ui.ago(`block-{block.id}`, block.at) :: any)
 	end
 	if block.settled then
 		local forget_args: { [string]: string } = if owner == nil

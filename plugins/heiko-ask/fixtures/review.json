@@ -111,24 +111,17 @@
     "calls": {
       "call_ask": {
         "body": {
+          "answers": [
+            {
+              "action": "send",
+              "args": {},
+              "kind": "primary",
+              "label": "Send answers",
+              "piece": "button",
+              "size": "large"
+            }
+          ],
           "children": [
-            {
-              "piece": "text",
-              "text": "Send these answers?"
-            },
-            {
-              "children": [
-                {
-                  "action": "send",
-                  "args": {},
-                  "kind": "primary",
-                  "label": "Send answers",
-                  "piece": "button",
-                  "size": "large"
-                }
-              ],
-              "piece": "row"
-            },
             {
               "piece": "details",
               "rows": [
@@ -248,7 +241,8 @@
               "piece": "row"
             }
           ],
-          "piece": "card"
+          "piece": "ask",
+          "text": "Send these answers?"
         },
         "subject": "",
         "waits": true
