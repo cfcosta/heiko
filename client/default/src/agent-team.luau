@@ -180,8 +180,11 @@ local function wrap(
     view: View, content: heiko.Piece, window: heiko.Window, children: heiko.RootChildren, overlays: { heiko.Overlay }
 ): heiko.Piece
     local inbox = window.state.inbox_list
+    local has_notices = window.state.agents ~= nil
+        and window.state.agents.notices ~= nil
+        and #window.state.agents.notices > 0
     if view.first_request and inbox and inbox.waiting == 0 and inbox.done == 0 and not inbox.showing_done
-        and not window.state.inbox_preview and not children["native/inbox-plugin-rows"] then
+        and not window.state.inbox_preview and not children["native/inbox-plugin-rows"] and not has_notices then
         return first_request(view, children)
     end
     local size = width(window)

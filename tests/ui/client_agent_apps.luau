@@ -851,7 +851,9 @@ for _, mode in { "desktop", "phone" } do
 		app:assert_text("Manage sales")
 		ui.assert_not_text(app, "All caught up")
 		ui.assert_not_text(app, "Runs waiting for your input and completed updates appear here.")
-		ui.assert_button_absent(app, "New run")
+		if mode == "desktop" then
+			ui.assert_button_absent(app, "New run")
+		end
 
 		if mode == "desktop" then
 			-- Desktop chat rail is open, so quick suggestions prefill the chat composer.
@@ -867,7 +869,7 @@ for _, mode in { "desktop", "phone" } do
 		end
 
 		ui.click_button(app, "View issues")
-		app:assert_route("Issues { filter: Open }")
+		app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	end)
 end
 

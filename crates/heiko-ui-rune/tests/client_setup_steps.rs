@@ -52,7 +52,7 @@ impl UiPlugin for Forge {
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new().contribute(
             points::SETUP,
-            |_, view: &mut ViewCx<'_, Self>| {
+            |_, _view: &mut ViewCx<'_, Self>| {
                 Some(SetupView {
                     step: STEP,
                     at: SetupAt::Forge,
@@ -402,6 +402,7 @@ end }
     let mut runner =
         RuneScreenRunner::with_root(state, DESKTOP, &roots, &choice).unwrap();
     runner.state_mut().take_workspace_events();
+    runner.settle();
 
     click(&mut runner, "Get started");
     assert_eq!(route(&runner), setup(FIRST));
@@ -426,6 +427,7 @@ end }
         ws.synced.catalog.pull_requests = false;
         ((), ws.start_setup(SetupStep::Welcome))
     });
+    runner.settle();
     click(&mut runner, "Get started");
     click(&mut runner, "Skip for now");
     assert_eq!(route(&runner), forge_route);
@@ -438,6 +440,7 @@ end }
         ws.synced.catalog.pull_requests = true;
         ((), ws.start_setup(SetupStep::Welcome))
     });
+    runner.settle();
     click(&mut runner, "Get started");
     click(&mut runner, "Skip for now");
     assert_eq!(route(&runner), Route::inbox());

@@ -1209,7 +1209,8 @@ impl HeadlessWorkspace {
     pub fn start_setup(&mut self, step: SetupStep) -> Vec<WorkspaceEvent> {
         self.back_stack.clear();
         self.setup.reset();
-        self.setup_import = matches!(step, SetupStep::Repos | SetupStep::Cloning);
+        self.setup_import =
+            matches!(step, SetupStep::Repos | SetupStep::Cloning);
         self.route = Route::Setup(step);
         self.entered()
     }
@@ -1284,8 +1285,9 @@ impl HeadlessWorkspace {
                 {
                     return self.continue_setup(Some(next));
                 }
-                self.next_onboarding_forge(steps)
-                    .or_else(|| next_setup_page(steps, SetupAt::Extension, None))
+                self.next_onboarding_forge(steps).or_else(|| {
+                    next_setup_page(steps, SetupAt::Extension, None)
+                })
             }
             SetupAt::Extension => {
                 next_setup_page(steps, SetupAt::Extension, Some(page))

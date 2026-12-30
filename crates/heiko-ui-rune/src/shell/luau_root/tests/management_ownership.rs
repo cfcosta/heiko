@@ -519,6 +519,7 @@ fn team_chat_enter_submits_and_shift_enter_inserts_newline() {
     use heiko_ui_plugin::agents::{AgentId, NAME};
     use rune::{Key, KeyEvent, Mods};
 
+    heiko_ui_state::plugins::install_if_unset(agents);
     let mut roots = Roots::default();
     let installed = register_default_root(&mut roots);
 
@@ -565,7 +566,9 @@ fn team_chat_enter_submits_and_shift_enter_inserts_newline() {
     .expect("mount team chat under heiko-default-root");
     runner.settle();
 
-    runner.click("team-message").expect("focus team-message input");
+    runner
+        .click("team-message")
+        .expect("focus team-message input");
     runner.settle();
     for ch in "First line".chars() {
         runner.send_key(KeyEvent {
@@ -623,6 +626,7 @@ fn agent_free_text_notice_enter_submits_answer() {
     use heiko_ui_plugin::agents::{AgentId, NAME, NoticeId};
     use rune::{Key, KeyEvent, Mods};
 
+    heiko_ui_state::plugins::install_if_unset(agents);
     let mut roots = Roots::default();
     let installed = register_default_root(&mut roots);
 

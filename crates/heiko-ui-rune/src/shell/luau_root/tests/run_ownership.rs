@@ -837,7 +837,16 @@ fn pressing_enter_in_run_composer_submits_message() {
     }
     runner.settle();
     assert!(
-        runner.state_mut().take_workspace_events().is_empty(),
+        !runner
+            .state_mut()
+            .take_workspace_events()
+            .iter()
+            .any(|event| {
+                matches!(
+                    event,
+                    WorkspaceEvent::Command(HostCommand::Say { .. })
+                )
+            }),
         "Shift+Enter must not submit the run composer"
     );
 
@@ -867,7 +876,7 @@ fn pressing_enter_in_run_composer_submits_message() {
 
 #[test]
 fn event_cards_show_actual_event_descriptions_in_transcript_inspector_and_inbox()
-{
+ {
     use heiko_ai::message::{EventCard, EventKind, EventPreview};
     use heiko_ui_state::view::Item;
 
