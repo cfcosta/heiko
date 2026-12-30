@@ -29,7 +29,7 @@ use heiko_ui_plugin::{
     RunInfo,
     points::{self, AtCard},
     step::{Body, Receipt, Step},
-    tree::{Node, Tone as TreeTone},
+    tree::Node,
 };
 use heiko_ui_state::{
     plugins::Origin,
@@ -634,7 +634,7 @@ impl TranscriptTools {
                         .child(
                             text(label)
                                 .font(text_style(Type::CAPTION))
-                                .color(stat_tone_color(stat.tone, &t))
+                                .color(t.tone(stat.tone))
                                 .shrink()
                                 .min_w(0.0)
                                 .truncate(),
@@ -758,30 +758,6 @@ fn parse_mark_state(mark: &str) -> Option<State> {
         "failing" => Some(State::Failing),
         "asks" => Some(State::Asks),
         _ => None,
-    }
-}
-
-fn stat_tone_color(
-    tone: heiko_ui_kit_rune::theme::Tone,
-    t: &Theme,
-) -> rune::Color {
-    use heiko_ui_kit_rune::theme::Tone;
-    match tone {
-        Tone::Danger => t.red,
-        Tone::Warn => t.change,
-        Tone::Good => t.green,
-        Tone::Info => t.blue,
-        Tone::Quiet => t.text_soft,
-    }
-}
-
-fn tone_color(tone: TreeTone, t: &Theme) -> rune::Color {
-    match tone {
-        TreeTone::Bad => t.red,
-        TreeTone::Warn => t.change,
-        TreeTone::Good => t.green,
-        TreeTone::Info => t.blue,
-        TreeTone::Neutral => t.text_soft,
     }
 }
 
@@ -951,19 +927,22 @@ fn render_step_body_scoped(
                 t,
             )
         }
-        Body::Names { names, .. } => row()
-            .w_full()
-            .min_w(0.0)
-            .flex_wrap()
-            .gap(sp(2.0))
-            .children(names.iter().map(|n| {
-                text(&n.text)
-                    .font(text_style(Type::CODE))
-                    .color(
-                        n.tone.map_or(t.text_soft, |tone| tone_color(tone, t)),
-                    )
-                    .selectable(true)
-            })),
+        Body::Names { names, .. } => {
+            row().w_full().min_w(0.0).flex_wrap().gap(sp(2.0)).children(
+                names.iter().map(|n| {
+                    text(&n.text)
+                        .font(text_style(Type::CODE))
+                        .color(n.tone.map_or(t.text_soft, |tone| {
+                            heiko_ui_tree_rune::tone_color(
+                                tone,
+                                t.text_soft,
+                                palette,
+                            )
+                        }))
+                        .selectable(true)
+                }),
+            )
+        }
         Body::Calls {
             calls, after, foot, ..
         } => {

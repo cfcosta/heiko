@@ -21,7 +21,7 @@ use heiko_ui_state::{
 use rune::{El, col, edit_access, row, text, text_input};
 
 use crate::{
-    shell::ContentFrame,
+    shell::{ContentFrame, luau_root::plugin_helpers::draw_input_box},
     state::{RuneShellState, ShellLayout},
 };
 
@@ -62,19 +62,7 @@ fn field_box(label: &str, input: El, t: &Theme) -> El {
                 .color(t.text_soft)
                 .wrap(),
         )
-        .child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .min_h(size::BUTTON)
-                .px(sp(3.0))
-                .py(sp(2.0))
-                .center_y()
-                .radius(radius::CONTROL)
-                .fill(t.bg)
-                .border(size::LINE, t.border_strong)
-                .child(input.label(label)),
-        )
+        .child(draw_input_box(t, None, input.label(label)).fill(t.bg))
 }
 
 fn summary_row(label: &str, value: impl Into<String>, t: &Theme) -> El {

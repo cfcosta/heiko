@@ -354,7 +354,7 @@ where
             .placeholder(field.placeholder, theme.dim)
             .single_line()
             .max_len(field.max_len)
-            .w_full()
+            .grow(1.0)
             .min_w(0.)
             .on_edit(edit_access(move |s: &mut RuneShellState| {
                 let active = active_host
@@ -381,7 +381,8 @@ where
             });
         }
 
-        body = body.child(input);
+        body = body
+            .child(super::plugin_helpers::draw_input_box(theme, None, input));
     }
 
     if let Some(message) = spec.error {

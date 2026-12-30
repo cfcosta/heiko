@@ -39,7 +39,7 @@ use crate::{
     shell::{
         ContentFrame,
         luau_root::{
-            plugin_helpers::ScopedSlotSpec,
+            plugin_helpers::{ScopedSlotSpec, draw_bordered_input_col},
             scoped_plugin::{Mounted, Scope},
         },
     },
@@ -320,28 +320,27 @@ fn scoped_provider_body(
 }
 
 pub(crate) fn setup_repo_filter(s: &RuneShellState, t: &Theme) -> El {
-    row()
-        .w_full()
-        .min_w(0.0)
-        .min_h(size::BUTTON)
-        .px(sp(3.0))
-        .py(sp(1.5))
-        .center_y()
-        .gap(sp(2.0))
-        .radius(radius::CONTROL)
-        .fill(t.card)
-        .border(size::LINE, t.border)
-        .child(icon(Icon::Search, IconSize::BASE, t.dim))
-        .child(
-            text_input(&s.repo_filter.edit, text_style(Type::BODY))
-                .key("input-repo-filter")
-                .label("Filter your repositories")
-                .color(t.text)
-                .placeholder("Filter your repositories", t.dim)
-                .w_full()
-                .min_w(0.0)
-                .on_edit(edit_access(|st: &mut RuneShellState| {
-                    &mut st.repo_filter.edit
-                })),
-        )
+    draw_bordered_input_col(
+        t,
+        row()
+            .w_full()
+            .min_w(0.0)
+            .center_y()
+            .gap(sp(2.0))
+            .child(icon(Icon::Search, IconSize::BASE, t.dim))
+            .child(
+                text_input(&s.repo_filter.edit, text_style(Type::BODY))
+                    .key("input-repo-filter")
+                    .label("Filter your repositories")
+                    .color(t.text)
+                    .placeholder("Filter your repositories", t.dim)
+                    .w_full()
+                    .min_w(0.0)
+                    .on_edit(edit_access(|st: &mut RuneShellState| {
+                        &mut st.repo_filter.edit
+                    })),
+            ),
+    )
+    .min_h(size::BUTTON)
+    .justify_center()
 }

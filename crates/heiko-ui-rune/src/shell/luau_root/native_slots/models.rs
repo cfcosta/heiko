@@ -13,6 +13,7 @@ use crate::{
     shell::{
         ContentFrame,
         luau_root::{
+            plugin_helpers::draw_input_box,
             scoped_plugin::Mounted,
             secret_slot::{
                 SecretFieldSpec,
@@ -144,39 +145,47 @@ pub(crate) fn draw_oauth_signin_slot<
         let (acc_edit, acc_submit) =
             (expected_account.clone(), expected_account.clone());
 
-        let paste = text_input(edit_ref, text_style(Type::BODY))
-            .key(config.paste_input_id)
-            .label(format!("{} sign-in callback URL", config.display_name))
-            .color(t.text)
-            .placeholder(config.paste_placeholder, t.dim)
-            .w_full()
-            .min_w(0.0)
-            .single_line()
-            .on_edit(edit_access(move |s: &mut RuneShellState| {
-                if !can_accept_input(s, &tr_edit, attempt, acc_edit.as_deref())
-                {
-                    return &mut s.ignored_edit;
-                }
-                s.plugin_inputs
-                    .entry(config.paste_buffer_key.to_owned())
-                    .or_insert_with(|| TextEdit::new("").secure())
-            }))
-            .on_submit(move |s: &mut RuneShellState, _tx| {
-                let submitted = s
-                    .plugin_inputs
-                    .get(config.paste_buffer_key)
-                    .map(|edit| edit.text.clone())
-                    .unwrap_or_default();
-                let guard = tr_submit.lock().expect("oauth tracker");
-                submit_callback(
-                    config,
-                    s,
-                    &guard.inner,
-                    attempt,
-                    acc_submit.as_deref(),
-                    &submitted,
-                );
-            });
+        let paste = draw_input_box(
+            &t,
+            None,
+            text_input(edit_ref, text_style(Type::BODY))
+                .key(config.paste_input_id)
+                .label(format!("{} sign-in callback URL", config.display_name))
+                .color(t.text)
+                .placeholder(config.paste_placeholder, t.dim)
+                .grow(1.0)
+                .min_w(0.0)
+                .single_line()
+                .on_edit(edit_access(move |s: &mut RuneShellState| {
+                    if !can_accept_input(
+                        s,
+                        &tr_edit,
+                        attempt,
+                        acc_edit.as_deref(),
+                    ) {
+                        return &mut s.ignored_edit;
+                    }
+                    s.plugin_inputs
+                        .entry(config.paste_buffer_key.to_owned())
+                        .or_insert_with(|| TextEdit::new("").secure())
+                }))
+                .on_submit(move |s: &mut RuneShellState, _tx| {
+                    let submitted = s
+                        .plugin_inputs
+                        .get(config.paste_buffer_key)
+                        .map(|edit| edit.text.clone())
+                        .unwrap_or_default();
+                    let guard = tr_submit.lock().expect("oauth tracker");
+                    submit_callback(
+                        config,
+                        s,
+                        &guard.inner,
+                        attempt,
+                        acc_submit.as_deref(),
+                        &submitted,
+                    );
+                }),
+        );
 
         let open_btn = index.waiting_url().map(|url| {
             let url = url.to_owned();

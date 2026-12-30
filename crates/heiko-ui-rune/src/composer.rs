@@ -14,7 +14,7 @@ use heiko_ui_state::{
     route::Route,
     workspace::headless::{ComposerTarget, HeadlessWorkspace},
 };
-use rune::{Cursor, El, col, edit_access, el, row, text, text_input};
+use rune::{El, col, edit_access, row, text, text_input};
 
 use crate::{
     format::content_width,
@@ -638,22 +638,13 @@ fn draw_composer(
                 )
                 .child(text(meta).font(text_style(Type::SMALL)).color(t.dim))
                 .child(
-                    el().key(format!("composer-attachment-remove-{idx}"))
-                        .role("button")
+                    pieces::btn("×", BtnKind::Ghost, BtnSize::Small, t)
+                        .key(format!("composer-attachment-remove-{idx}"))
                         .label(format!("Remove {}", image.label))
                         .focusable(true)
-                        .cursor(Cursor::Pointer)
-                        .px(sp(1.0))
-                        .radius(radius::CONTROL)
-                        .hover_fill(t.card)
                         .on_press(editor.press(move |state| {
                             state.draft_media.remove(&remove_key, id);
-                        }))
-                        .child(
-                            text("×")
-                                .font(text_style(Type::CONTROL))
-                                .color(t.muted),
-                        ),
+                        })),
                 );
             chips = chips.child(chip);
         }

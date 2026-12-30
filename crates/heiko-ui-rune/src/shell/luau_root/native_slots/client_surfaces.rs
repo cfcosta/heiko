@@ -131,21 +131,19 @@ fn draw_native_slot(
             let code = col()
                 .key(prompt.body_key.clone())
                 .w_full()
-                .padding(sp(2.0))
-                .fill(frame.theme.well)
-                .radius(radius::CARD)
-                .border(size::LINE, frame.theme.border)
+                .min_w(0.0)
                 .gap(sp(1.0))
                 .child(
                     text(prompt.file_label.clone())
                         .font(mono_style(12.0, Weight::SEMIBOLD))
                         .color(frame.theme.muted),
                 )
-                .child(
-                    text(prompt.body.trim_end().to_owned())
-                        .font(mono_style(13.0, Weight::NORMAL))
-                        .color(frame.theme.text),
-                );
+                .child(heiko_ui_tree_rune::prose::draw_code_block(
+                    None,
+                    prompt.body.trim_end(),
+                    None,
+                    &heiko_ui_data::theme::Palette::HEIKO,
+                ));
             let buttons = row()
                 .gap(sp(2.0))
                 .child(decision_btn(
@@ -170,6 +168,7 @@ fn draw_native_slot(
                 .gap(sp(2.0))
                 .child(
                     row()
+                        .center_y()
                         .gap(sp(2.0))
                         .child(
                             text(prompt.title.clone())
@@ -179,11 +178,11 @@ fn draw_native_slot(
                                 ))
                                 .color(frame.theme.text),
                         )
-                        .child(
-                            text(prompt.badge.clone())
-                                .font(text_style(Type::CAPTION))
-                                .color(frame.theme.muted),
-                        ),
+                        .child(pieces::badge(
+                            prompt.badge.clone(),
+                            false,
+                            frame.theme,
+                        )),
                 )
                 .child(code)
                 .child(buttons)
