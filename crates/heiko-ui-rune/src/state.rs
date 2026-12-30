@@ -1,7 +1,7 @@
 //! Pure Rust shell state, responsive layout breakpoints, navigation reducer,
 //! and workspace dispatch for Heiko's Rune interface (ADR 0045, ADR 0075).
 
-mod commands;
+pub(crate) mod commands;
 pub(crate) mod submission;
 use submission::{PendingSaves, Save};
 type ComposerSave = Save<heiko_crdt::egwalker::DraftSlot>;
@@ -59,8 +59,9 @@ use crate::{
 /// Host environment mode for [`RuneShellState`].
 ///
 /// Desktop shells may toggle centered phone preview or disable the local
-/// repository folder picker; remote phone shells never have phone preview or
-/// local repository folders, and instead track host connectivity.
+/// repository folder picker; remote phone shells never have local repository
+/// folders, track host connectivity, and may also render inside a centered
+/// phone preview frame on desktop hosts (`app:preview()` / `--phone`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellMode {
     Desktop {
@@ -73,6 +74,9 @@ pub enum ShellMode {
     Remote {
         /// Whether the remote phone shell is currently connected to its host.
         connected: bool,
+        /// Whether the remote phone shell is rendered inside a centered
+        /// 390×844 phone preview frame on a desktop host.
+        phone_preview: bool,
     },
 }
 
@@ -100,6 +104,9 @@ impl ShellMode {
             Self::Desktop {
                 phone_preview: true,
                 ..
+            } | Self::Remote {
+                phone_preview: true,
+                ..
             }
         )
     }
@@ -117,16 +124,28 @@ impl ShellMode {
     pub const fn remote_connection(self) -> Option<bool> {
         match self {
             Self::Desktop { .. } => None,
-            Self::Remote { connected } => Some(connected),
+            Self::Remote { connected, .. } => Some(connected),
         }
     }
 
     pub const fn is_remote_connected(self) -> bool {
-        matches!(self, Self::Remote { connected: true })
+        matches!(
+            self,
+            Self::Remote {
+                connected: true,
+                ..
+            }
+        )
     }
 
     pub const fn is_remote_offline(self) -> bool {
-        matches!(self, Self::Remote { connected: false })
+        matches!(
+            self,
+            Self::Remote {
+                connected: false,
+                ..
+            }
+        )
     }
 }
 
@@ -820,17 +839,19 @@ impl RuneShellState {
         self.mode.is_remote()
     }
 
-    /// Whether the desktop shell renders a centered 390×844 phone preview.
-    /// Always `false` on a remote phone shell.
+    /// Whether the shell renders a centered 390×844 phone preview inside a
+    /// desktop window.
     pub const fn phone_preview(&self) -> bool {
         self.mode.is_phone_preview()
     }
 
-    /// Enables or disables centered phone preview on a desktop shell.
-    /// No-op on a remote phone shell, which cannot enter phone preview.
+    /// Enables or disables centered phone preview.
     pub fn set_phone_preview(&mut self, enabled: bool) {
-        if let ShellMode::Desktop { phone_preview, .. } = &mut self.mode {
-            *phone_preview = enabled;
+        match &mut self.mode {
+            ShellMode::Desktop { phone_preview, .. }
+            | ShellMode::Remote { phone_preview, .. } => {
+                *phone_preview = enabled;
+            }
         }
     }
 
@@ -855,7 +876,10 @@ impl RuneShellState {
     /// Marks this shell as a remote phone shell, starting offline until connected.
     pub fn use_remote_shell(&mut self) {
         if !self.mode.is_remote() {
-            self.mode = ShellMode::Remote { connected: false };
+            self.mode = ShellMode::Remote {
+                connected: false,
+                phone_preview: false,
+            };
         }
     }
 
@@ -863,6 +887,7 @@ impl RuneShellState {
     pub fn set_remote_connection(&mut self, connected: bool) {
         if let ShellMode::Remote {
             connected: is_connected,
+            ..
         } = &mut self.mode
         {
             *is_connected = connected;
@@ -885,7 +910,10 @@ impl RuneShellState {
         let mut next =
             Self::from_shared(self.workspace.clone(), self.viewport_width());
         next.client_scope = scope;
-        next.mode = ShellMode::Remote { connected };
+        next.mode = ShellMode::Remote {
+            connected,
+            phone_preview: self.mode.is_phone_preview(),
+        };
         next.window_size = self.window_size;
         if self.phone_client_root_ready() {
             next.start_embedded_phone_client_root();
@@ -2247,10 +2275,16 @@ mod shell_mode_and_health_tests {
         assert!(state.phone_preview());
         assert!(state.local_repo_folders_available());
 
-        // Transitioning to remote starts offline and makes desktop-only flags
-        // unrepresentable.
+        // Transitioning to remote starts offline, disables local repo folders,
+        // and clears any prior desktop phone preview flag.
         state.use_remote_shell();
-        assert_eq!(state.mode(), ShellMode::Remote { connected: false });
+        assert_eq!(
+            state.mode(),
+            ShellMode::Remote {
+                connected: false,
+                phone_preview: false,
+            }
+        );
         assert!(state.is_remote());
         assert!(!state.phone_preview());
         assert!(!state.local_repo_folders_available());
@@ -2258,23 +2292,61 @@ mod shell_mode_and_health_tests {
         assert!(state.mode().is_remote_offline());
         assert!(!state.mode().is_remote_connected());
 
-        // Desktop-only setters are no-ops while remote.
-        state.set_phone_preview(true);
+        // Local repo folders stay forbidden while remote, whereas phone preview
+        // can be toggled for desktop previewing of a remote phone shell.
         state.set_local_repo_folders_available(true);
-        assert_eq!(state.mode(), ShellMode::Remote { connected: false });
+        assert!(!state.local_repo_folders_available());
+        state.set_phone_preview(true);
+        assert_eq!(
+            state.mode(),
+            ShellMode::Remote {
+                connected: false,
+                phone_preview: true,
+            }
+        );
+        assert!(state.phone_preview());
+        assert_eq!(state.screen_width(), 390.0);
+        assert_eq!(state.layout(), ShellLayout::Phone);
+
+        state.set_phone_preview(false);
+        assert_eq!(
+            state.mode(),
+            ShellMode::Remote {
+                connected: false,
+                phone_preview: false,
+            }
+        );
 
         // Connectivity toggles cleanly, and repeated `use_remote_shell` does
         // not clobber an active connection.
         state.set_remote_connection(true);
-        assert_eq!(state.mode(), ShellMode::Remote { connected: true });
+        assert_eq!(
+            state.mode(),
+            ShellMode::Remote {
+                connected: true,
+                phone_preview: false,
+            }
+        );
         assert!(state.mode().is_remote_connected());
         state.use_remote_shell();
-        assert_eq!(state.mode(), ShellMode::Remote { connected: true });
+        assert_eq!(
+            state.mode(),
+            ShellMode::Remote {
+                connected: true,
+                phone_preview: false,
+            }
+        );
 
         // Resetting phone projection keeps remote mode (offline) and never
         // re-enables local repo folders.
         state.reset_phone_projection();
-        assert_eq!(state.mode(), ShellMode::Remote { connected: false });
+        assert_eq!(
+            state.mode(),
+            ShellMode::Remote {
+                connected: false,
+                phone_preview: false,
+            }
+        );
         assert!(!state.local_repo_folders_available());
     }
 

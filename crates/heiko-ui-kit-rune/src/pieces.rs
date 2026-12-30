@@ -701,7 +701,6 @@ pub fn composer_shell(
     look: ComposerLook,
     t: &Theme,
 ) -> El {
-    let new = look == ComposerLook::New;
     let mut shell = col()
         .w_full()
         .min_w(0.0)
@@ -739,7 +738,7 @@ pub fn composer_shell(
         .flex_wrap()
         .center_y()
         .gap(sp(1.5));
-    if new {
+    if matches!(look, ComposerLook::New | ComposerLook::Phone) {
         footer = footer
             .child(col().w_full().min_w(0.0).mb(sp(2.0)).child(sentence))
             .child(hints_row)

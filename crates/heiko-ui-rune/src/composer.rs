@@ -31,7 +31,7 @@ use crate::{
     machines::ComposerPopover,
     plugins::{contributions_by, drawn_point},
     shell::luau_root::ScreenScope,
-    state::{RuneShellState, ShellAction, ShellLayout},
+    state::{RuneShellState, ShellAction, ShellLayout, commands::Command},
 };
 
 fn composer_model_name(s: &RuneShellState) -> String {
@@ -219,6 +219,52 @@ fn popover_option(
         item = item.fill(t.card);
     }
     item
+}
+
+/// Fits eight full slash rows (border + padding + 8 rows + 7 gaps) without
+/// clipping the eighth row mid-line.
+const SLASH_POPOVER_MAX_H: f32 = 268.0;
+
+fn slash_option_row(
+    editor: &Rc<Editor>,
+    cmd: Command,
+    selected: bool,
+    t: &Theme,
+) -> El {
+    let choice = cmd.clone();
+    let display_name = if cmd.name.starts_with('/') {
+        cmd.name.clone()
+    } else {
+        format!("/{}", cmd.name)
+    };
+    let mut lead = row().min_w(0.0).center_y().gap(sp(1.5)).shrink().child(
+        text(display_name.clone())
+            .font(text_style(Type::TOOL))
+            .color(t.accent_text)
+            .truncate()
+            .shrink_by(0.0),
+    );
+    let hint = cmd.hint.trim();
+    if !hint.is_empty() && hint != display_name {
+        lead = lead.child(
+            text(hint.to_owned())
+                .font(text_style(Type::CAPTION))
+                .color(t.muted)
+                .truncate()
+                .shrink(),
+        );
+    }
+    popover_option(editor, cmd.key(), display_name, selected, t, move |state| {
+        state.select_slash(&choice)
+    })
+    .child(lead)
+    .child(
+        text(cmd.summary)
+            .font(text_style(Type::CAPTION))
+            .color(t.muted)
+            .truncate()
+            .shrink(),
+    )
 }
 
 fn work_option(
@@ -506,32 +552,16 @@ fn draw_composer(
                     state.dismiss_slash_suggestions();
                 }
             });
-        let mut popover = popover_box("slash-popover", Some(240.0), t);
+        let mut popover =
+            popover_box("slash-popover", Some(SLASH_POPOVER_MAX_H), t);
         let selected = s.selected_slash(suggestions.len());
         for (idx, cmd) in suggestions.into_iter().enumerate() {
-            let choice = cmd.clone();
-            popover = popover.child(
-                popover_option(
-                    editor,
-                    cmd.key(),
-                    cmd.name,
-                    idx == selected,
-                    t,
-                    move |state| state.select_slash(&choice),
-                )
-                .child(
-                    text(cmd.hint)
-                        .font(text_style(Type::TOOL))
-                        .color(t.accent_text)
-                        .truncate(),
-                )
-                .child(
-                    text(cmd.summary)
-                        .font(text_style(Type::CAPTION))
-                        .color(t.muted)
-                        .truncate(),
-                ),
-            );
+            popover = popover.child(slash_option_row(
+                editor,
+                cmd,
+                idx == selected,
+                t,
+            ));
         }
         container = container.child(popover);
     }
@@ -873,7 +903,7 @@ fn draw_composer(
         BtnSize::Base
     };
     let mut actions = Vec::new();
-    if is_new && !layout.is_phone() {
+    if is_new {
         let save = s.composer_save();
         let pending = save.is_some_and(|save| save.pending());
         let label = if pending {
@@ -883,10 +913,15 @@ fn draw_composer(
         } else {
             "Save for later"
         };
-        let save_button = if pending {
-            pieces::btn_disabled(label, BtnKind::Secondary, BtnSize::Base, t)
+        let (save_kind, save_size) = if layout.is_phone() {
+            (BtnKind::Ghost, BtnSize::Small)
         } else {
-            pieces::btn(label, BtnKind::Secondary, BtnSize::Base, t)
+            (BtnKind::Secondary, BtnSize::Base)
+        };
+        let save_button = if pending {
+            pieces::btn_disabled(label, save_kind, save_size, t)
+        } else {
+            pieces::btn(label, save_kind, save_size, t)
                 .focusable(true)
                 .on_press(
                     editor
@@ -1030,7 +1065,18 @@ fn run_footer(
 
 #[cfg(test)]
 mod tests {
-    use super::run_composer_placeholder;
+    use std::rc::Rc;
+
+    use heiko_ui_kit_rune::theme::Theme;
+    use heiko_ui_plugin::OwnerId;
+    use heiko_ui_state::route::Route;
+    use rune::{Cx, El, Env, Runtime, col};
+
+    use super::{Editor, run_composer_placeholder, slash_option_row};
+    use crate::{
+        shell::luau_root::ScreenScope,
+        state::{RuneShellState, commands::Command},
+    };
 
     #[test]
     fn run_composer_placeholder_uses_steer_only_while_live() {
@@ -1040,5 +1086,70 @@ mod tests {
             run_composer_placeholder(false, Some("Answer the prompt")),
             "Answer the prompt"
         );
+    }
+
+    #[test]
+    fn slash_option_row_renders_command_name_and_optional_args() {
+        fn view(state: &RuneShellState, _: &mut Cx<RuneShellState>) -> El {
+            let t = Theme::heiko();
+            let editor = Rc::new(Editor {
+                screen: ScreenScope::new(
+                    state,
+                    Route::NewRun,
+                    OwnerId::Personal,
+                ),
+                installation: 1,
+                draft: "new-run".to_owned(),
+            });
+            col()
+                .w_full()
+                .child(slash_option_row(
+                    &editor,
+                    Command::for_test(
+                        "/review",
+                        "what to do",
+                        "Review changes",
+                    ),
+                    true,
+                    &t,
+                ))
+                .child(slash_option_row(
+                    &editor,
+                    Command::for_test("/clear", "", "Clear the draft"),
+                    false,
+                    &t,
+                ))
+                .child(slash_option_row(
+                    &editor,
+                    Command::for_test("deploy", "[env]", "Run deploy skill"),
+                    false,
+                    &t,
+                ))
+        }
+
+        let state = RuneShellState::new(800.0);
+        let mut runtime =
+            Runtime::new(state, view, (800.0, 300.0), Env::new(true, 1.0));
+        heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
+        runtime.frame(0.0);
+
+        let elements = runtime.elements();
+        let texts: Vec<&str> = elements
+            .iter()
+            .filter_map(|el| el.text.as_deref())
+            .collect();
+        assert!(texts.contains(&"/review"), "missing /review in {texts:?}");
+        assert!(texts.contains(&"what to do"), "missing args in {texts:?}");
+        assert!(
+            texts.contains(&"Review changes"),
+            "missing summary in {texts:?}"
+        );
+        assert!(texts.contains(&"/clear"), "missing /clear in {texts:?}");
+        assert!(
+            texts.contains(&"Clear the draft"),
+            "missing summary in {texts:?}"
+        );
+        assert!(texts.contains(&"/deploy"), "missing /deploy in {texts:?}");
+        assert!(texts.contains(&"[env]"), "missing [env] in {texts:?}");
     }
 }

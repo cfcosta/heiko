@@ -42,9 +42,19 @@ impl Command {
     fn local(name: &str, summary: &str, action: Action) -> Self {
         Self {
             name: name.into(),
-            hint: name.into(),
+            hint: String::new(),
             summary: summary.into(),
             action,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(name: &str, hint: &str, summary: &str) -> Self {
+        Self {
+            name: name.into(),
+            hint: hint.into(),
+            summary: summary.into(),
+            action: Action::ClearDraft,
         }
     }
 

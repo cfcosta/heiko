@@ -376,12 +376,13 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     .level(1),
                     (TextHierarchy::Mono, _) => {
                         let quiet = to_rune_color(palette.text_soft);
-                        text_styled(
-                            label.clone(),
-                            Type::CODE,
-                            tint(quiet).unwrap_or(quiet),
-                        )
-                        .shrink_by(0.0)
+                        let color = tint(quiet).unwrap_or(quiet);
+                        if style.grow == Some(true) {
+                            text_truncated(label.clone(), Type::CODE, color)
+                        } else {
+                            text_styled(label.clone(), Type::CODE, color)
+                                .shrink_by(0.0)
+                        }
                     }
                     (TextHierarchy::Heading, Chrome::Rail) => text_styled(
                         label.clone(),
@@ -1463,12 +1464,14 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 Node::Prose { .. } | Node::Code { .. } | Node::Input { .. }
             )
         };
+        let grows = |child: &Node| matches!(child, Node::Styled { style, .. } if style.grow == Some(true));
         let mut base = row().items_center();
         let split_between =
             style.justify == Some(Justify::Between) && children.len() >= 2;
         if style.surface != Some(Surface::Segmented)
             && (matches!(chrome, Chrome::Rail | Chrome::Footer)
                 || children.iter().any(flexible)
+                || children.iter().any(grows)
                 || split_between
                 || style.justify == Some(Justify::End))
         {
@@ -3470,5 +3473,124 @@ mod tests {
                 assert_eq!(runtime.scroll_at_bottom(scroll_key), Some(false));
             }
         }
+    }
+
+    #[test]
+    fn phone_row_growing_mono_subject_does_not_overlap_receipt_or_overflow() {
+        let mut registry = Registry::default();
+        let mount = registry.mount(owner("tool-row-phone")).unwrap();
+        let subject = "crates/heiko-ai/src/retry_policy_with_very_long_command_arguments --glob '*.rs' --context 3";
+        let receipt = "142 lines";
+        let plan = Plan::new(
+            Node::Styled {
+                style: Style {
+                    align: Some(Alignment::Center),
+                    spacing: Some(Spacing::Small),
+                    ..Style::default()
+                },
+                content: Box::new(Node::Row {
+                    key: None,
+                    children: vec![
+                        Node::Styled {
+                            style: Style {
+                                align: Some(Alignment::Center),
+                                spacing: Some(Spacing::Small),
+                                grow: Some(true),
+                                ..Style::default()
+                            },
+                            content: Box::new(Node::Row {
+                                key: None,
+                                children: vec![
+                                    Node::Styled {
+                                        style: Style {
+                                            text: Some(TextHierarchy::Mono),
+                                            ..Style::default()
+                                        },
+                                        content: Box::new(Node::Text {
+                                            key: None,
+                                            text: "grep".into(),
+                                        }),
+                                    },
+                                    Node::Styled {
+                                        style: Style {
+                                            text: Some(TextHierarchy::Mono),
+                                            grow: Some(true),
+                                            ..Style::default()
+                                        },
+                                        content: Box::new(Node::Text {
+                                            key: None,
+                                            text: subject.into(),
+                                        }),
+                                    },
+                                ],
+                            }),
+                        },
+                        Node::Styled {
+                            style: Style {
+                                align: Some(Alignment::Center),
+                                spacing: Some(Spacing::Small),
+                                ..Style::default()
+                            },
+                            content: Box::new(Node::Row {
+                                key: None,
+                                children: vec![Node::Styled {
+                                    style: Style {
+                                        text: Some(TextHierarchy::Caption),
+                                        ..Style::default()
+                                    },
+                                    content: Box::new(Node::Text {
+                                        key: None,
+                                        text: receipt.into(),
+                                    }),
+                                }],
+                            }),
+                        },
+                    ],
+                }),
+            },
+            Limits::default(),
+        )
+        .unwrap();
+
+        let width = 390.0;
+        let mut runtime = Runtime::new(
+            StaticPlanFixture {
+                registry,
+                mount,
+                bindings: BTreeMap::new(),
+                plan,
+                width,
+            },
+            static_plan_view,
+            (width, 200.0),
+            Env::new(true, 1.0),
+        );
+        heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
+        runtime.frame(0.0);
+
+        let elements = runtime.elements();
+        let subject_rect = elements
+            .iter()
+            .find(|el| el.text.as_deref() == Some(subject))
+            .expect("mono subject text")
+            .rect;
+        let receipt_rect = elements
+            .iter()
+            .find(|el| el.text.as_deref() == Some(receipt))
+            .expect("trailing receipt text")
+            .rect;
+
+        assert!(
+            subject_rect[2] > 0.0,
+            "subject must keep positive width, got {subject_rect:?}"
+        );
+        assert!(
+            subject_rect[0] + subject_rect[2] <= receipt_rect[0] + 0.5,
+            "mono subject {subject_rect:?} must not overlap trailing receipt {receipt_rect:?}"
+        );
+        assert!(
+            receipt_rect[0] + receipt_rect[2] <= width + 0.5,
+            "trailing receipt {receipt_rect:?} must stay within {width}px viewport"
+        );
     }
 }

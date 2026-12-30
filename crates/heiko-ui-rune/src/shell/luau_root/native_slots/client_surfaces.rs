@@ -205,7 +205,7 @@ fn diff_scroll_box(
         .label(label)
         .w_full()
         .min_w(0.0)
-        .max_h(sp(96.0))
+        .max_h(sp(128.0))
         .scroll(Default::default());
     if focusable {
         box_el = box_el.focusable(true).selection_group(true);
