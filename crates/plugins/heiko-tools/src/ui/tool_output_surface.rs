@@ -161,6 +161,71 @@ struct SearchMatch {
     spans: Vec<(usize, usize)>,
 }
 
+/// Mutually exclusive payload body for a [`ToolOutputCard`].
+/// Serializes flat (`lines`, `matches`, `names`, `unavailable_reason`) to keep
+/// the Luau wire contract unchanged while preventing mixed bodies in Rust.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum CardBody {
+    #[default]
+    Empty,
+    Lines(Vec<OutputLine>),
+    Matches(Vec<SearchMatch>),
+    Names(Vec<String>),
+    Unavailable(String),
+}
+
+impl CardBody {
+    fn is_present(&self) -> bool {
+        match self {
+            Self::Empty => false,
+            Self::Lines(v) => !v.is_empty(),
+            Self::Matches(v) => !v.is_empty(),
+            Self::Names(v) => !v.is_empty(),
+            Self::Unavailable(_) => true,
+        }
+    }
+}
+
+impl Serialize for CardBody {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let len = 3 + usize::from(matches!(self, Self::Unavailable(_)));
+        let mut map = serializer.serialize_map(Some(len))?;
+        match self {
+            Self::Lines(v) => {
+                map.serialize_entry("lines", v)?;
+                map.serialize_entry("matches", &[(); 0])?;
+                map.serialize_entry("names", &[(); 0])?;
+            }
+            Self::Matches(v) => {
+                map.serialize_entry("lines", &[(); 0])?;
+                map.serialize_entry("matches", v)?;
+                map.serialize_entry("names", &[(); 0])?;
+            }
+            Self::Names(v) => {
+                map.serialize_entry("lines", &[(); 0])?;
+                map.serialize_entry("matches", &[(); 0])?;
+                map.serialize_entry("names", v)?;
+            }
+            Self::Unavailable(reason) => {
+                map.serialize_entry("lines", &[(); 0])?;
+                map.serialize_entry("matches", &[(); 0])?;
+                map.serialize_entry("names", &[(); 0])?;
+                map.serialize_entry("unavailable_reason", reason)?;
+            }
+            Self::Empty => {
+                map.serialize_entry("lines", &[(); 0])?;
+                map.serialize_entry("matches", &[(); 0])?;
+                map.serialize_entry("names", &[(); 0])?;
+            }
+        }
+        map.end()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 struct ToolOutputCard {
     call_id: String,
@@ -175,17 +240,14 @@ struct ToolOutputCard {
     receipt: Vec<ReceiptPart>,
     #[serde(skip_serializing_if = "Option::is_none")]
     failed: Option<String>,
-    lines: Vec<OutputLine>,
-    matches: Vec<SearchMatch>,
-    names: Vec<String>,
+    #[serde(flatten)]
+    body: CardBody,
     foot: Vec<String>,
     clipped: bool,
     total_lines: usize,
     page: usize,
     expanded: bool,
     copy_allowed: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    unavailable_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mark_slot: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -198,12 +260,9 @@ impl ToolOutputCard {
     }
 
     fn has_body(&self) -> bool {
-        !self.lines.is_empty()
-            || !self.matches.is_empty()
-            || !self.names.is_empty()
+        self.body.is_present()
             || !self.foot.is_empty()
             || self.total_lines > 0
-            || self.unavailable_reason.is_some()
             || self.family == CardFamily::Unavailable
     }
 
@@ -1108,16 +1167,13 @@ fn project_card(
                     ReceiptTone::Bad,
                 )],
                 failed: Some(reason.to_owned()),
-                lines: Vec::new(),
-                matches: Vec::new(),
-                names: Vec::new(),
+                body: CardBody::Unavailable(reason.to_owned()),
                 foot: Vec::new(),
                 clipped: false,
                 total_lines: 0,
                 page: 0,
                 expanded,
                 copy_allowed: false,
-                unavailable_reason: Some(reason.to_owned()),
                 mark_slot,
                 receipt_slot: Some(receipt_slot_name),
             };
@@ -1195,16 +1251,13 @@ fn project_card(
         process_id,
         receipt,
         failed,
-        lines: Vec::new(),
-        matches: Vec::new(),
-        names: Vec::new(),
+        body: CardBody::Empty,
         foot: Vec::new(),
         clipped: false,
         total_lines: 0,
         page: 0,
         expanded,
         copy_allowed: false,
-        unavailable_reason: None,
         mark_slot,
         receipt_slot: None,
     };
@@ -1231,7 +1284,8 @@ fn project_card(
                     ..OutputLine::default()
                 })
                 .collect();
-            out.lines = out.paginate_field(&all, requested_page);
+            out.body =
+                CardBody::Lines(out.paginate_field(&all, requested_page));
             out.foot = raw_foot
                 .into_iter()
                 .take(MAX_FOOT_ITEMS)
@@ -1254,7 +1308,8 @@ fn project_card(
                     ..OutputLine::default()
                 })
                 .collect();
-            out.lines = out.paginate_field(&all, requested_page);
+            out.body =
+                CardBody::Lines(out.paginate_field(&all, requested_page));
             out.copy_allowed = true;
         }
         Some(Body::Matches { lines: raw_matches }) => {
@@ -1276,7 +1331,8 @@ fn project_card(
                     }
                 })
                 .collect();
-            out.matches = out.paginate_field(&all, requested_page);
+            out.body =
+                CardBody::Matches(out.paginate_field(&all, requested_page));
         }
         Some(Body::Names {
             names: raw_names, ..
@@ -1285,7 +1341,8 @@ fn project_card(
                 .into_iter()
                 .map(|n| capped(&n.text, MAX_LABEL_BYTES))
                 .collect();
-            out.names = out.paginate_field(&all, requested_page);
+            out.body =
+                CardBody::Names(out.paginate_field(&all, requested_page));
         }
         Some(Body::Tree { node, .. }) => {
             let mut extracted = Vec::new();
@@ -1304,7 +1361,8 @@ fn project_card(
                     ..OutputLine::default()
                 })
                 .collect();
-            out.lines = out.paginate_field(&all, requested_page);
+            out.body =
+                CardBody::Lines(out.paginate_field(&all, requested_page));
         }
         _ => {}
     }
