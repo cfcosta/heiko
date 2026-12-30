@@ -1549,6 +1549,93 @@ impl Executor {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct ToolCallArgs {
+    name: String,
+    #[serde(default)]
+    args: Value,
+}
+
+#[derive(serde::Deserialize)]
+struct DecideArgs {
+    #[serde(rename = "fn", default = "default_decide_fn")]
+    function: String,
+    #[serde(default)]
+    request: Value,
+}
+
+fn default_decide_fn() -> String {
+    "ask".to_owned()
+}
+
+#[derive(serde::Deserialize)]
+struct TimeLocalArgs {
+    at: i64,
+}
+
+#[derive(Default, serde::Deserialize)]
+struct TimeTextArgs {
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(serde::Deserialize)]
+struct SecretNameArgs {
+    name: String,
+}
+
+#[derive(serde::Deserialize)]
+struct StoreKeyArgs {
+    key: String,
+}
+
+#[derive(serde::Deserialize)]
+struct StoreGetManyArgs {
+    keys: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct StorePutArgs {
+    key: String,
+    #[serde(default)]
+    value: Value,
+}
+
+#[derive(Default, serde::Deserialize)]
+struct StoreListArgs {
+    #[serde(default)]
+    prefix: String,
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    to: Option<String>,
+    #[serde(default)]
+    limit: Option<u64>,
+    #[serde(default)]
+    reverse: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct StoreSearchArgs {
+    #[serde(default)]
+    prefix: String,
+    query: String,
+    #[serde(default)]
+    regex: bool,
+    #[serde(default)]
+    limit: Option<u64>,
+}
+
+#[derive(Default, serde::Deserialize)]
+struct StoreCommitArgs {
+    #[serde(default)]
+    expect: serde_json::Map<String, Value>,
+    #[serde(default)]
+    put: serde_json::Map<String, Value>,
+    #[serde(default)]
+    delete: Vec<Value>,
+}
+
 impl Executor {
     /// The command `op` with `args` (ADR 0056, ADR 0067): the values it
     /// answers with. The decider answers with two, its answer and what it
@@ -1584,18 +1671,23 @@ impl Executor {
         &self,
         args: &Value,
     ) -> Result<Vec<Value>, String> {
-        let name = args["name"]
-            .as_str()
-            .filter(|name| !name.is_empty())
+        let parsed: ToolCallArgs = serde_json::from_value(args.clone())
+            .ok()
+            .filter(|a: &ToolCallArgs| !a.name.is_empty())
             .ok_or("`heiko.cmd.tool` takes a non-empty tool name")?;
-        if !self.declaration.uses.tools.iter().any(|tool| tool == name) {
-            return Err(Self::denied(name, None));
+        if !self
+            .declaration
+            .uses
+            .tools
+            .iter()
+            .any(|tool| tool == &parsed.name)
+        {
+            return Err(Self::denied(&parsed.name, None));
         }
-        let tool_args = args.get("args").cloned().unwrap_or(Value::Null);
         let call = ToolCall {
-            id: format!("plugin:tool:{name}"),
-            name: name.to_owned(),
-            args: tool_args,
+            id: format!("plugin:tool:{}", parsed.name),
+            name: parsed.name,
+            args: parsed.args,
         };
         let reply = self.reach.call_tool(call).await?;
         match reply.error {
@@ -1608,14 +1700,18 @@ impl Executor {
     /// and `score`: the request shaped as the function asks, the usage
     /// charged, and the answer shaped back, with its cost.
     async fn decide_command(&self, args: &Value) -> Result<Vec<Value>, String> {
-        let function = args["fn"].as_str().unwrap_or("ask");
+        let parsed: DecideArgs = serde_json::from_value(args.clone())
+            .unwrap_or(DecideArgs {
+                function: default_decide_fn(),
+                request: Value::Null,
+            });
         let Some(client) =
             self.reach.decide().filter(|_| self.declaration.uses.decide)
         else {
             return Err("The decider is not available in this run".into());
         };
         let (request, shape) =
-            heiko_luau::decide::request(function, &args["request"])?;
+            heiko_luau::decide::request(&parsed.function, &parsed.request)?;
         let response = client
             .ask(&request)
             .await
@@ -1634,21 +1730,29 @@ impl Executor {
     ) -> Result<ToolReply, String> {
         match op {
             CommandOp::Time(TimeOp::Local) => {
-                let at = call.args["at"].as_i64().ok_or("`at` is a number")?;
+                let parsed: TimeLocalArgs =
+                    serde_json::from_value(call.args.clone())
+                        .map_err(|_| "`at` is a number")?;
                 Ok(ToolReply::success(json!(heiko_clock::local(
                     &heiko_clock::SystemClock,
-                    at
+                    parsed.at
                 ))))
             }
             CommandOp::Time(TimeOp::Duration) => {
-                let text = call.args["text"].as_str().unwrap_or_default();
-                Ok(ToolReply::success(json!(heiko_clock::duration(text))))
+                let parsed: TimeTextArgs =
+                    serde_json::from_value(call.args.clone())
+                        .unwrap_or_default();
+                Ok(ToolReply::success(json!(heiko_clock::duration(
+                    &parsed.text
+                ))))
             }
             CommandOp::Time(TimeOp::Parse) => {
-                let text = call.args["text"].as_str().unwrap_or_default();
+                let parsed: TimeTextArgs =
+                    serde_json::from_value(call.args.clone())
+                        .unwrap_or_default();
                 Ok(ToolReply::success(json!(heiko_clock::parse_local(
                     &heiko_clock::SystemClock,
-                    text
+                    &parsed.text
                 ))))
             }
             CommandOp::Http => {
@@ -1661,13 +1765,10 @@ impl Executor {
                 if self.declaration.uses.network.is_empty() {
                     return Err(Self::denied(&call.name, Some(op)));
                 }
-                let name = self
-                    .declared_secret(
-                        call.args["name"]
-                            .as_str()
-                            .ok_or("a secret needs a name")?,
-                    )?
-                    .as_str();
+                let parsed: SecretNameArgs =
+                    serde_json::from_value(call.args.clone())
+                        .map_err(|_| "a secret needs a name")?;
+                let name = self.declared_secret(&parsed.name)?.as_str();
                 let store = self
                     .secrets
                     .as_ref()
@@ -1703,48 +1804,49 @@ async fn store_op(
     op: StoreOp,
     call: &crate::actor::Command,
 ) -> Result<Value, String> {
-    let text = |field: &str| -> Result<String, String> {
-        call.args[field].as_str().map(str::to_owned).ok_or_else(|| {
-            format!("`{}` needs its `{field}`, a string", call.op)
-        })
-    };
+    let missing =
+        |field: &str| format!("`{}` needs its `{field}`, a string", call.op);
     let value = match op {
         StoreOp::Get => {
-            session.get(&text("key")?).await?.unwrap_or(Value::Null)
+            let parsed: StoreKeyArgs =
+                serde_json::from_value(call.args.clone())
+                    .map_err(|_| missing("key"))?;
+            session.get(&parsed.key).await?.unwrap_or(Value::Null)
         }
         StoreOp::GetMany => {
-            let keys_val = call.args["keys"].as_array().ok_or_else(|| {
-                format!("`{}` needs `keys`, a list of strings", call.op)
-            })?;
-            let mut keys = Vec::with_capacity(keys_val.len());
-            for item in keys_val {
-                let k = item.as_str().ok_or_else(|| {
+            let parsed: StoreGetManyArgs =
+                serde_json::from_value(call.args.clone()).map_err(|_| {
                     format!("`{}` needs `keys`, a list of strings", call.op)
                 })?;
-                keys.push(k.to_owned());
-            }
-            let found = session.get_many(&keys).await?;
+            let found = session.get_many(&parsed.keys).await?;
             Value::Object(found.into_iter().collect())
         }
         StoreOp::Put => {
-            session.try_put(&text("key")?, call.args["value"].clone())?;
+            let parsed: StorePutArgs =
+                serde_json::from_value(call.args.clone())
+                    .map_err(|_| missing("key"))?;
+            session.try_put(&parsed.key, parsed.value)?;
             Value::Null
         }
         StoreOp::Delete => {
-            session.delete(&text("key")?);
+            let parsed: StoreKeyArgs =
+                serde_json::from_value(call.args.clone())
+                    .map_err(|_| missing("key"))?;
+            session.delete(&parsed.key);
             Value::Null
         }
         StoreOp::List => {
-            let prefix = call.args["prefix"].as_str().unwrap_or_default();
+            let parsed: StoreListArgs =
+                serde_json::from_value(call.args.clone()).unwrap_or_default();
             let opts = crate::store::ListOpts {
-                from: call.args["from"].as_str(),
-                to: call.args["to"].as_str(),
-                limit: call.args["limit"].as_u64().map(|n| n as usize),
-                reverse: call.args["reverse"].as_bool() == Some(true),
+                from: parsed.from.as_deref(),
+                to: parsed.to.as_deref(),
+                limit: parsed.limit.map(|n| n as usize),
+                reverse: parsed.reverse,
             };
             Value::Array(
                 session
-                    .list_range(prefix, opts)
+                    .list_range(&parsed.prefix, opts)
                     .await?
                     .into_iter()
                     .map(|(key, value)| json!({ "key": key, "value": value }))
@@ -1752,13 +1854,13 @@ async fn store_op(
             )
         }
         StoreOp::Search => {
-            let prefix = call.args["prefix"].as_str().unwrap_or_default();
-            let query = text("query")?;
-            let regex_mode = call.args["regex"].as_bool() == Some(true);
-            let limit = call.args["limit"].as_u64().map_or(20, |n| n as usize);
+            let parsed: StoreSearchArgs =
+                serde_json::from_value(call.args.clone())
+                    .map_err(|_| missing("query"))?;
+            let limit = parsed.limit.map_or(20, |n| n as usize);
             Value::Array(
                 session
-                    .search(prefix, &query, regex_mode, limit)
+                    .search(&parsed.prefix, &parsed.query, parsed.regex, limit)
                     .await?
                     .into_iter()
                     .map(|(key, value, score)| match score {
@@ -1775,20 +1877,18 @@ async fn store_op(
         // awaited, then decided on, is still so, or nothing is written.
         // A key it expects null is one the store does not have.
         StoreOp::Commit => {
-            let expected =
-                call.args["expect"].as_object().cloned().unwrap_or_default();
-            for (key, value) in &expected {
+            let parsed: StoreCommitArgs =
+                serde_json::from_value(call.args.clone()).unwrap_or_default();
+            for (key, value) in &parsed.expect {
                 let now = session.get(key).await?.unwrap_or(Value::Null);
                 if now != *value {
                     return Ok(Value::Bool(false));
                 }
             }
-            for (key, value) in
-                call.args["put"].as_object().into_iter().flatten()
-            {
-                session.try_put(key, value.clone())?;
+            for (key, value) in parsed.put {
+                session.try_put(&key, value)?;
             }
-            for key in call.args["delete"].as_array().into_iter().flatten() {
+            for key in parsed.delete {
                 if let Some(key) = key.as_str() {
                     session.delete(key);
                 }
