@@ -62,11 +62,7 @@ end
 
 local function verification_view(v)
 	if type(v) ~= "table" then
-		return ui.row({
-			ui.text("Verification"),
-			ui.spacer(),
-			ui.toned("none", "neutral"),
-		})
+		return ui.alert("neutral", "none", "Verification")
 	end
 	local label = v.status == "pass" and "pass" or "fail"
 	if type(v.passed) == "number" and type(v.total) == "number" then
@@ -75,17 +71,10 @@ local function verification_view(v)
 		label = label .. " (exit " .. tostring(v.exit_code) .. ")"
 	end
 	local tone = v.status == "pass" and "good" or "bad"
-	local items = {
-		ui.row({
-			ui.text("Verification"),
-			ui.spacer(),
-			ui.toned(label, tone),
-		}),
-	}
 	if type(v.command) == "string" and v.command ~= "" then
-		table.insert(items, ui.mono(v.command))
+		return ui.alert(tone, v.command, "Verification: " .. label)
 	end
-	return ui.stack(items)
+	return ui.alert(tone, label, "Verification")
 end
 
 local function has_data(state)
@@ -229,42 +218,49 @@ return heiko.plugin({
 			verification_view(state.verification),
 		}
 
-		-- Summary key-value rows: tokens, cache hit ratio, compactions.
-		local summary_rows = {}
+		-- Summary KPI metrics: tokens, cache hit ratio, compactions.
+		local kpis = {}
+		local cache_ratio = nil
 		if type(state.usage) == "table" and ((state.usage.turns or 0) > 0 or metrics.total_tokens(state.usage) > 0) then
 			local total = metrics.total_tokens(state.usage)
 			local in_tok = heiko.count.tokens(state.usage.input or 0)
 			local out_tok = heiko.count.tokens(state.usage.output or 0)
-			table.insert(summary_rows, {
-				"Tokens",
-				heiko.count.tokens(total) .. " (" .. in_tok .. " in, " .. out_tok .. " out)",
-			})
-			local ratio = metrics.cache_hit_ratio(state.usage)
-			local cache_text = ratio ~= nil and (tostring(ratio) .. "%") or "—"
+			table.insert(kpis, ui.metric("Tokens", heiko.count.tokens(total), {
+				delta = in_tok .. " in, " .. out_tok .. " out",
+			}))
+			cache_ratio = metrics.cache_hit_ratio(state.usage)
+			local cache_value = cache_ratio ~= nil and (tostring(cache_ratio) .. "%") or "—"
+			local cache_delta = nil
 			local read_tok = state.usage.cache_read or 0
 			local write_tok = state.usage.cache_write or 0
 			if read_tok > 0 or write_tok > 0 then
-				cache_text = cache_text
-					.. " ("
-					.. heiko.count.tokens(read_tok)
-					.. " read, "
-					.. heiko.count.tokens(write_tok)
-					.. " write)"
+				cache_delta = heiko.count.tokens(read_tok) .. " read, " .. heiko.count.tokens(write_tok) .. " write"
 			end
-			table.insert(summary_rows, { "Cache hit", cache_text })
+			table.insert(kpis, ui.metric("Cache hit", cache_value, {
+				delta = cache_delta,
+				tone = cache_ratio ~= nil and (cache_ratio >= 50 and "good" or "neutral") or nil,
+			}))
 		end
 
 		if type(state.compactions) == "table" and (state.compactions.count or 0) > 0 then
-			local comp = tostring(state.compactions.count)
+			local comp_delta = nil
 			if (state.compactions.messages_dropped or 0) > 0 then
-				comp = comp .. " (-" .. tostring(state.compactions.messages_dropped) .. " msgs)"
+				comp_delta = "-" .. tostring(state.compactions.messages_dropped) .. " msgs"
 			end
-			table.insert(summary_rows, { "Compactions", comp })
+			table.insert(kpis, ui.metric("Compactions", tostring(state.compactions.count), {
+				delta = comp_delta,
+			}))
 		end
 
-		if #summary_rows > 0 then
+		if #kpis > 0 then
 			table.insert(children, ui.rule())
-			table.insert(children, ui.rows(summary_rows))
+			table.insert(children, ui.row(kpis))
+		end
+		if cache_ratio ~= nil then
+			table.insert(children, ui.progress(cache_ratio, {
+				label = "Cache hit",
+				tone = cache_ratio >= 50 and "good" or "info",
+			}))
 		end
 
 		-- Tool calls summary and per-tool breakdown table.
@@ -285,6 +281,7 @@ return heiko.plugin({
 
 			local sorted = metrics.sorted_tools(state.tools.by_name)
 			local table_rows = {}
+			local chart_series = {}
 			local limit = math.min(#sorted, MAX_TOOLS_SHOWN)
 			for i = 1, limit do
 				local item = sorted[i]
@@ -297,6 +294,13 @@ return heiko.plugin({
 					ui.num(metrics.format_ms(item.total_ms)),
 					ui.num(metrics.format_ms(item.max_ms)),
 				})
+				if type(item.total_ms) == "number" and item.total_ms > 0 then
+					table.insert(chart_series, {
+						label = item.name,
+						value = item.total_ms,
+						tone = item.errors > 0 and "bad" or "info",
+					})
+				end
 			end
 			if #table_rows > 0 then
 				table.insert(
@@ -305,6 +309,12 @@ return heiko.plugin({
 						widths = { 3, 1, 1, 1.5, 1.5 },
 					})
 				)
+			end
+			if #chart_series > 0 then
+				table.insert(children, ui.chart("horizontal_bar", chart_series, {
+					title = "Tool latency",
+					unit = "ms",
+				}))
 			end
 		end
 

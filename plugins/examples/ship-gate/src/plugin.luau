@@ -55,16 +55,35 @@ return heiko.plugin {
 	end,
 	view = function(model)
 		local s = model.gate
-		if not gate.machine:is(s, "waiting") then
-			return {}
+		if gate.machine:is(s, "waiting") then
+			return {
+				status = ui.status_line("waiting to ship " .. s.change),
+				inspector = ui.stack({
+					ui.alert("warn", "Release is blocked until approved.", "Ship " .. s.change .. "?"),
+					ui.details({
+						{ label = "Change", value = ui.mono(s.change) },
+						{ label = "State", value = ui.pill("waiting") },
+					}),
+					ui.row({
+						ui.button("Ship it", "approve", nil, "primary"),
+						ui.button("Not yet", "refuse", nil, "plain"),
+					}),
+				}),
+			}
+		elseif gate.machine:is(s, "approved") then
+			return {
+				status = ui.status_line("approved " .. s.change),
+				inspector = ui.alert("good", "Approved to ship " .. s.change .. ".", "Ship gate"),
+			}
+		elseif gate.machine:is(s, "refused") then
+			local detail = if s.why
+				then "Refused " .. s.change .. ": " .. s.why
+				else "Refused " .. s.change .. "."
+			return {
+				status = ui.status_line("refused " .. s.change),
+				inspector = ui.alert("bad", detail, "Ship gate"),
+			}
 		end
-		return {
-			status = ui.status_line("waiting to ship " .. s.change),
-			inspector = ui.row({
-				ui.text("Ship " .. s.change .. "?"),
-				ui.button("Ship it", "approve"),
-				ui.button("Not yet", "refuse", nil, "plain"),
-			}),
-		}
+		return {}
 	end,
 }

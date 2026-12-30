@@ -124,6 +124,36 @@ local function block_matches(item: entries.WakeBlock, q: string): boolean
 	return string.find(unicode.lowercase(item.text), q, 1, true) ~= nil
 end
 
+local function entries_timeline(list: { MemoryEntry }, now: number): any
+	local items: { { [string]: any } } = {}
+	for _, entry in list do
+		local files_count = if entry.tracked then #entry.tracked.paths else 0
+		local badge: string? = if entry.stale ~= nil
+			then "stale"
+			elseif entry.superseded_by ~= nil then "superseded"
+			elseif files_count > 0 then heiko.count.plural(files_count, "file")
+			else nil
+		local item_tone: string? = if entry.stale ~= nil then "warn" else nil
+		table.insert(items, {
+			date = entry.date,
+			title = `#{entry.id} · {entry.text}`,
+			detail = entry_subtext(entry),
+			badge = badge,
+			tone = item_tone,
+			children = {
+				ui.row({
+					ui.link(`#{entry.id} · {entry.text}`, "notes", {
+						params = { note = tostring(entry.id) },
+					}),
+					ui.spacer(),
+					ui.toned(M.ago(now, entry.at), "neutral"),
+				}),
+			},
+		})
+	end
+	return ui.timeline(items)
+end
+
 local function entry_row(entry: MemoryEntry, now: number): any
 	local head: { any } = {
 		ui.link(`#{entry.id} · {entry.text}`, "notes", {
@@ -199,27 +229,32 @@ function M.entry_tree(entry: MemoryEntry, now: number, owner: string?): any
 
 	local article: { any } = {}
 	if entry.stale ~= nil then
-		table.insert(article, ui.toned(`May be stale: {entry.stale}.`, "warn") :: any)
+		table.insert(article, ui.alert("warn", `May be stale: {entry.stale}.`) :: any)
 	end
-	local function add_ref(label: string, id: number?): ()
-		if id ~= nil then
-			table.insert(
-				article,
-				ui.row({
-					ui.toned(label, "neutral"),
-					ui.link(`#{id}`, "notes", {
-						params = link_params(owner, tostring(id)),
-					}),
-				}) :: any
-			)
-		end
+	local ref_rows: { { any } } = {}
+	if entry.superseded_by ~= nil then
+		table.insert(ref_rows, {
+			"Superseded by",
+			ui.link(`#{entry.superseded_by}`, "notes", {
+				params = link_params(owner, tostring(entry.superseded_by)),
+			}),
+		})
 	end
-	add_ref("Superseded by", entry.superseded_by)
-	add_ref("Supersedes", entry.supersedes)
+	if entry.supersedes ~= nil then
+		table.insert(ref_rows, {
+			"Supersedes",
+			ui.link(`#{entry.supersedes}`, "notes", {
+				params = link_params(owner, tostring(entry.supersedes)),
+			}),
+		})
+	end
+	if #ref_rows > 0 then
+		table.insert(article, ui.details(ref_rows) :: any)
+	end
 	table.insert(article, ui.title(entry.text) :: any)
 	if entry.detail ~= nil and heiko.text.trim(entry.detail) ~= "" then
 		table.insert(article, ui.rule() :: any)
-		table.insert(article, ui.markdown(heiko.text.trim(entry.detail)) :: any)
+		table.insert(article, ui.prose(heiko.text.trim(entry.detail)) :: any)
 	end
 	table.insert(article, ui.rule() :: any)
 	local foot: { any } = {}
@@ -261,11 +296,12 @@ function M.block_tree(block: entries.BlockDetail, now: number, owner: string?): 
 		table.insert(top_bar, ui.button("Rebuild summary", "forget", forget_args, "plain", nil, "small") :: any)
 	end
 
+	local summary_piece = if block.settled
+		then ui.card({ ui.title(`#{block.id}`, block.text) })
+		else ui.alert("info", block.text, `#{block.id}`)
 	local children: { any } = {
 		ui.row(top_bar),
-		ui.card({
-			ui.title(`#{block.id}`, block.text),
-		}),
+		summary_piece,
 	}
 
 	local block_children = block.children
@@ -286,19 +322,17 @@ function M.block_tree(block: entries.BlockDetail, now: number, owner: string?): 
 			)
 		end
 		table.insert(children, ui.gap("small") :: any)
-		table.insert(children, ui.heading("Halves") :: any)
-		table.insert(children, ui.card(child_rows) :: any)
+		table.insert(children, ui.disclosure("Halves", { ui.card(child_rows) }, true) :: any)
 	end
 
 	local block_entries = block.entries
 	if #block_entries > 0 then
-		local raw_rows: { any } = {}
+		local ordered: { MemoryEntry } = {}
 		for i = #block_entries, 1, -1 do
-			table.insert(raw_rows, entry_row(block_entries[i], now) :: any)
+			table.insert(ordered, block_entries[i])
 		end
 		table.insert(children, ui.gap("small") :: any)
-		table.insert(children, ui.heading(`Memories in #{block.id}`) :: any)
-		table.insert(children, ui.stack(raw_rows) :: any)
+		table.insert(children, ui.disclosure(`Memories in #{block.id}`, { entries_timeline(ordered, now) }, true) :: any)
 	end
 
 	return ui.stack(children)
@@ -313,11 +347,11 @@ local function list_tree(wake: entries.Wake, notes: { MemoryEntry }, now: number
 	if params.owner then
 		local brief, problem = context.load()
 		if problem then
-			table.insert(items, ui.text(problem))
+			table.insert(items, ui.alert("warn", problem, "Workspace context"))
 		elseif brief then
 			empty = "No chronological notes yet."
 			if string.find(unicode.lowercase(brief), q, 1, true) then
-				table.insert(items, ui.card({ ui.heading("Workspace context"), ui.text(brief) }))
+				table.insert(items, ui.disclosure("Workspace context", { ui.prose(brief) }, true))
 			end
 		end
 	end
@@ -336,6 +370,15 @@ local function list_tree(wake: entries.Wake, notes: { MemoryEntry }, now: number
 		end
 	end
 	local total_count = wake.count
+	if total_count > 0 then
+		table.insert(
+			items,
+			ui.row({
+				ui.metric("Memories", total_count),
+				ui.metric("Wake lines", #wake_items),
+			})
+		)
+	end
 	if #wake_rows == 0 then
 		table.insert(
 			wake_rows,
@@ -343,22 +386,19 @@ local function list_tree(wake: entries.Wake, notes: { MemoryEntry }, now: number
 		)
 	end
 
-	local all_rows: { any } = {}
+	local matched_notes: { MemoryEntry } = {}
 	for _, entry in notes do
 		if entry_matches(entry, q) then
-			table.insert(all_rows, entry_row(entry, now) :: any)
+			table.insert(matched_notes, entry)
 		end
 	end
-	if #all_rows == 0 then
-		table.insert(
-			all_rows,
-			ui.empty(if total_count == 0 then empty else "No memories match.") :: any
-		)
-	end
+	local all_children: { any } = if #matched_notes == 0
+		then { ui.empty(if total_count == 0 then empty else "No memories match.") :: any }
+		else { entries_timeline(matched_notes, now) :: any }
 
 	local tabs: { { [number]: any, badge: string } } = {
 		{ "Wake view", { ui.stack(wake_rows) }, badge = tostring(#wake_items) },
-		{ "All memories", { ui.stack(all_rows) }, badge = tostring(total_count) },
+		{ "All memories", all_children, badge = tostring(total_count) },
 	}
 	local search = ui.search(M.SEARCH, { placeholder = "Search memories" })
 	table.insert(items, ui.tabs(M.TABS, tabs, { before = { search } }))

@@ -159,6 +159,9 @@ t.case("the code opens GitHub, and signed in the step goes on and the section si
 	t.equal(step.heading, "Enter this code on GitHub")
 	t.equal(find(step.body, "figure"), {})
 	t.equal(t.ui.has_text(step.body, "ABCD-1234"), true)
+	t.equal(#find(step.body, "alert"), 1)
+	t.equal(#find(step.body, "timeline"), 1)
+	t.equal(#find(step.body, "details"), 1)
 	t.equal(labels(step.body), { "Copy code and open GitHub again", "Use a personal access token" })
 	local again = find(step.body, "button")[1]
 	t.equal(again.action, "heiko.copy")

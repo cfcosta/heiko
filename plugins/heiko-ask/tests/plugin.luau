@@ -359,22 +359,26 @@ t.case("the ask draws the question, its choices as buttons, its foot, and the re
 	t.equal(card.children[2].children[3].kind, "primary")
 	t.equal(card.children[2].children[1].kind, "plain")
 	t.equal(labels(card.children[#card.children]), { "2 of 2", "Add a note", "Decline", "Cancel the run", "spacer", "Back", "Next" })
-	-- Own words and a note show under the choices.
+	-- Own words and a note show under the choices as detail rows.
 	run:action("own", { text = "the tray icon" })
 	run:action("go", { to = 1 })
 	run:action("note-done", { text = "only when away" })
 	card = run:view().calls.c1.body
-	local own = card.children[#card.children - 2]
-	t.equal(labels(own), { "Your answer", "the tray icon", "Remove" })
-	t.equal(labels(card.children[#card.children - 1]), { "Note", "only when away" })
+	local details = card.children[#card.children - 1]
+	t.equal(details.piece, "details")
+	t.equal(details.rows[1].label, "Your answer")
+	t.equal(labels(details.rows[1].value), { "the tray icon", "Remove" })
+	t.equal(details.rows[2].label, "Note")
+	t.equal(details.rows[2].value.text, "only when away")
 	t.equal(labels(card.children[#card.children])[2], "Edit the note")
 	-- The review: each answer, or that there is none, with a way back.
 	run:action("go", { to = 2 })
 	local review = run:view().calls.c1.body
 	t.equal(review.children[1].text, "Send these answers?")
 	t.equal({ review.children[2].children[1].label, review.children[2].children[1].kind }, { "Send answers", "plain" })
-	t.equal(review.children[3].rows[1][2].text, "Not answered")
-	t.equal(review.children[3].rows[2][2].text, "Parent run, the tray icon")
+	t.equal(review.children[3].piece, "details")
+	t.equal(review.children[3].rows[1].value.children[1].text, "Not answered")
+	t.equal(review.children[3].rows[2].value.children[1].text, "Parent run, the tray icon")
 	t.equal(labels(review.children[4]), { "1 of 2 answered", "Decline", "Cancel the run", "spacer", "Back" })
 	run:action("go", { to = 0 })
 	key(run, "1")
@@ -392,16 +396,20 @@ t.case("the card shows each answer with its note", function()
 	pending:answer({ answers = answered() })
 	local body = run:view().calls.call_1.body
 	local rows = body.children[1].rows
-	t.equal(rows[1][1].text, "Waiting")
-	t.equal(rows[1][2].children[1].text, "**Hold the call open (Recommended)**")
-	t.equal(rows[1][2].children[2].children[2].text, "Cancel must drop the sender too.")
-	t.equal(rows[2][2].children[1].text, "**Run list badge, Parent run, the tray icon**")
+	t.equal(body.children[1].piece, "details")
+	t.equal(rows[1].label, "Waiting")
+	t.equal(rows[1].value.children[1].piece, "prose")
+	t.equal(rows[1].value.children[1].markdown, "**Hold the call open (Recommended)**")
+	t.equal(rows[1].value.children[2].piece, "alert")
+	t.equal(rows[1].value.children[2].text, "Cancel must drop the sender too.")
+	t.equal(rows[2].value.children[1].markdown, "**Run list badge, Parent run, the tray icon**")
 	t.equal(#body.children, 1)
 	t.equal(run:view().calls.call_2.body.piece, "card", "the next call's ask stands")
 	local declined = t.run({})
 	local pending_dec = declined:begin_tool("ask", questions())
 	pending_dec:answer({ declined = true })
 	local said = declined:view().calls.call_1.body
+	t.equal(said.children[2].piece, "alert")
 	t.equal(said.children[2].text, "declined")
 end)
 

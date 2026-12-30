@@ -275,7 +275,9 @@ t.case("the demo fixture showcases both hierarchical summary blocks and verbatim
 	t.equal(built.owner_data["personal"].notes, 8)
 	t.equal(t.ui.has_text(built.pages["personal"], "#0-3"), true, "Wake view shows compressed #0-3 block")
 	t.equal(t.ui.has_text(built.pages["personal"], "Both 429 rate-limit and 503 overload"), true, "recent entries verbatim")
-	t.equal(t.ui.has_text(built.pages["personal/0"], "Attempts recorded"), true)
+	local prose = t.ui.find(built.pages["personal/0"], "prose")[1]
+	t.equal(prose ~= nil, true)
+	t.contains(prose.markdown, "Attempts recorded")
 	t.equal(t.ui.has_text(built.pages["personal/0-3"], "Rebuild summary"), true)
 end)
 

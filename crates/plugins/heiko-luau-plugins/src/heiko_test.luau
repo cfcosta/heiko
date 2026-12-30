@@ -89,8 +89,9 @@ test.ui = test_ui
 
 local UI_CHILD_LISTS = { "children", "items", "meta", "actions", "lead", "trailing" }
 local UI_TEXT_KEYS = {
-	"text", "label", "title", "subtitle", "detail", "placeholder",
+	"text", "markdown", "label", "title", "subtitle", "detail", "placeholder",
 	"name", "checks", "example", "command", "pill", "links", "age", "tool", "subject", "receipt",
+	"value", "delta", "date", "badge", "trigger", "unit",
 }
 
 local function walk_list(list, visit)
@@ -1338,11 +1339,47 @@ end
 
 require("heiko_test_hegel")(heiko, test, { same = same, shown = shown, deep_copy = deep_copy, reset_search = reset_search })
 
+local function capture_test_error(err)
+	local msg = tostring(err)
+	if string.match(msg, "^[^:\n]+:%d+:") then
+		return msg
+	end
+	if type(debug) ~= "table" or type(debug.info) ~= "function" then
+		return msg
+	end
+	local frames = {}
+	for level = 2, 16 do
+		local source, line = debug.info(level, "sl")
+		if source == nil then
+			break
+		end
+		if type(source) == "string" then
+			local is_harness = string.find(source, "heiko_test", 1, true) ~= nil
+				or string.find(source, "heiko_client_test", 1, true) ~= nil
+			if is_harness then
+				if #frames > 0 then
+					break
+				end
+			elseif line and line > 0 then
+				local clean = (source:gsub("^=", ""))
+				table.insert(frames, clean .. ":" .. tostring(line))
+			end
+		end
+	end
+	if #frames == 0 then
+		return msg
+	end
+	if #frames == 1 then
+		return frames[1] .. ": " .. msg
+	end
+	return frames[#frames] .. ": " .. msg .. " (at " .. frames[1] .. ")"
+end
+
 function heiko._run_tests()
 	local results = array({})
 	for _, case in ipairs(cases) do
 		local began = os.clock()
-		local ok, why = pcall(case.check)
+		local ok, why = xpcall(case.check, capture_test_error)
 		reset_search()
 		table.insert(results, {
 			name = case.name, passed = ok,

@@ -121,11 +121,19 @@ t.case("past the threshold, the older messages become a summary of their own req
 	t.equal(rewrite.rewrite.details, record)
 	t.equal(rewrite.rewrite.says, "Summarized the conversation so far")
 	t.equal(rewrite.rewrite.body.piece, "stack")
-	t.equal(rewrite.rewrite.body.children[1], { piece = "markdown", text = "## Goal\nship it" })
-	t.equal(rewrite.rewrite.body.children[2], { piece = "heading", text = "Read" })
+	t.equal(rewrite.rewrite.body.children[1], { piece = "prose", markdown = "## Goal\nship it" })
+	t.equal(rewrite.rewrite.body.children[2], { piece = "rule" })
 	t.equal(rewrite.rewrite.body.children[3], {
-		piece = "row",
-		children = { { piece = "mono", text = "src/lib.rs" } },
+		piece = "details",
+		rows = {
+			{
+				label = "Read",
+				value = {
+					piece = "row",
+					children = { { piece = "mono", text = "src/lib.rs" } },
+				},
+			},
+		},
 	})
 	t.equal(run:view().status.text, "watching the window")
 end)
@@ -305,6 +313,13 @@ t.case("pass 1 elides large stale tool outputs and skips infer when below thresh
 	t.equal(rewrite.rewrite.details.tokens_saved > 0, true)
 	t.equal(rewrite.rewrite.details.chars_saved > 0, true)
 	t.contains(rewrite.rewrite.says, "Elided 1 large tool output")
+	local elide_metrics = t.ui.find(rewrite.rewrite.body, "metric")
+	t.equal(#elide_metrics, 3)
+	t.equal(elide_metrics[1].label, "Tokens saved")
+	t.equal(elide_metrics[2].value, "1")
+	local elide_details = t.ui.find(rewrite.rewrite.body, "details")
+	t.equal(#elide_details, 1)
+	t.equal(elide_details[1].rows[1].label, "Stage")
 	t.equal(run.state.compacted, nil, "Pass 1 does not clobber Pass 2 summary state")
 end)
 

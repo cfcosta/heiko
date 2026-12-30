@@ -64,12 +64,39 @@
         },
         "call": "call_ask",
         "draft": {
-          "cursor": [0, 2, 1],
+          "cursor": [
+            0,
+            2,
+            1
+          ],
           "note_open": false,
-          "notes": ["", "Only when the run has waited a while.", ""],
-          "other": ["", "", ""],
-          "other_on": [false, false, false],
-          "picked": [[0], [0, 2], [1]],
+          "notes": [
+            "",
+            "Only when the run has waited a while.",
+            ""
+          ],
+          "other": [
+            "",
+            "",
+            ""
+          ],
+          "other_on": [
+            false,
+            false,
+            false
+          ],
+          "picked": [
+            [
+              0
+            ],
+            [
+              0,
+              2
+            ],
+            [
+              1
+            ]
+          ],
           "tab": 3
         },
         "focus": {
@@ -103,77 +130,84 @@
               "piece": "row"
             },
             {
-              "head": [],
-              "piece": "table",
+              "piece": "details",
               "rows": [
-                [
-                  {
-                    "mono": false,
-                    "piece": "toned",
-                    "text": "Waiting",
-                    "tone": "neutral"
-                  },
-                  {
-                    "piece": "text",
-                    "text": "Hold the call open (Recommended)"
-                  },
-                  {
-                    "action": "go",
-                    "args": {
-                      "to": 0
-                    },
-                    "kind": "ghost",
-                    "label": "Edit",
-                    "piece": "button",
-                    "size": "small"
+                {
+                  "label": "Waiting",
+                  "value": {
+                    "children": [
+                      {
+                        "piece": "text",
+                        "text": "Hold the call open (Recommended)"
+                      },
+                      {
+                        "piece": "spacer"
+                      },
+                      {
+                        "action": "go",
+                        "args": {
+                          "to": 0
+                        },
+                        "kind": "ghost",
+                        "label": "Edit",
+                        "piece": "button",
+                        "size": "small"
+                      }
+                    ],
+                    "piece": "row"
                   }
-                ],
-                [
-                  {
-                    "mono": false,
-                    "piece": "toned",
-                    "text": "Surfaces",
-                    "tone": "neutral"
-                  },
-                  {
-                    "piece": "text",
-                    "text": "Run list badge, Parent run"
-                  },
-                  {
-                    "action": "go",
-                    "args": {
-                      "to": 1
-                    },
-                    "kind": "ghost",
-                    "label": "Edit",
-                    "piece": "button",
-                    "size": "small"
+                },
+                {
+                  "label": "Surfaces",
+                  "value": {
+                    "children": [
+                      {
+                        "piece": "text",
+                        "text": "Run list badge, Parent run"
+                      },
+                      {
+                        "piece": "spacer"
+                      },
+                      {
+                        "action": "go",
+                        "args": {
+                          "to": 1
+                        },
+                        "kind": "ghost",
+                        "label": "Edit",
+                        "piece": "button",
+                        "size": "small"
+                      }
+                    ],
+                    "piece": "row"
                   }
-                ],
-                [
-                  {
-                    "mono": false,
-                    "piece": "toned",
-                    "text": "Timeout",
-                    "tone": "neutral"
-                  },
-                  {
-                    "piece": "text",
-                    "text": "Never"
-                  },
-                  {
-                    "action": "go",
-                    "args": {
-                      "to": 2
-                    },
-                    "kind": "ghost",
-                    "label": "Edit",
-                    "piece": "button",
-                    "size": "small"
+                },
+                {
+                  "label": "Timeout",
+                  "value": {
+                    "children": [
+                      {
+                        "piece": "text",
+                        "text": "Never"
+                      },
+                      {
+                        "piece": "spacer"
+                      },
+                      {
+                        "action": "go",
+                        "args": {
+                          "to": 2
+                        },
+                        "kind": "ghost",
+                        "label": "Edit",
+                        "piece": "button",
+                        "size": "small"
+                      }
+                    ],
+                    "piece": "row"
                   }
-                ]
-              ],
-              "widths": [1, 4, 1]
+                }
+              ]
             },
             {
               "children": [

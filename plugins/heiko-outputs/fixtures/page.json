@@ -1,4 +1,45 @@
 {
+  "owner_data": {
+    "nav": {
+      "detail": "2"
+    },
+    "outputs": [
+      {
+        "at": 1791806400,
+        "blob": {
+          "digest": "digest:reports/latency.md",
+          "id": "reports/latency.md",
+          "size_bytes": 3920
+        },
+        "first": 1791806400,
+        "name": "latency.md",
+        "note": "Added the cold-start table.",
+        "path": "reports/latency.md",
+        "run": "rerank-latency",
+        "size": 3920,
+        "state": "handed",
+        "title": "Latency report",
+        "version": 2
+      },
+      {
+        "at": 1791806400,
+        "blob": {
+          "digest": "digest:reports/p99.png",
+          "id": "reports/p99.png",
+          "size_bytes": 48213
+        },
+        "first": 1791806400,
+        "name": "p99.png",
+        "path": "reports/p99.png",
+        "run": "rerank-latency",
+        "saved": "~/Downloads/p99.png",
+        "size": 48213,
+        "state": "saved",
+        "title": "p99 by stage",
+        "version": 1
+      }
+    ]
+  },
   "page": {
     "children": [
       {
@@ -11,6 +52,21 @@
         ],
         "piece": "header",
         "title": "Handed over"
+      },
+      {
+        "children": [
+          {
+            "label": "Outputs",
+            "piece": "metric",
+            "value": "2"
+          },
+          {
+            "label": "Saved",
+            "piece": "metric",
+            "value": "1"
+          }
+        ],
+        "piece": "row"
       },
       {
         "children": [
@@ -31,25 +87,27 @@
             "piece": "row"
           },
           {
-            "children": [
+            "piece": "details",
+            "rows": [
               {
-                "piece": "mono",
-                "text": "reports/latency.md"
+                "label": "File",
+                "value": {
+                  "piece": "mono",
+                  "text": "reports/latency.md"
+                }
               },
               {
-                "mono": false,
-                "piece": "toned",
-                "text": "v2",
-                "tone": "neutral"
+                "label": "Version",
+                "value": {
+                  "piece": "text",
+                  "text": "v2"
+                }
               }
-            ],
-            "piece": "row"
+            ]
           },
           {
-            "mono": false,
-            "piece": "toned",
-            "text": "Added the cold-start table.",
-            "tone": "neutral"
+            "markdown": "Added the cold-start table.",
+            "piece": "prose"
           },
           {
             "children": [
@@ -103,22 +161,24 @@
             "piece": "row"
           },
           {
-            "children": [
+            "piece": "details",
+            "rows": [
               {
-                "piece": "mono",
-                "text": "reports/p99.png"
+                "label": "File",
+                "value": {
+                  "piece": "mono",
+                  "text": "reports/p99.png"
+                }
               }
-            ],
-            "piece": "row"
+            ]
+          },
+          {
+            "piece": "alert",
+            "text": "Saved to ~/Downloads/p99.png",
+            "tone": "good"
           },
           {
             "children": [
-              {
-                "mono": false,
-                "piece": "toned",
-                "text": "Saved to ~/Downloads/p99.png",
-                "tone": "good"
-              },
               {
                 "action": "save",
                 "args": {
@@ -149,47 +209,6 @@
       }
     ],
     "piece": "stack"
-  },
-  "owner_data": {
-    "nav": {
-      "detail": "2"
-    },
-    "outputs": [
-      {
-        "at": 1791806400,
-        "blob": {
-          "digest": "digest:reports/latency.md",
-          "id": "reports/latency.md",
-          "size_bytes": 3920
-        },
-        "first": 1791806400,
-        "name": "latency.md",
-        "note": "Added the cold-start table.",
-        "path": "reports/latency.md",
-        "run": "rerank-latency",
-        "size": 3920,
-        "state": "handed",
-        "title": "Latency report",
-        "version": 2
-      },
-      {
-        "at": 1791806400,
-        "blob": {
-          "digest": "digest:reports/p99.png",
-          "id": "reports/p99.png",
-          "size_bytes": 48213
-        },
-        "first": 1791806400,
-        "name": "p99.png",
-        "path": "reports/p99.png",
-        "run": "rerank-latency",
-        "saved": "~/Downloads/p99.png",
-        "size": 48213,
-        "state": "saved",
-        "title": "p99 by stage",
-        "version": 1
-      }
-    ]
   },
   "store": {
     "output/rerank-latency/reports/latency.md": {

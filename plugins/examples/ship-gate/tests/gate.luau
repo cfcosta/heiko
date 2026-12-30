@@ -63,3 +63,24 @@ t.case("an answer after a refusal changes nothing", function()
 	t.equal(run.state.gate.state, "refused")
 	t.equal(run:before_tool({ name = "release", args = { change = "v1.3" } }) ~= nil, true)
 end)
+
+t.case("inspector renders semantic state alerts and details", function()
+	local ui = heiko.ui
+	local run = t.run({})
+	t.equal(run:view(), {})
+
+	run:tool("ask_to_ship", { change = "v2.0" })
+	local waiting = run:view()
+	t.equal(waiting.inspector.children[1], ui.alert("warn", "Release is blocked until approved.", "Ship v2.0?"))
+	t.equal(waiting.inspector.children[2], ui.details({
+		{ label = "Change", value = ui.mono("v2.0") },
+		{ label = "State", value = ui.pill("waiting") },
+	}))
+
+	run:action("approve", {})
+	t.equal(run:view().inspector, ui.alert("good", "Approved to ship v2.0.", "Ship gate"))
+
+	run:tool("ask_to_ship", { change = "v2.1" })
+	run:action("refuse", { why = "wait for QA" })
+	t.equal(run:view().inspector, ui.alert("bad", "Refused v2.1: wait for QA", "Ship gate"))
+end)

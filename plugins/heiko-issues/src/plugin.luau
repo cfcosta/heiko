@@ -838,17 +838,31 @@ local function band(model)
 		table.insert(lead, ui.toned(done .. "/" .. total, "neutral", true))
 	end
 	local lines = {}
+	if total > 0 then
+		local pct = math.floor((done * 100) / total + 0.5)
+		table.insert(lines, ui.progress(pct, {
+			label = "Criteria",
+			tone = done == total and "good" or "info",
+		}))
+	end
 	for _, criterion in ipairs(on.criteria) do
 		table.insert(lines, ui.row({ ui.status(criterion.done and "met" or "goal"), ui.toned(criterion.text, criterion.done and "good" or "neutral") }))
 	end
+	local meta_rows = {}
 	if #(on.prs or {}) > 0 then
-		table.insert(lines, ui.mono("prs: " .. table.concat(on.prs, ", ")))
+		table.insert(meta_rows, { "PRs", ui.mono(table.concat(on.prs, ", ")) })
 	end
 	if #on.found > 0 then
-		table.insert(lines, ui.mono("found: " .. table.concat(on.found, ", ")))
+		table.insert(meta_rows, { "Found", ui.mono(table.concat(on.found, ", ")) })
 	end
 	if #on.next > 0 then
-		table.insert(lines, ui.mono("next ready: " .. table.concat(on.next, ", ")))
+		table.insert(meta_rows, { "Next ready", ui.mono(table.concat(on.next, ", ")) })
+	end
+	if #meta_rows > 0 then
+		if #lines > 0 then
+			table.insert(lines, ui.rule())
+		end
+		table.insert(lines, ui.details(meta_rows))
 	end
 	if #lines == 0 then
 		return ui.row(lead), id

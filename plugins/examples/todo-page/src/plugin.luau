@@ -22,19 +22,59 @@ return heiko.plugin {
 	},
 	view = function(model)
 		local items = model.items or {}
-		local rows = {}
-		local left = 0
+		local open_rows = {}
+		local done_rows = {}
 		for at, item in ipairs(items) do
 			if item.done then
-				table.insert(rows, ui.toned(item.text, "neutral"))
+				table.insert(done_rows, ui.toned(item.text, "neutral"))
 			else
-				left += 1
-				table.insert(rows, ui.row({ ui.text(item.text), ui.button("Done", "done", { at = at }) }))
+				table.insert(
+					open_rows,
+					ui.row({ ui.text(item.text), ui.spacer(), ui.button("Done", "done", { at = at }) })
+				)
 			end
 		end
-		table.insert(rows, ui.input("new", { placeholder = "Add a to-do", submit = "add" }))
+
+		local total = #items
+		local left = #open_rows
+		local completed = #done_rows
+		local sections = {}
+
+		if total == 0 then
+			table.insert(sections, ui.empty("No to-dos yet. Add one below."))
+		else
+			local percent = math.floor((completed / total) * 100)
+			table.insert(
+				sections,
+				ui.row({
+					ui.metric("Open", left, { tone = if left > 0 then "info" else "good" }),
+					ui.metric("Done", completed, { tone = "good" }),
+				})
+			)
+			table.insert(
+				sections,
+				ui.progress(percent, {
+					label = string.format("%d of %d done", completed, total),
+					tone = if left == 0 then "good" else "info",
+				})
+			)
+			if left == 0 then
+				table.insert(sections, ui.alert("good", "Everything on the list is done."))
+			else
+				for _, row in ipairs(open_rows) do
+					table.insert(sections, row)
+				end
+			end
+			if completed > 0 then
+				table.insert(sections, ui.disclosure("Completed (" .. tostring(completed) .. ")", done_rows))
+			end
+		end
+
+		table.insert(sections, ui.rule())
+		table.insert(sections, ui.input("new", { placeholder = "Add a to-do", submit = "add" }))
+
 		return {
-			page = ui.stack(rows),
+			page = ui.stack(sections),
 			row = left > 0 and { line = tostring(left) .. " to do" } or nil,
 		}
 	end,

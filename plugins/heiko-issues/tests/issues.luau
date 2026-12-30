@@ -726,9 +726,15 @@ t.case("the band shows the issue the run works on; the row its id", function()
 	local view = run:view()
 	t.equal({ view.band.lead[1].text, view.band.lead[2].text, view.band.lead[3].text }, { id, "fix it", "1/2" })
 	t.equal(view.row.line, id)
-	local texts = t.ui.texts(view.band)
-	t.equal(table.find(texts, "found: " .. found) ~= nil, true, json.encode(texts))
-	t.equal(table.find(texts, "next ready: " .. found) ~= nil, true, json.encode(texts))
+	local progress = t.ui.find(view.band, "progress")
+	t.equal(#progress, 1)
+	t.equal(progress[1].value, 50)
+	local details = t.ui.find(view.band, "details")
+	t.equal(#details, 1)
+	t.equal(details[1].rows, {
+		{ label = "Found", value = { piece = "mono", text = found } },
+		{ label = "Next ready", value = { piece = "mono", text = found } },
+	})
 	-- Its end keeps the band: the run is still the issue's.
 	run:run_end({ stop = "Stop", text = "done" })
 	t.equal(run:view().row.line, id)

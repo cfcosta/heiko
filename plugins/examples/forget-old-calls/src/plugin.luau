@@ -1,6 +1,7 @@
 -- A context rewrite: once a run has made many tool calls, it keeps what
 -- the person said and the last few messages, and says what it left out.
 local heiko = require("heiko")
+local ui = heiko.ui
 
 -- The calls a run keeps before older ones go.
 local KEPT = 6
@@ -29,6 +30,7 @@ return heiko.plugin {
 				table.insert(keep, message.index)
 			end
 		end
+		local dropped = count - #keep
 		model.rewrites = (model.rewrites or 0) + 1
 		return heiko.rewrite({
 			keep = keep,
@@ -39,12 +41,21 @@ return heiko.plugin {
 				},
 			},
 			drops_conversation = true,
+			says = "trimmed " .. heiko.count.plural(dropped, "message"),
+			body = ui.details({
+				{ label = "Tool results seen", value = tostring(results) },
+				{ label = "Kept", value = heiko.count.plural(#keep, "message") },
+				{ label = "Dropped", value = heiko.count.plural(dropped, "message") },
+			}),
 		})
 	end,
 	-- `view` draws a frozen copy of the model.
 	view = function(model)
 		if model.rewrites then
-			return { status = heiko.ui.status_line("trimmed", heiko.count.plural(model.rewrites, "time")) }
+			return {
+				status = ui.status_line("trimmed", heiko.count.plural(model.rewrites, "time")),
+				inspector = ui.metric("Context trims", model.rewrites, { tone = "info" }),
+			}
 		end
 		return {}
 	end,

@@ -82,13 +82,19 @@ local function under(key, question, draft, focus, i)
 	if preview ~= nil then
 		table.insert(pieces, ui.code(nil, preview))
 	end
+	local detail_rows = {}
 	local written = heiko.text.trim(draft.other[i + 1])
 	if draft.other_on[i + 1] and written ~= "" then
-		local own = { ui.toned("Your answer", "neutral"), ui.text(written) }
-		if question.multi_select then
-			table.insert(own, small("Remove", "ghost", "choose", { row = #question.options }))
-		end
-		table.insert(pieces, ui.row(own))
+		local value = question.multi_select
+				and ui.row({ ui.text(written), small("Remove", "ghost", "choose", { row = #question.options }) })
+			or ui.text(written)
+		table.insert(detail_rows, { "Your answer", value })
+	end
+	if not draft.note_open and heiko.text.trim(draft.notes[i + 1]) ~= "" then
+		table.insert(detail_rows, { "Note", heiko.text.trim(draft.notes[i + 1]) })
+	end
+	if #detail_rows > 0 then
+		table.insert(pieces, ui.details(detail_rows))
 	end
 	if draft.note_open then
 		table.insert(
@@ -101,8 +107,6 @@ local function under(key, question, draft, focus, i)
 				focus = focus.note > 0 and focus.note or nil,
 			})
 		)
-	elseif heiko.text.trim(draft.notes[i + 1]) ~= "" then
-		table.insert(pieces, ui.row({ ui.toned("Note", "neutral"), ui.text(heiko.text.trim(draft.notes[i + 1])) }))
 	end
 	return pieces
 end
@@ -160,16 +164,19 @@ local function review(questions, draft)
 	for i, question in ipairs(questions.questions) do
 		local answered = ask.answered(draft, i - 1)
 		table.insert(rows, {
-			ui.toned(question.header, "neutral"),
-			answered and ui.text(ask.answer_text(ask.answer(questions, draft, i - 1)))
-				or ui.toned("Not answered", "warn"),
-			small("Edit", "ghost", "go", { to = i - 1 }),
+			question.header,
+			ui.row({
+				answered and ui.text(ask.answer_text(ask.answer(questions, draft, i - 1)))
+					or ui.toned("Not answered", "warn"),
+				ui.spacer(),
+				small("Edit", "ghost", "go", { to = i - 1 }),
+			}),
 		})
 	end
 	return ask_card(
 		"Send these answers?",
 		{ ui.button("Send answers", "send", {}, ask.ready(draft) and "primary" or "plain", nil, "large") },
-		{ ui.table({}, rows, { widths = { 1, 4, 1 } }), foot(questions, draft) }
+		{ ui.details(rows), foot(questions, draft) }
 	)
 end
 
@@ -196,22 +203,22 @@ function panel.card(questions, reply, waiting)
 		local answer = answers and answers[i] or nil
 		local said = {}
 		if answer then
-			table.insert(said, ui.rich("**" .. heiko.text.escape_rich(ask.answer_text(answer)) .. "**"))
+			table.insert(said, ui.prose("**" .. heiko.text.escape_rich(ask.answer_text(answer)) .. "**"))
 		else
 			table.insert(said, ui.toned(question.question, "neutral"))
 		end
 		local note = answer and heiko.values.opt(answer.note) or nil
 		if note ~= nil then
-			table.insert(said, ui.row({ ui.toned("note", "info", true), ui.toned(note, "neutral") }))
+			table.insert(said, ui.alert("info", note, "note"))
 		end
-		table.insert(rows, { ui.toned(question.header, "neutral"), ui.stack(said) })
+		table.insert(rows, { question.header, ui.stack(said) })
 	end
-	local pieces = { ui.table({}, rows, { widths = { 1, 4 } }) }
+	local pieces = { ui.details(rows) }
 	if waiting then
 		table.insert(pieces, ui.status("ask", nil, "waiting for you"))
 	end
 	if reply and reply.declined then
-		table.insert(pieces, ui.toned("declined", "neutral"))
+		table.insert(pieces, ui.alert("warn", "declined"))
 	end
 	return ui.stack(pieces)
 end

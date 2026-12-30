@@ -64,12 +64,32 @@
         },
         "call": "call_ask",
         "draft": {
-          "cursor": [0, 0, 0],
+          "cursor": [
+            0,
+            0,
+            0
+          ],
           "note_open": false,
-          "notes": ["", "", ""],
-          "other": ["", "", ""],
-          "other_on": [false, false, false],
-          "picked": [[], [], []],
+          "notes": [
+            "",
+            "",
+            ""
+          ],
+          "other": [
+            "",
+            "",
+            ""
+          ],
+          "other_on": [
+            false,
+            false,
+            false
+          ],
+          "picked": [
+            [],
+            [],
+            []
+          ],
           "tab": 0
         },
         "focus": {
@@ -131,8 +151,6 @@
               "tone": "neutral"
             },
             {
-              "first_line": null,
-              "lang": null,
               "piece": "code",
               "text": "let (tx, rx) = oneshot::channel();\nself.pending.insert(ctx.call_id, tx);\nselect! {\n    a = rx => Ok(a?),\n    _ = ctx.cancel => Err(Cancelled),\n}"
             },

@@ -73,24 +73,34 @@ local function strip_file_tags(text: string): string
 	return heiko.text.trim(text)
 end
 
-local function add_file_section(pieces: { any }, title: string, files: { string }): ()
+local function file_row(title: string, files: { string }): { any }?
 	if #files == 0 then
-		return
+		return nil
 	end
 	local paths: { any } = {}
 	for _, path in files do
 		table.insert(paths, ui.mono(path) :: any)
 	end
-	table.insert(pieces, ui.heading(title) :: any)
-	table.insert(pieces, ui.row(paths) :: any)
+	return { title, ui.row(paths) }
 end
 
--- Compaction's expandable Spine card body: the summary as markdown,
+-- Compaction's expandable Spine card body: the summary as markdown prose,
 -- followed by any modified or read file lists.
 local function card_body(summary: string, read_files: { string }, modified_files: { string }): any
-	local pieces: { any } = { ui.markdown(strip_file_tags(summary)) }
-	add_file_section(pieces, "Modified", modified_files)
-	add_file_section(pieces, "Read", read_files)
+	local pieces: { any } = { ui.prose(strip_file_tags(summary)) }
+	local file_rows: { any } = {}
+	local modified = file_row("Modified", modified_files)
+	if modified ~= nil then
+		table.insert(file_rows, modified)
+	end
+	local read = file_row("Read", read_files)
+	if read ~= nil then
+		table.insert(file_rows, read)
+	end
+	if #file_rows > 0 then
+		table.insert(pieces, ui.rule() :: any)
+		table.insert(pieces, ui.details(file_rows) :: any)
+	end
 	return ui.stack(pieces)
 end
 
@@ -240,12 +250,16 @@ local function try_elide(view: ContextView, model: CompactionModel, env: Compact
 		chars_saved = elided.chars_saved,
 		timestamp = heiko.now(env) * 1000,
 	}
-	local body = ui.rows({
-		{ "Stage", "Deterministic elision (no LLM call)" },
-		{ "Elided outputs", tostring(elided.elided_count) },
-		{ "Deduplicated outputs", tostring(elided.deduplicated_count) },
-		{ "Tokens saved", tostring(elided.tokens_saved) },
-		{ "Characters saved", tostring(elided.chars_saved) },
+	local body = ui.stack({
+		ui.row({
+			ui.metric("Tokens saved", tostring(elided.tokens_saved), { tone = "good" }),
+			ui.metric("Elided outputs", tostring(elided.elided_count)),
+			ui.metric("Deduplicated", tostring(elided.deduplicated_count)),
+		}),
+		ui.details({
+			{ "Stage", "Deterministic elision (no LLM call)" },
+			{ "Characters saved", ui.num(tostring(elided.chars_saved)) },
+		}),
 	})
 	return heiko.rewrite({
 		keep = keep,

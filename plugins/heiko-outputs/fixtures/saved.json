@@ -106,25 +106,27 @@
               "piece": "row"
             },
             {
-              "children": [
+              "piece": "details",
+              "rows": [
                 {
-                  "piece": "mono",
-                  "text": "reports/latency.md"
+                  "label": "File",
+                  "value": {
+                    "piece": "mono",
+                    "text": "reports/latency.md"
+                  }
                 },
                 {
-                  "mono": false,
-                  "piece": "toned",
-                  "text": "v2",
-                  "tone": "neutral"
+                  "label": "Version",
+                  "value": {
+                    "piece": "text",
+                    "text": "v2"
+                  }
                 }
-              ],
-              "piece": "row"
+              ]
             },
             {
-              "mono": false,
-              "piece": "toned",
-              "text": "Added the cold-start table.",
-              "tone": "neutral"
+              "markdown": "Added the cold-start table.",
+              "piece": "prose"
             },
             {
               "children": [
@@ -168,22 +170,24 @@
               "piece": "row"
             },
             {
-              "children": [
+              "piece": "details",
+              "rows": [
                 {
-                  "piece": "mono",
-                  "text": "reports/p99.png"
+                  "label": "File",
+                  "value": {
+                    "piece": "mono",
+                    "text": "reports/p99.png"
+                  }
                 }
-              ],
-              "piece": "row"
+              ]
+            },
+            {
+              "piece": "alert",
+              "text": "Saved to ~/Downloads/p99.png",
+              "tone": "good"
             },
             {
               "children": [
-                {
-                  "mono": false,
-                  "piece": "toned",
-                  "text": "Saved to ~/Downloads/p99.png",
-                  "tone": "good"
-                },
                 {
                   "action": "save",
                   "args": {

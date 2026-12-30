@@ -29,7 +29,12 @@ end)
 
 t.case("its settings page offers every day", function()
 	local page = t.run({ settings = { days = { "Monday" } } }):settings_view()
+	t.equal(page.children[1], heiko.ui.prose("Deploy commands are blocked on the selected days."))
 	t.equal(page.children[2], heiko.ui.choice("days", {
 		"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
 	}, { multi = true }))
+	t.equal(page.children[3], heiko.ui.alert("warn", "Blocked days: Monday.", "Deploy freeze"))
+
+	local open_page = t.run({ settings = { days = {} } }):settings_view()
+	t.equal(open_page.children[3], heiko.ui.alert("info", "No days are currently blocked.", "Deploy freeze"))
 end)

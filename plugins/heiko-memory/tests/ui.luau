@@ -47,22 +47,33 @@ t.case("Memory page renders Wake view and All memories tabs, block inspection, a
 	-- Under `wake_lines = 8` for `T = 10`, Wake view compresses oldest entries into summary blocks!
 	t.equal(tonumber(tabs_piece.tabs[1].badge) <= 8, true)
 	t.equal(t.ui.has_text(tabs_piece.tabs[1], "Merged summary for #0-"), true, "Wake view displays summary block")
-	t.equal(#t.ui.find(tabs_piece.tabs[2], "card"), 10, "All memories lists all 10 entries")
+	local all_timeline = t.ui.find(tabs_piece.tabs[2], "timeline")[1]
+	t.equal(all_timeline ~= nil, true, "All memories renders a chronological timeline")
+	t.equal(#all_timeline.items, 10, "All memories lists all 10 entries")
 
 	-- Search draft filters both tabs cleanly.
 	local filtered = run:page("notes", { owner = "the-shop", drafts = { search = "checkout.rs" } })
 	local f_tabs = t.ui.find(filtered, "tabs")[1]
-	t.equal(#t.ui.find(f_tabs.tabs[2], "card"), 1)
+	local f_timeline = t.ui.find(f_tabs.tabs[2], "timeline")[1]
+	t.equal(f_timeline ~= nil, true)
+	t.equal(#f_timeline.items, 1)
 
-	-- Opening entry #1 shows `Superseded by #3`; opening #0 shows Markdown detail & file pill.
+	-- Opening entry #1 shows `Superseded by #3`; opening #0 shows Markdown prose, alert, & file pill.
 	local e1 = run:page("notes", { owner = "the-shop", note = "1" })
-	t.equal(t.ui.has_text(e1, "Superseded by"), true)
-	t.equal(t.ui.has_text(e1, "#3"), true)
+	local refs = t.ui.find(e1, "details")[1]
+	t.equal(refs ~= nil, true)
+	t.equal(refs.rows[1].label, "Superseded by")
+	t.equal(refs.rows[1].value.label, "#3")
 
 	run:after_tool_result({ ok = true, name = "edit", args = { path = "src/checkout.rs" } })
 	local e0 = run:page("notes", { owner = "the-shop", note = "0" })
+	local stale_alert = t.ui.find(e0, "alert")[1]
+	t.equal(stale_alert ~= nil, true)
+	t.equal(stale_alert.tone, "warn")
 	t.equal(t.ui.has_text(e0, "May be stale"), true)
-	t.equal(t.ui.has_text(e0, "ascending SKU order"), true)
+	local prose = t.ui.find(e0, "prose")[1]
+	t.equal(prose ~= nil, true)
+	t.contains(prose.markdown, "ascending SKU order")
 	t.equal(t.ui.has_text(e0, "src/checkout.rs"), true)
 	t.equal(t.ui.has_text(e0, "the-shop"), true)
 

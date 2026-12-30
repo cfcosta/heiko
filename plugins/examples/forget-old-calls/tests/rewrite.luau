@@ -30,5 +30,12 @@ t.case("says what it left out, before what it kept", function()
 	t.equal(answer.rewrite.insert, {
 		{ before = 4, text = "Older tool calls were left out to save room." },
 	})
+	t.equal(answer.rewrite.says, "trimmed 2 messages")
+	t.equal(answer.rewrite.body, heiko.ui.details({
+		{ label = "Tool results seen", value = "4" },
+		{ label = "Kept", value = "7 messages" },
+		{ label = "Dropped", value = "2 messages" },
+	}))
 	t.equal(run.state.rewrites, 1)
+	t.equal(run:view().inspector, heiko.ui.metric("Context trims", 1, { tone = "info" }))
 end)

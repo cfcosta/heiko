@@ -25,18 +25,18 @@ end
 -- On the workspace's page, `opens` adds a way to its run.
 local function row(one, opens)
 	local head = { ui.text(one.title or one.name), ui.spacer(), ui.num(outputs.size(one.size)) }
-	local about = { ui.mono(one.path) }
+	local meta = { { "File", ui.mono(one.path) } }
 	if one.version > 1 then
-		table.insert(about, ui.toned("v" .. one.version, "neutral"))
+		table.insert(meta, { "Version", "v" .. one.version })
 	end
-	local children = { ui.row(head), ui.row(about) }
+	local children = { ui.row(head), ui.details(meta) }
 	if one.note ~= nil then
-		table.insert(children, ui.toned(one.note, "neutral"))
+		table.insert(children, ui.prose(one.note))
 	end
 	local actions = {}
 	local args = { run = one.run, path = one.path, version = one.version }
 	if one.saved ~= nil then
-		table.insert(actions, ui.toned("Saved to " .. outputs.shown(one.saved), "good"))
+		table.insert(children, ui.alert("good", "Saved to " .. outputs.shown(one.saved)))
 		table.insert(actions, ui.button("Save again", "save", args, "ghost", nil, "small"))
 	else
 		table.insert(actions, ui.button("Save to Downloads", "save", args, "primary", nil, "small"))
@@ -51,6 +51,18 @@ end
 -- A list of outputs under its header, a rule between each.
 local function section(title, list, opens)
 	local rows = { ui.header(title, { meta = #list }) }
+	if opens and #list > 0 then
+		local saved_count = 0
+		for _, one in ipairs(list) do
+			if one.saved ~= nil then
+				saved_count += 1
+			end
+		end
+		table.insert(rows, ui.row({
+			ui.metric("Outputs", #list),
+			ui.metric("Saved", saved_count),
+		}))
+	end
 	for index, one in ipairs(list) do
 		if index > 1 then
 			table.insert(rows, ui.rule())

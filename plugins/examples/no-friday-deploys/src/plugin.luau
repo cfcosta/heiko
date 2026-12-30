@@ -19,9 +19,14 @@ return heiko.plugin {
 		-- Its own settings page; without one, a form is drawn from the
 		-- schema.
 		view = function(settings)
+			local blocked = settings.days or {}
+			local summary = if #blocked > 0
+				then ui.alert("warn", "Blocked days: " .. table.concat(blocked, ", ") .. ".", "Deploy freeze")
+				else ui.alert("info", "No days are currently blocked.", "Deploy freeze")
 			return ui.stack({
-				ui.rich("Deploy commands are blocked on these days."),
+				ui.prose("Deploy commands are blocked on the selected days."),
 				ui.choice("days", DAYS, { multi = true }),
+				summary,
 			})
 		end,
 	},

@@ -13,8 +13,12 @@
     "transcript": true,
     "chats": false,
     "owner_stores": true,
-    "files": ["agent-memory"],
-    "writes": ["agent-memory"]
+    "files": [
+      "agent-memory"
+    ],
+    "writes": [
+      "agent-memory"
+    ]
   },
   "settings": {
     "default": {
@@ -56,12 +60,18 @@
       "audience": "agent",
       "exposure": "direct",
       "output_schema": {
-        "type": "object",
         "properties": {
-          "text": { "type": "string" },
-          "redacted": { "type": "integer" }
+          "redacted": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
         },
-        "required": ["text"]
+        "required": [
+          "text"
+        ],
+        "type": "object"
       }
     },
     {
@@ -78,7 +88,9 @@
             "type": "string"
           }
         },
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "type": "object"
       },
       "step": true,
@@ -108,14 +120,19 @@
           },
           "supersedes": {
             "description": "Optional existing memory id (such as 12 or \"#12\" or \"user:3\") that this newer finding replaces",
-            "type": ["integer", "string"]
+            "type": [
+              "integer",
+              "string"
+            ]
           },
           "text": {
             "description": "One-line durable claim (at most 280 UTF-8 bytes, no line breaks)",
             "type": "string"
           }
         },
-        "required": ["text"],
+        "required": [
+          "text"
+        ],
         "type": "object"
       },
       "step": true,
@@ -147,7 +164,9 @@
             "type": "string"
           }
         },
-        "required": ["query"],
+        "required": [
+          "query"
+        ],
         "type": "object"
       },
       "step": true,
@@ -169,7 +188,9 @@
             "type": "string"
           }
         },
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "type": "object"
       },
       "step": true,
@@ -199,7 +220,9 @@
     "setup": false,
     "models": false
   },
-  "actions": ["forget"],
+  "actions": [
+    "forget"
+  ],
   "events": [],
   "fills": [],
   "forge": null,
@@ -216,7 +239,9 @@
       "label": "Compressing memories"
     }
   ],
-  "pages": ["notes"],
+  "pages": [
+    "notes"
+  ],
   "owner_nav": {
     "label": "Memory",
     "icon": "memory",
@@ -225,6 +250,8 @@
   "picker_auto": null,
   "continues": null,
   "listed_commands": false,
-  "drafts": ["search"],
+  "drafts": [
+    "search"
+  ],
   "accent": "teal"
 }

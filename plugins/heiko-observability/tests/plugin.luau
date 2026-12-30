@@ -52,7 +52,22 @@ t.case("aggregates tool latency and errors across multiple calls", function()
 	t.equal(rows[2][1].text, "exec_command", "second tool")
 	t.equal(rows[2][2].text, "1", "exec_command call count")
 	t.equal(rows[2][3].text, "0", "exec_command error count")
+
+	local charts = t.ui.find(view.inspector, "chart")
+	t.equal(#charts, 1, "one latency chart")
+	t.equal(charts[1].kind, "horizontal_bar")
+	t.equal(charts[1].series[1].label, "read")
+	t.equal(charts[1].series[1].tone, "bad")
 end)
+
+local function metric_by_label(tree, label)
+	for _, m in ipairs(t.ui.find(tree, "metric")) do
+		if m.label == label then
+			return m
+		end
+	end
+	return nil
+end
 
 t.case("computes token totals and cache hit ratio including zero-token edge cases", function()
 	-- Pure helper edge cases.
@@ -71,7 +86,7 @@ t.case("computes token totals and cache hit ratio including zero-token edge case
 	})
 	local zero_view = zero_run:view()
 	t.equal(t.ui.has_text(zero_view.inspector, "1 turn"), true)
-	t.equal(t.ui.has_text(zero_view.inspector, "—"), true, "zero prompt tokens shows em-dash")
+	t.equal(metric_by_label(zero_view.inspector, "Cache hit").value, "—", "zero prompt tokens shows em-dash")
 
 	-- Multi-turn accumulation across turn_end, and run_end does not double-count.
 	local run = t.run({})
@@ -93,10 +108,17 @@ t.case("computes token totals and cache hit ratio including zero-token edge case
 	-- prompt_in = 1500 + 7500 + 1000 = 10000; cache_read = 7500 -> 75%.
 	-- total = 1500 + 1000 + 7500 + 1000 = 11000 -> 11k.
 	t.equal(t.ui.has_text(view.inspector, "2 turns"), true)
-	t.equal(t.ui.has_text(view.inspector, "11k (1k in, 1k out)"), true)
-	t.equal(t.ui.has_text(view.inspector, "75% (7k read, 1k write)"), true)
+	local tokens_m = metric_by_label(view.inspector, "Tokens")
+	t.equal(tokens_m.value, "11k")
+	t.equal(tokens_m.delta, "1k in, 1k out")
+	local cache_m = metric_by_label(view.inspector, "Cache hit")
+	t.equal(cache_m.value, "75%")
+	t.equal(cache_m.delta, "7k read, 1k write")
+	local progress = t.ui.find(view.inspector, "progress")
+	t.equal(#progress, 1)
+	t.equal(progress[1].value, 75)
 	-- ADR 0057: never display dollar amounts in the UI.
-	t.equal(t.ui.has_text(view.inspector, "$"), false, "no dollar amounts in UI")
+	t.equal(string.find(json.encode(view.inspector), "$", 1, true), nil, "no dollar amounts in UI")
 
 	-- run_end fallback when no turn_end was seen.
 	local end_only = t.run({})
@@ -106,7 +128,7 @@ t.case("computes token totals and cache hit ratio including zero-token edge case
 		usage = { input = 200, output = 100, cache_read = 800, cache_write = 0 },
 	})
 	local end_view = end_only:view()
-	t.equal(t.ui.has_text(end_view.inspector, "80%"), true)
+	t.equal(metric_by_label(end_view.inspector, "Cache hit").value, "80%")
 end)
 
 t.property("cache_hit_ratio is nil iff prompt tokens are zero and otherwise in [0, 100]", function(draw)
@@ -196,8 +218,10 @@ t.case("tracks context compactions from rewritten hook", function()
 	run:rewritten({ plugin = "heiko-compaction", before = 18, after = 12, drops_conversation = true })
 	local view = run:view()
 	t.equal(view.inspector ~= nil, true)
-	t.equal(t.ui.has_text(view.inspector, "Compactions"), true)
-	t.equal(t.ui.has_text(view.inspector, "2 (-20 msgs)"), true)
+	local comp_m = metric_by_label(view.inspector, "Compactions")
+	t.equal(comp_m ~= nil, true)
+	t.equal(comp_m.value, "2")
+	t.equal(comp_m.delta, "-20 msgs")
 end)
 
 t.case("formats durations across ms, seconds, and minutes", function()

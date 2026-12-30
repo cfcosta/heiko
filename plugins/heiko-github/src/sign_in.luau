@@ -18,11 +18,7 @@ local function token_link()
 end
 
 local function permissions()
-	local rows = {}
-	for _, row in ipairs(sign_in.PERMISSIONS) do
-		table.insert(rows, { ui.text(row[1]), ui.text(row[2]) })
-	end
-	return ui.table({ "Permission", "Level" }, rows)
+	return ui.disclosure("Repository permissions", { ui.details(sign_in.PERMISSIONS) }, true)
 end
 
 -- A line with a state's icon before it: `working`, `met`, `stopped`.
@@ -30,26 +26,22 @@ local function marked(state, piece)
 	return ui.row({ ui.status(state), piece })
 end
 
--- What happens on GitHub, in order: numbered, ruled rows under a head.
+-- What happens on GitHub, in order: numbered steps under a disclosure.
 local function on_github()
-	local rows = {}
-	for n, line in ipairs({
-		"Paste the code heiko copied",
-		"Pick the repositories heiko may use",
-		"Approve heiko's app",
-	}) do
-		table.insert(rows, ui.row({ ui.pill(tostring(n), true), ui.text(line) }))
-		table.insert(rows, ui.rule())
-	end
-	return ui.section("on-github", "On GitHub", rows, { open = true })
+	return ui.disclosure("On GitHub", {
+		ui.timeline({
+			{ date = "1", title = "Paste the code heiko copied" },
+			{ date = "2", title = "Pick the repositories heiko may use" },
+			{ date = "3", title = "Approve heiko's app" },
+		}),
+	}, true)
 end
 
 -- The code to enter, where, and the ways on. Starting the sign-in copied
 -- the code and opened GitHub; the job sees the approval by itself.
 local function waiting(code)
 	return {
-		ui.toned(code.code, "info", true),
-		ui.mono(code.url .. " · expires in " .. code.expires),
+		ui.alert("info", code.url .. " · expires in " .. code.expires, code.code),
 		marked("working", ui.text("Waiting for you to approve heiko on GitHub…")),
 		on_github(),
 		ui.row({
@@ -72,7 +64,7 @@ local function token_form(state)
 	if state.state == "checking" then
 		table.insert(children, marked("working", ui.text("Checking the token…")))
 	elseif state.state == "failed" then
-		table.insert(children, marked("stopped", ui.toned(state.error, "bad")))
+		table.insert(children, ui.alert("bad", state.error))
 	end
 	table.insert(children, ui.row({ ui.button("Back to the device code", "token_form", { open = false }, "plain") }))
 	return children
@@ -113,10 +105,10 @@ function sign_in.form(state, token, done)
 				"plain"
 			)
 		)
-		children = { marked("met", ui.text("Signed in as @" .. state.user)), ui.row(buttons) }
+		children = { ui.alert("good", "Signed in as @" .. state.user), ui.row(buttons) }
 	else
 		children = {
-			marked("stopped", ui.toned(state.error or "", "bad")),
+			ui.alert("bad", state.error or ""),
 			ui.row({ ui.button("Try again", "sign_in", {}, "primary"), token_link() }),
 		}
 	end

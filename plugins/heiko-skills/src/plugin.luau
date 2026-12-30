@@ -209,7 +209,17 @@ end
 local function page(skills, private)
 	local pieces = { header(skills, private) }
 	if skills.dir and not private then
-		table.insert(pieces, ui.toned(skills.dir, "neutral", true))
+		table.insert(pieces, ui.details({ { "Folder", ui.mono(skills.dir) } }))
+	end
+	if #skills.problems > 0 then
+		local count = heiko.count.plural(#skills.problems, "folder")
+		table.insert(
+			pieces,
+			ui.alert("warn", count .. " could not be loaded as a skill and will not be offered to the model.", "Invalid skill folders")
+		)
+	end
+	if #pieces > 1 then
+		table.insert(pieces, ui.rule())
 	end
 	table.insert(pieces, list(skills, private))
 	return ui.stack(pieces)
