@@ -10,8 +10,8 @@ pub const NAME: &str = "codemode";
 
 /// The description of the `code` argument.
 pub const CODE_DESCRIPTION: &str = "Raw Luau source (function body; `return` works). \
-Use `=` in tables (`{ cmd = [=[...]=] }`), never `:`; wrap shell commands/regexes \
-in `[=[ ... ]=]` (never backticks). Optional first line: `-- @options: {\"max_output_tokens\": 1000, \"timeout_ms\": 60000}`.";
+Use `=` in tables (`{ cmd = [=[...]=] }`), never `:`; wrap shell commands/regexes/multiline strings \
+in `[=[ ... ]=]` (never backticks or `'''`/`\"\"\"`). Optional first line: `-- @options: {\"max_output_tokens\": 1000, \"timeout_ms\": 60000}`.";
 
 /// pi's `DESCRIPTION_INTRO`, rewritten and tightened for Luau.
 pub const INTRO: &str = r#"Run Luau code to orchestrate and compose tool calls
@@ -52,7 +52,7 @@ pub const NO_DECIDE: &str =
     "The decider is not available in this run: `decide` is nil.";
 
 /// The closing paragraph.
-pub const NOT_DECLARED: &str = "Workspace, shell, version-control, skill, issue, memory, todo, and MCP tools run through scripts on `tools` rather than as top-level tools: their signatures are listed in the run's context, and every callable tool appears in `ALL_TOOLS`. Find unlisted tools with `search_tools(query)`, inspect one with `describe_tool(name)`, and read a server's instructions with `describe_namespace(name)`.";
+pub const NOT_DECLARED: &str = "Workspace, shell, version-control, skill, issue, memory, todo, and MCP tools run through scripts on `tools` rather than as top-level tools: their signatures are listed in the run's context, and every callable tool appears in the global `ALL_TOOLS`. Find unlisted tools with the global `search_tools(query)`, inspect one with `describe_tool(name)`, and read a server's instructions with `describe_namespace(name)` (these are globals, not fields on `tools`).";
 
 /// The tool's whole description.
 pub fn description(has_decide: bool) -> String {

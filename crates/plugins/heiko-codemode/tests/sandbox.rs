@@ -482,6 +482,52 @@ async fn discovery_finds_tools_and_namespaces() {
 }
 
 #[tokio::test]
+async fn discovery_globals_on_tools_raise_helpful_errors() {
+    for (expr, expected) in [
+        (
+            "return tools.search_tools('linear')",
+            "`search_tools` is a global function",
+        ),
+        (
+            "return tools.describe_tool('echo')",
+            "`describe_tool` is a global function",
+        ),
+        (
+            "return tools.describe_namespace('linear')",
+            "`describe_namespace` is a global function",
+        ),
+        ("return tools.ALL_TOOLS", "`ALL_TOOLS` is a global table"),
+    ] {
+        let outcome = script(&host(), expr).await;
+        let error = outcome.failure_text().unwrap_or_default();
+        assert!(
+            error.contains(expected),
+            "expr `{expr}` expected `{expected}`, got `{error}`"
+        );
+    }
+
+    // Unknown tool names remain nil so `tools.foo == nil` and `pairs(tools)` keep working.
+    let outcome = script(
+        &host(),
+        "local count = 0\n\
+         for _ in pairs(tools) do count += 1 end\n\
+         return tools.nonexistent_tool == nil, count",
+    )
+    .await;
+    assert_eq!(texts(&outcome), ["true", "5"]);
+}
+
+#[tokio::test]
+async fn triple_quoted_string_error_includes_long_bracket_hint() {
+    let outcome = script(&host(), "local s = '''hello'''\nreturn s").await;
+    let error = outcome.failure_text().unwrap_or_default();
+    assert!(
+        error.contains("[=[ ... ]=]"),
+        "expected long-bracket hint for triple-quoted string, got: {error}"
+    );
+}
+
+#[tokio::test]
 async fn decide_is_nil_without_one() {
     let outcome = script(&host(), "return decide == nil").await;
     assert_eq!(texts(&outcome), ["true"]);

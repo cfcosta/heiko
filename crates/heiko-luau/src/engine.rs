@@ -1470,6 +1470,11 @@ fn with_syntax_hints(code: &str, mut message: String) -> String {
             "Luau backtick strings (`` `...` ``) interpolate `{expr}` and backslash escapes; use `[=[ ... ]=]` for raw shell commands, regexes, or multi-line text.",
         );
     }
+    if code.contains("'''") || code.contains("\"\"\"") {
+        hints.push(
+            "Luau has no triple-quoted strings (`'''` / `\"\"\"`); use `[=[ ... ]=]` for multi-line raw strings.",
+        );
+    }
     if message.contains("'!='") || error_line.contains("!=") {
         hints.push("Luau inequality is `~=`, not `!=`.");
     }
@@ -2273,6 +2278,35 @@ fn install(
             lifted(tool_function(lua, state, tag, i)?, AS_IS)?,
         )?;
     }
+    let tools_meta = lua.create_table()?;
+    tools_meta.set(
+        "__index",
+        lua.create_function(|_, (_table, key): (LuaValue, LuaValue)| {
+            if let LuaValue::String(name) = key {
+                let name = name.to_string_lossy();
+                let hint = match name.as_ref() {
+                    "search_tools" => Some(
+                        "`search_tools` is a global function, not `tools.search_tools` — call `search_tools(query)` directly",
+                    ),
+                    "describe_tool" => Some(
+                        "`describe_tool` is a global function, not `tools.describe_tool` — call `describe_tool(name)` directly",
+                    ),
+                    "describe_namespace" => Some(
+                        "`describe_namespace` is a global function, not `tools.describe_namespace` — call `describe_namespace(name)` directly",
+                    ),
+                    "ALL_TOOLS" => Some(
+                        "`ALL_TOOLS` is a global table, not `tools.ALL_TOOLS` — read `ALL_TOOLS` directly",
+                    ),
+                    _ => None,
+                };
+                if let Some(msg) = hint {
+                    return Err(mlua::Error::RuntimeError(msg.to_owned()));
+                }
+            }
+            Ok(LuaValue::Nil)
+        })?,
+    )?;
+    tools.set_metatable(Some(tools_meta))?;
     globals.set("tools", tools)?;
     if state.by_name.contains_key("http") {
         let http: Table = lua

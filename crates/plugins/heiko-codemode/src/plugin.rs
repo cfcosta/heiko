@@ -57,8 +57,8 @@ add it with `Agent::plugin(Codemode::new(..))`";
 /// The heading of the signatures `start` puts in the run's context.
 pub const CONTEXT_HEADING: &str = "Tools a `codemode` script can call, as \
 Luau signatures (types write `{ key: T }`, but table literals MUST use `=`, \
-as in `{ key = [=[raw]=] }`, never `:` or backticks). Others may be callable \
-too: find them with `search_tools(query)`.";
+as in `{ key = [=[raw]=] }`, never `:`, backticks, or Python triple quotes). \
+Others may be callable too: find them with the global `search_tools(query)` (not `tools.search_tools`).";
 
 /// The Codemode plugin: adds the `codemode` tool, and lists the run's
 /// direct tools' signatures in its context.
@@ -247,7 +247,7 @@ pub fn context(tools: &[ToolEntry]) -> Option<String> {
         let mut omitted = catalog.omitted;
         omitted.sort();
         body.push_str(&format!(
-            "\n\n-- Also on tools (use describe_tool(name)): {}",
+            "\n\n-- Also on tools (call global describe_tool(name), not tools.describe_tool): {}",
             omitted.join(", ")
         ));
     }

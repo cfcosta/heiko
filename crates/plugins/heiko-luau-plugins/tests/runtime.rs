@@ -475,6 +475,45 @@ async fn a_plugins_tests_run_against_fake_runs() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn level_zero_error_in_test_reports_failing_test_line() {
+    let mut pkg = files(
+        "date-check",
+        r#"
+local heiko = require("heiko")
+local M = heiko.plugin {}
+function M.parse(s)
+  if s == "bad" then
+    error("invalid date", 0)
+  end
+  return s
+end
+return M
+"#,
+    );
+    pkg.tests = BTreeMap::from([(
+        "dates".to_owned(),
+        r#"local t = require("heiko").test
+local plugin = require("plugin")
+t.case("reports line on level-0 error", function()
+  local ok = plugin.parse("2026-03-02")
+  t.equal(ok, "2026-03-02")
+  plugin.parse("bad")
+end)
+"#
+        .to_owned(),
+    )]);
+    let loaded = load("date-check", pkg).await.unwrap();
+    let results = loaded.test(CancellationToken::new()).await;
+    assert_eq!(results.len(), 1, "{results:#?}");
+    assert!(!results[0].passed);
+    let err = results[0].error.as_deref().unwrap_or("");
+    assert!(
+        err.contains(":6:") && err.contains("invalid date"),
+        "expected failing test line :6: and message in error, got: {err}"
+    );
+}
+
 const EVERY_PIECE: &str = r##"
 local heiko = require("heiko")
 local ui = heiko.ui
