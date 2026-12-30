@@ -1,6 +1,7 @@
 //! Native composer and run footer mounted by Luau new-run, inbox, and transcript slices.
 
 pub(crate) mod media;
+pub(crate) mod parts;
 
 use std::rc::Rc;
 
@@ -13,18 +14,7 @@ use heiko_ui_state::{
     route::Route,
     workspace::headless::{ComposerTarget, HeadlessWorkspace},
 };
-use rune::{
-    Cursor,
-    El,
-    ScrollSpec,
-    col,
-    edit_access,
-    el,
-    row,
-    text,
-    text_input,
-    tok,
-};
+use rune::{Cursor, El, col, edit_access, el, row, text, text_input};
 
 use crate::{
     format::content_width,
@@ -172,55 +162,6 @@ enum Composer<'a> {
     Inbox,
 }
 
-fn popover_box(key: &'static str, max_h: Option<f32>, t: &Theme) -> El {
-    let box_el = col()
-        .key(key)
-        .w_full()
-        .min_w(0.0)
-        .padding(sp(1.5))
-        .gap(sp(0.5))
-        .radius(radius::BOX)
-        .fill(t.raised)
-        .border(size::LINE, t.border_strong);
-    match max_h {
-        Some(h) => box_el.max_h(h).scroll(ScrollSpec {
-            stick_bottom: false,
-        }),
-        None => box_el,
-    }
-}
-
-fn popover_option(
-    editor: &Rc<Editor>,
-    key: impl Into<String>,
-    label: impl Into<String>,
-    active: bool,
-    t: &Theme,
-    on_press: impl Fn(&mut RuneShellState) + 'static,
-) -> El {
-    let mut item = row()
-        .key(key)
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .w_full()
-        .min_w(0.0)
-        .min_h(size::ROW)
-        .px(sp(2.5))
-        .py(sp(1.5))
-        .center_y()
-        .justify_between()
-        .gap(sp(2.0))
-        .radius(radius::CONTROL)
-        .hover_fill(t.card)
-        .cursor(Cursor::Pointer)
-        .on_press(editor.press(on_press));
-    if active {
-        item = item.fill(t.card);
-    }
-    item
-}
-
 /// Fits eight full slash rows (border + padding + 8 rows + 7 gaps) without
 /// clipping the eighth row mid-line.
 const SLASH_POPOVER_MAX_H: f32 = 268.0;
@@ -233,58 +174,16 @@ fn slash_option_row(
     t: &Theme,
 ) -> El {
     let choice = cmd.clone();
-    let display_name = if cmd.name.starts_with('/') {
-        cmd.name.clone()
-    } else {
-        format!("/{}", cmd.name)
-    };
-    let mut lead = row()
-        .min_w(0.0)
-        .center_y()
-        .gap(sp(1.5))
-        .shrink_by(0.0)
-        .child(
-            text(display_name.clone())
-                .font(text_style(Type::TOOL))
-                .color(t.accent_text)
-                .truncate()
-                .shrink_by(0.0),
-        );
-    let hint = cmd.hint.trim();
-    if !hint.is_empty() && hint != display_name {
-        lead = lead.child(
-            text(hint.to_owned())
-                .font(text_style(Type::CAPTION))
-                .color(t.muted)
-                .truncate()
-                .shrink(),
-        );
-    }
-    let cmd_key = cmd.key();
-    let summary = text(cmd.summary)
-        .font(text_style(Type::CAPTION))
-        .color(t.muted)
-        .truncate();
-    let option = popover_option(
-        editor,
-        cmd_key,
-        display_name,
+    parts::slash_option_row(
+        cmd.key(),
+        &cmd.name,
+        Some(cmd.hint.as_str()),
+        &cmd.summary,
         selected,
+        compact,
         t,
-        move |state| state.select_slash(&choice),
-    );
-    if compact {
-        option.child(
-            col()
-                .w_full()
-                .min_w(0.0)
-                .gap(sp(0.5))
-                .child(lead.w_full())
-                .child(summary.w_full()),
-        )
-    } else {
-        option.child(lead).child(summary.grow(1.0).min_w(0.0))
-    }
+        editor.press(move |state| state.select_slash(&choice)),
+    )
 }
 
 fn work_option(
@@ -295,9 +194,15 @@ fn work_option(
     action: ShellAction,
     t: &Theme,
 ) -> El {
-    popover_option(editor, key, label.to_owned(), active, t, move |state| {
-        state.apply(action.clone());
-    })
+    parts::popover_option(
+        key,
+        label.to_owned(),
+        active,
+        t,
+        editor.press(move |state| {
+            state.apply(action.clone());
+        }),
+    )
     .child(
         text(label)
             .font(text_style(Type::CONTROL))
@@ -337,16 +242,15 @@ fn new_work_picker(
         ComposerPopover::Checkout => Some(s.with_workspace(|ws| {
             let picked = ws.new_run_checkout();
             let mut picker =
-                popover_box("checkout-picker-popover", Some(240.0), t).child(
-                    work_option(
+                parts::popover_box("checkout-picker-popover", Some(240.0), t)
+                    .child(work_option(
                         editor,
                         "pick-checkout-none",
                         "No checkout",
                         picked.is_none(),
                         ShellAction::SelectCheckout(None),
                         t,
-                    ),
-                );
+                    ));
             for repo in ws.synced.catalog.listed() {
                 picker = picker.child(work_option(
                     editor,
@@ -364,16 +268,15 @@ fn new_work_picker(
                 (ws.new_run_issue().map(str::to_owned), ws.owner)
             });
             let mut picker =
-                popover_box("issue-picker-popover", Some(240.0), t).child(
-                    work_option(
+                parts::popover_box("issue-picker-popover", Some(240.0), t)
+                    .child(work_option(
                         editor,
                         "pick-issue-none",
                         "No issue",
                         picked.is_none(),
                         ShellAction::SelectIssue(None),
                         t,
-                    ),
-                );
+                    ));
             for (_, book) in contributions_by(s, points::ISSUES, &owner) {
                 for issue in &book.issues {
                     picker = picker.child(
@@ -403,35 +306,15 @@ fn picker_word_btn(
     popover: ComposerPopover,
     t: &Theme,
 ) -> El {
-    pieces::word(text_label, t)
-        .key(key)
-        .role("button")
-        .label(aria_label)
-        .focusable(true)
-        .cursor(Cursor::Pointer)
-        .hover_fill(t.card)
-        .on_press(editor.press(move |state| {
+    parts::picker_word_button(
+        key,
+        text_label,
+        aria_label,
+        t,
+        editor.press(move |state| {
             state.apply(ShellAction::ToggleComposerPopover(popover))
-        }))
-}
-
-fn hint_kbd_btn(
-    editor: &Rc<Editor>,
-    glyph: &'static str,
-    key: &'static str,
-    label: &'static str,
-    popover: ComposerPopover,
-    t: &Theme,
-) -> El {
-    pieces::kbd(glyph, t)
-        .key(key)
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .cursor(Cursor::Pointer)
-        .on_press(editor.press(move |state| {
-            state.apply(ShellAction::ToggleComposerPopover(popover))
-        }))
+        }),
+    )
 }
 
 fn draw_composer_field(
@@ -480,8 +363,7 @@ fn draw_composer_field(
         .on_submit(move |state: &mut RuneShellState, _tx| {
             if !may_enter.active(state)
                 || state.composer.is_composing()
-                || (state.composer_popover.is_open()
-                    && state.composer_popover != ComposerPopover::Slash)
+                || parts::popover_blocks_submit(state.composer_popover)
             {
                 return;
             }
@@ -545,42 +427,43 @@ fn draw_composer(
     let has_speed_picker =
         assigned.is_none() && s.composer_speeds().count() > 1;
 
-    let mut container = col().w_full().min_w(0.0).gap(sp(2.0));
+    let mut container = parts::composer_container();
 
     if !suggestions.is_empty() {
         let keys = editor.clone();
         let outside = editor.clone();
-        container = container
-            .on_key_preview(move |state: &mut RuneShellState, event, tx| {
-                if !keys.active(state)
-                    || state.composer.is_composing()
-                    || event.mods != rune::Mods::default()
-                {
-                    return false;
-                }
-                match event.key {
-                    rune::Key::Escape => state.dismiss_slash_suggestions(),
-                    rune::Key::Down | rune::Key::Up => {
-                        let Some(key) = state
-                            .move_slash_selection(event.key == rune::Key::Down)
-                        else {
-                            return false;
-                        };
-                        tx.scroll_into_view_in("slash-popover", key);
-                        true
+        container = parts::with_outside_press_dismiss(
+            container.on_key_preview(
+                move |state: &mut RuneShellState, event, tx| {
+                    if !keys.active(state)
+                        || state.composer.is_composing()
+                        || event.mods != rune::Mods::default()
+                    {
+                        return false;
                     }
-                    _ => false,
-                }
-            })
-            .on_any_press(move |state: &mut RuneShellState, _, p, _| {
-                if outside.active(state)
-                    && (p.x < 0.0 || p.y < 0.0 || p.x >= p.w || p.y >= p.h)
-                {
+                    match event.key {
+                        rune::Key::Escape => state.dismiss_slash_suggestions(),
+                        rune::Key::Down | rune::Key::Up => {
+                            let Some(key) = state.move_slash_selection(
+                                event.key == rune::Key::Down,
+                            ) else {
+                                return false;
+                            };
+                            tx.scroll_into_view_in("slash-popover", key);
+                            true
+                        }
+                        _ => false,
+                    }
+                },
+            ),
+            move |state| {
+                if outside.active(state) {
                     state.dismiss_slash_suggestions();
                 }
-            });
+            },
+        );
         let mut popover =
-            popover_box("slash-popover", Some(SLASH_POPOVER_MAX_H), t);
+            parts::popover_box("slash-popover", Some(SLASH_POPOVER_MAX_H), t);
         let selected = s.selected_slash(suggestions.len());
         for (idx, cmd) in suggestions.into_iter().enumerate() {
             popover = popover.child(slash_option_row(
@@ -595,7 +478,7 @@ fn draw_composer(
     }
 
     if assigned.is_none() && s.composer_popover == ComposerPopover::Model {
-        let models: Vec<(String, String, bool)> = s.with_workspace(|ws| {
+        let models: Vec<parts::ModelChoice> = s.with_workspace(|ws| {
             let catalog = &ws.synced.catalog;
             let active_model = catalog.models.composer_option();
             catalog
@@ -609,92 +492,68 @@ fn draw_composer(
                     } else {
                         provider.to_owned()
                     };
-                    (option.id.clone(), provider, Some(option) == active_model)
+                    parts::ModelChoice {
+                        id: option.id.clone(),
+                        provider: Some(provider),
+                        active: Some(option) == active_model,
+                    }
                 })
                 .collect()
         });
-        if !models.is_empty() {
-            let mut picker =
-                popover_box("model-picker-popover", Some(260.0), t);
-            for (model_id, provider, active) in models {
-                let id = model_id.clone();
-                picker = picker.child(
-                    popover_option(
-                        editor,
-                        format!("pick-model-{model_id}"),
-                        model_id.clone(),
-                        active,
-                        t,
-                        move |state| {
-                            state.apply(ShellAction::ActivateModel(id.clone()));
-                        },
-                    )
-                    .child(
-                        text(&model_id)
-                            .font(text_style(Type::CONTROL))
-                            .color(if active { t.accent_text } else { t.text })
-                            .truncate()
-                            .grow(1.0)
-                            .min_w(0.0),
-                    )
-                    .child(
-                        text(&provider)
-                            .font(text_style(Type::CAPTION))
-                            .color(t.muted)
-                            .shrink_by(0.0),
-                    ),
-                );
-            }
+        let editor_select = Rc::clone(editor);
+        if let Some(picker) = parts::model_picker_popover(
+            "model-picker-popover",
+            "pick-model-",
+            260.0,
+            models,
+            t,
+            move |state, model_id| {
+                if editor_select.active(state) {
+                    state
+                        .apply(ShellAction::ActivateModel(model_id.to_owned()));
+                }
+            },
+        ) {
             container = container.child(picker);
         }
     }
 
     if assigned.is_none() && s.composer_popover == ComposerPopover::Effort {
-        let mut picker = popover_box("effort-picker-popover", None, t);
         let efforts = s.with_workspace(|ws| {
             let catalog = &ws.synced.catalog;
             let choice = catalog.models.composer_choice();
             catalog.models.efforts(&choice.model)
         });
-        for effort in efforts {
-            let active = s.selected_effort == effort;
-            let label = effort.label();
-            picker = picker.child(
-                popover_option(
-                    editor,
-                    format!("pick-effort-{label}"),
-                    label,
-                    active,
-                    t,
-                    move |state| {
-                        state.apply(ShellAction::SetEffort(effort));
-                    },
-                )
-                .child(
-                    text(label)
-                        .font(text_style(Type::CONTROL))
-                        .color(if active { t.accent_text } else { t.text }),
-                ),
-            );
-        }
-        container = container.child(picker);
+        let editor_select = Rc::clone(editor);
+        container = container.child(parts::effort_picker_popover(
+            "effort-picker-popover",
+            "pick-effort-",
+            efforts.into_iter().map(|effort| {
+                (effort.label(), s.selected_effort == effort, effort)
+            }),
+            t,
+            move |state, effort| {
+                if editor_select.active(state) {
+                    state.apply(ShellAction::SetEffort(effort));
+                }
+            },
+        ));
     }
 
     if has_speed_picker && s.composer_popover == ComposerPopover::Speed {
-        let mut picker = popover_box("speed-picker-popover", None, t);
+        let mut picker = parts::popover_box("speed-picker-popover", None, t);
         for speed in s.composer_speeds() {
             let active = s.selected_speed == speed;
             let label = speed.label();
             picker = picker.child(
-                popover_option(
-                    editor,
+                parts::popover_option(
                     format!("pick-speed-{}", label.to_ascii_lowercase()),
                     label,
                     active,
                     t,
-                    move |state| {
+                    editor.press(move |state| {
                         state.apply(ShellAction::SetSpeed(speed));
-                    },
+                    }),
                 )
                 .child(
                     text(label)
@@ -720,48 +579,24 @@ fn draw_composer(
     }
 
     if s.composer_popover == ComposerPopover::Mention {
-        let repo_names: Vec<String> = s.with_workspace(|ws| {
-            ws.synced
-                .catalog
-                .listed()
-                .take(12)
-                .map(|repo| repo.name.clone())
-                .collect()
-        });
-        if !repo_names.is_empty() {
-            let mut picker = popover_box("mention-popover", Some(200.0), t);
-            for repo_name in repo_names {
-                let mention_label = format!("@{repo_name}");
-                let mention_key = format!("mention-repo-{repo_name}");
-                let display_name = repo_name.clone();
-                picker = picker.child(
-                    popover_option(
-                        editor,
-                        mention_key,
-                        display_name,
-                        false,
-                        t,
-                        move |state| {
-                            let cur = state.composer.text.to_owned();
-                            let next = if cur.ends_with('@') {
-                                format!("{cur}{repo_name} ")
-                            } else if cur.is_empty() {
-                                format!("@{repo_name} ")
-                            } else {
-                                format!("{cur} @{repo_name} ")
-                            };
-                            state.set_composer_text(next);
-                            state.composer_popover.close();
-                        },
-                    )
-                    .child(
-                        text(mention_label)
-                            .font(text_style(Type::CONTROL))
-                            .color(t.text)
-                            .truncate(),
-                    ),
-                );
-            }
+        let repo_names = parts::listed_repo_names(s);
+        let editor_select = Rc::clone(editor);
+        if let Some(picker) = parts::mention_picker_popover(
+            "mention-popover",
+            "mention-repo-",
+            &repo_names,
+            t,
+            move |state, repo_name| {
+                if editor_select.active(state) {
+                    let next = parts::append_repo_mention(
+                        &state.composer.text,
+                        repo_name,
+                    );
+                    state.set_composer_text(next);
+                    state.composer_popover.close();
+                }
+            },
+        ) {
             container = container.child(picker);
         }
     }
@@ -904,26 +739,18 @@ fn draw_composer(
             t,
         )));
     }
-    let sentence = pieces::with_sentence(sentence, t);
-
-    let hints = vec![
-        hint_kbd_btn(
-            editor,
-            "@",
-            "composer-mention-btn",
-            "Mention",
-            ComposerPopover::Mention,
-            t,
-        ),
-        hint_kbd_btn(
-            editor,
-            "/",
-            "composer-slash-btn",
-            "Slash commands",
-            ComposerPopover::Slash,
-            t,
-        ),
-    ];
+    let editor_toggle = Rc::clone(editor);
+    let hints = parts::composer_hints(
+        true,
+        "composer-mention-btn",
+        "composer-slash-btn",
+        t,
+        move |state, popover| {
+            if editor_toggle.active(state) {
+                state.apply(ShellAction::ToggleComposerPopover(popover));
+            }
+        },
+    );
 
     let btn_sz = if layout.is_phone() {
         BtnSize::Touch
@@ -965,26 +792,24 @@ fn draw_composer(
     } else {
         "Send"
     };
-    actions.push(
-        pieces::btn_with(
-            None,
-            verb,
-            Some(pieces::kbd_on("↵", t)),
-            BtnKind::Primary,
-            btn_sz,
-            false,
-            t,
-        )
-        .key("composer-submit")
-        .focusable(true)
-        .motion(tok::motion::SNAPPY)
-        .on_press(editor.press(|state| state.apply(ShellAction::SubmitPrompt))),
-    );
+    actions.push(parts::submit_button(
+        "composer-submit",
+        verb,
+        btn_sz,
+        t,
+        editor.press(|state| state.apply(ShellAction::SubmitPrompt)),
+    ));
 
-    let shell =
-        pieces::composer_shell(input_area, sentence, hints, actions, look, t)
-            .mt(0.0)
-            .mb(0.0);
+    let shell = parts::composer_shell(
+        parts::ComposerShellParts {
+            input: input_area,
+            sentence,
+            hints,
+            actions,
+            look,
+        },
+        t,
+    );
 
     if is_new
         && let Some(save) = s.composer_save()
