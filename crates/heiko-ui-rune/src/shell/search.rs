@@ -31,7 +31,13 @@ pub(super) enum SearchTarget {
 impl SearchTarget {
     pub(super) fn activate(self, state: &mut RuneShellState, tx: &mut Tx) {
         match self {
-            Self::Route(route) => state.apply(ShellAction::Navigate(route)),
+            Self::Route(route) => {
+                let focus_composer = route == Route::NewRun;
+                state.apply(ShellAction::Navigate(route));
+                if focus_composer {
+                    tx.focus_when_shown("composer-input", false);
+                }
+            }
             Self::Owner(id) => {
                 state.select_owner(id);
                 state.apply(ShellAction::CloseSearch);

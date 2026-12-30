@@ -70,3 +70,58 @@ fn the_host_draws_its_commands_page_and_folders() {
         view.roots
     );
 }
+
+#[test]
+fn app_view_succeeds_with_more_than_64_skills() {
+    let home = tempfile::tempdir().unwrap();
+    let person = home.path().join("person");
+    for i in 1..=70 {
+        let name = format!("skill-{i:03}");
+        std::fs::create_dir_all(person.join(&name)).unwrap();
+        std::fs::write(
+            person.join(&name).join("SKILL.md"),
+            format!(
+                "---\nname: {name}\ndescription: Skill {i}\n---\n\nDo {i}.\n"
+            ),
+        )
+        .unwrap();
+    }
+    let loaded = super::loaded();
+    let files = Files::new(&loaded.declaration.uses.files, None, None)
+        .with_data(home.path().join("data"))
+        .with_skills(Some(person));
+    let active = Active {
+        settings: loaded.declaration.default_settings(),
+        loaded,
+    };
+    let context = Context {
+        now: json!({}),
+        settings: json!({}),
+        state: json!({}),
+        app: heiko_luau_plugins::runtime::Data {
+            store: None,
+            search: Some(std::sync::Arc::new(
+                SearchIndex::in_memory().unwrap(),
+            )),
+        },
+        ..Default::default()
+    };
+    let view = block_on_io(heiko_luau_plugins::registry::app_view(
+        &active, files, &context,
+    ))
+    .view;
+    assert_eq!(view.error, None);
+    assert!(view.page.is_some(), "skills library page must render");
+    assert!(
+        view.commands.len() >= 70,
+        "expected >=70 commands, got {}",
+        view.commands.len()
+    );
+    assert!(
+        view.value["nav"]["detail"]
+            .as_str()
+            .is_some_and(|d| d.ends_with(" skills")),
+        "{:?}",
+        view.value["nav"]
+    );
+}

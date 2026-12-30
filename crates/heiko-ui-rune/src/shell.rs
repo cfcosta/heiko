@@ -136,7 +136,7 @@ fn recovery_shell(s: &RuneShellState, frame: ContentFrame<'_>) -> El {
 
 /// Native Rune dispatch offers the focused control the key before this hook.
 pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    shortcuts::activate_client(s, ev, tx) || shortcuts::handle(s, ev)
+    shortcuts::activate_client(s, ev, tx) || shortcuts::handle(s, ev, Some(tx))
 }
 
 /// Delivers phone Back to the top layer before changing the route history.

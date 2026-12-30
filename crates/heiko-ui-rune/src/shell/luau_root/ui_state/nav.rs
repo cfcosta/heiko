@@ -483,8 +483,12 @@ fn menu(
             .iter()
             .filter(|r| r.lane == ActiveLane::NeedsYou)
             .count();
+        let working = work
+            .iter()
+            .filter(|r| r.lane == ActiveLane::Working)
+            .count();
         (
-            if waiting == 0 { work.len() } else { waiting },
+            if waiting == 0 { working } else { waiting },
             ws.synced.catalog.listed().count(),
         )
     });

@@ -32,7 +32,7 @@ pub(crate) fn draw_accounts(
 ) -> El {
     let wide = frame.viewport.0 >= 1100.0 && !frame.layout.is_phone();
     let width = if wide {
-        340.0
+        344.0
     } else {
         (frame.viewport.0 - 64.0).clamp(180.0, 680.0)
     };
@@ -57,7 +57,6 @@ pub(crate) fn draw_accounts(
         .w_full()
         .min_w(0.)
         .shrink_by(0.)
-        .px(heiko_ui_kit_rune::theme::sp(2.0))
         .children(panels)
 }
 
@@ -209,11 +208,11 @@ pub(crate) fn draw_oauth_signin_slot<
 
     let external_links = index.external_links();
     if !external_links.is_empty() {
-        let mut buttons: Vec<El> = external_links
+        let buttons: Vec<El> = external_links
             .iter()
             .map(|link| {
                 let url = link.url;
-                pieces::btn(link.label, BtnKind::Secondary, sz, &t)
+                pieces::btn(link.label, BtnKind::Ghost, sz, &t)
                     .key(link.key)
                     .on_press(move |s: &mut RuneShellState| {
                         if config.computer_local(s) {
@@ -224,11 +223,14 @@ pub(crate) fn draw_oauth_signin_slot<
                     })
             })
             .collect();
-        if buttons.len() == 1 {
-            children.push(buttons.pop().expect("single external link button"));
-        } else {
-            children.push(row().gap(sp(1.0)).children(buttons));
-        }
+        children.push(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(sp(1.0))
+                .flex_wrap()
+                .children(buttons),
+        );
     }
 
     (!children.is_empty()).then(|| {

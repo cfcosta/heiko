@@ -134,7 +134,11 @@ impl RuneShellState {
     }
 }
 
-pub(super) fn handle(state: &mut RuneShellState, event: &KeyEvent) -> bool {
+pub(super) fn handle(
+    state: &mut RuneShellState,
+    event: &KeyEvent,
+    tx: Option<&mut Tx>,
+) -> bool {
     let overlay = has_overlay(state);
     if overlay && matches!(event.key, Key::Escape) {
         state.apply(ShellAction::DismissTopOverlay);
@@ -147,7 +151,14 @@ pub(super) fn handle(state: &mut RuneShellState, event: &KeyEvent) -> bool {
     let Some(action) = bundled(event) else {
         return false;
     };
+    let focus_composer = matches!(
+        action,
+        ShellAction::Navigate(heiko_ui_state::route::Route::NewRun)
+    );
     state.apply(action);
+    if focus_composer && let Some(tx) = tx {
+        tx.focus_when_shown("composer-input", false);
+    }
     true
 }
 
@@ -609,7 +620,7 @@ return h.ui.stack({
                 heiko_ui_state::route::Route::Conversations
             );
             assert!(by_key.state().overlay == ShellOverlay::None);
-            assert!(!handle(by_key.state_mut(), &key(Key::Right)));
+            assert!(!handle(by_key.state_mut(), &key(Key::Right), None));
         }
     }
 
@@ -670,6 +681,86 @@ return h.ui.stack(items)
         assert_eq!(
             window.state().route(),
             heiko_ui_state::route::Route::Conversations
+        );
+    }
+
+    #[test]
+    fn new_run_autofocuses_composer_and_tab_reaches_it_when_unfocused() {
+        let mut state = RuneShellState::sample();
+        state
+            .install_embedded_luau_root(
+                crate::shell::root::embedded_client_modules(),
+            )
+            .expect("install default root");
+        state.navigate_workspace(heiko_ui_state::route::Route::Models);
+        let mut window = RuneScreenRunner::new(state, (1440.0, 900.0));
+
+        let composer_focused = |w: &RuneScreenRunner| {
+            w.elements().iter().any(|el| {
+                !el.exiting
+                    && el.key.as_deref() == Some("composer-input")
+                    && el.focused
+            })
+        };
+
+        // 1. Ctrl+N from another route navigates to NewRun and focuses composer.
+        window.send_key(KeyEvent {
+            key: Key::Text("n".to_owned()),
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+            repeat: false,
+        });
+        assert_eq!(
+            window.state().route(),
+            heiko_ui_state::route::Route::NewRun
+        );
+        assert!(
+            composer_focused(&window),
+            "Ctrl+N must auto-focus composer-input"
+        );
+        window.send_key(key(Key::Text("a".to_owned())));
+        assert_eq!(window.state().composer_text(), "a");
+
+        // 2. Tabbing away and cycling Tab reaches composer-input again.
+        window.send_key(key(Key::Tab));
+        assert!(
+            !composer_focused(&window),
+            "Tab should move focus off composer-input"
+        );
+        let mut reached = false;
+        for _ in 0..40 {
+            window.send_key(key(Key::Tab));
+            if composer_focused(&window) {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "Tab must be able to reach composer-input");
+
+        // 3. Ctrl+K -> "New run" from another route focuses composer-input.
+        window.open(heiko_ui_state::route::Route::Models);
+        window.send_key(KeyEvent {
+            key: Key::Text("k".to_owned()),
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+            repeat: false,
+        });
+        assert!(window.state().overlay.is_search());
+        for ch in "New run".chars() {
+            window.send_key(key(Key::Text(ch.to_string())));
+        }
+        window.send_key(key(Key::Return));
+        assert_eq!(
+            window.state().route(),
+            heiko_ui_state::route::Route::NewRun
+        );
+        assert!(
+            composer_focused(&window),
+            "Ctrl+K -> New run must auto-focus composer-input"
         );
     }
 }

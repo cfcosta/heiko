@@ -116,6 +116,23 @@ t.case("the person's skills appear before built-in skills under a tight budget",
 	)
 end)
 
+t.case("scanning more than 64 skills batches heiko.all calls cleanly", function()
+	local files = {}
+	for i = 1, 70 do
+		local name = string.format("skill-%03d", i)
+		files["/many/" .. name .. "/SKILL.md"] = skill(name, "Skill number " .. tostring(i))
+	end
+	local r = t.run({
+		files = files,
+		roots = { skills = "/many" },
+	})
+	local app = r:app()
+	t.equal(#app.skills.found, 70)
+	t.equal(app.nav, { detail = "70 skills" })
+	t.equal(app.skills.found[1].files, 1)
+	t.equal(app.skills.found[70].files, 1)
+end)
+
 t.property("every skill is either listed in full or named in the overflow footer", function(draw)
 	local count = draw(g.integers({ min = 1, max = 12 }))
 	local budget = draw(g.integers({ min = 100, max = 1600 }))

@@ -384,7 +384,7 @@ fn draw_composer_field(
     let may_notify = editor.clone();
     let may_paste = editor.clone();
     let may_enter = editor.clone();
-    let field = text_input(&s.composer, field_style)
+    let mut field = text_input(&s.composer, field_style)
         .key("composer-input")
         .label("Prompt")
         .w_full()
@@ -428,6 +428,10 @@ fn draw_composer_field(
                 state.apply(ShellAction::SubmitPrompt);
             }
         });
+
+    if is_new {
+        field = field.autofocus();
+    }
 
     if s.focus_plugin_composer {
         let editor = editor.clone();

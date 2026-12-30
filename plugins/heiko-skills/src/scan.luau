@@ -28,6 +28,25 @@ scan.FILES_LIMIT = 1000
 scan.MAX_DEPTH = 16
 scan.DIRS_LIMIT = 500
 
+-- Maximum commands per `heiko.all` call (matches the host's fan-out cap).
+scan.ALL_BATCH = 64
+
+local function all_batched(commands)
+	local answers = {}
+	for start = 1, #commands, scan.ALL_BATCH do
+		local finish = math.min(start + scan.ALL_BATCH - 1, #commands)
+		local batch = {}
+		for i = start, finish do
+			table.insert(batch, commands[i])
+		end
+		local results = heiko.all(batch)
+		for _, ans in ipairs(results) do
+			table.insert(answers, ans)
+		end
+	end
+	return answers
+end
+
 -- The heading the list goes under in a run's instructions.
 scan.HEADING = "# Skills"
 
@@ -78,6 +97,28 @@ function scan.count_files(folder)
 		})
 	)
 	return ok and tonumber(count) or 0
+end
+
+-- Counts files for every skill in `found`, batched to stay under `heiko.all`'s
+-- fan-out cap while running in parallel on the host.
+function scan.count_all_files(found)
+	if #found == 0 then
+		return
+	end
+	local opts = {
+		max_depth = scan.MAX_DEPTH,
+		max_dirs = scan.DIRS_LIMIT,
+		max_files = scan.FILES_LIMIT,
+	}
+	local commands = {}
+	for _, skill in ipairs(found) do
+		table.insert(commands, cmd.files.count(skill.dir, opts))
+	end
+	local answers = all_batched(commands)
+	for i, skill in ipairs(found) do
+		local ans = answers[i]
+		skill.files = (ans and ans.ok and tonumber(ans.values[1])) or 0
+	end
 end
 
 -- Parses one skill's folder from a pre-fetched `frontmatter` answer `{ ok, front, err }`.
@@ -156,7 +197,7 @@ function scan.scan(dir)
 	for _, name in ipairs(folders) do
 		table.insert(commands, cmd.files.frontmatter(dir .. "/" .. name .. "/" .. scan.SKILL_FILE))
 	end
-	local answers = heiko.all(commands)
+	local answers = all_batched(commands)
 	local names = {}
 	for i, name in ipairs(folders) do
 		local ans = answers[i]

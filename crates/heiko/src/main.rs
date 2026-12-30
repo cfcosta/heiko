@@ -1207,6 +1207,7 @@ fn build_live_state(
 
     state.take_workspace_events();
     if let Some(prompt) = args.prompt.clone() {
+        state.navigate_workspace(Route::NewRun);
         state.set_composer_text(prompt);
         state.apply(ShellAction::SubmitPrompt);
     }
@@ -2378,6 +2379,31 @@ mod tests {
             texts.contains(&"Wake view")
                 && texts.iter().any(|t| t.contains("Both 429 rate-limit")),
             "expected warmed memory notes on screen: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn live_prompt_navigates_to_new_run_and_queues_new_run() {
+        use heiko_ui_state::catalog::OwnerCatalog;
+
+        let catalog = Catalog {
+            owners: Some(OwnerCatalog::new([(OwnerId::Personal, "Workspace")])),
+            ..Catalog::default()
+        };
+        let args = Args {
+            prompt: Some("Check status".to_owned()),
+            ..Args::default()
+        };
+        let mut state = build_live_state(&args, Some(catalog), true);
+        assert_eq!(state.route(), Route::NewRun);
+        let events = state.take_workspace_events();
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                WorkspaceEvent::Command(HostCommand::NewRun { prompt, .. })
+                    if prompt == "Check status"
+            )),
+            "expected NewRun command for --prompt in live mode: {events:?}"
         );
     }
 }

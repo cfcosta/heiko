@@ -97,7 +97,14 @@ local function render(models: heiko.ModelsPage, window: heiko.Window, nav: heiko
 	else
 		append_selectors(accounts, models.selectors)
 		if #accounts == 0 then return ui.with_header(heading, body) end
-		local stacked = if #accounts == 1 then accounts[1] else kit.stack(accounts, "normal")
+		local stacked: heiko.Piece = ui.style(
+			{
+				piece = "stack",
+				key = "models-accounts",
+				children = accounts,
+			},
+			{ spacing = "normal" }
+		)
 		body = ui.split(ui.with_header(kit.heading("Accounts"), stacked), body, 360)
 	end
 	return ui.with_header(heading, body)

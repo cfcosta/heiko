@@ -58,6 +58,7 @@ pub(super) fn apply(
     let Some(command) = UiCommand::from_value(value) else {
         return effects;
     };
+    let prev_route = state.route();
     let mut cx = DispatchCx { state };
     match command {
         UiCommand::Shell(event) => apply_shell(cx.state, event),
@@ -70,6 +71,12 @@ pub(super) fn apply(
         UiCommand::PluginDetails(event) => {
             plugin_details::apply(&mut cx, event)
         }
+    }
+    if prev_route != Route::NewRun && cx.state.route() == Route::NewRun {
+        effects.push(ShellEffect::FocusWhenShown {
+            key: "composer-input",
+            select_all: false,
+        });
     }
     effects
 }

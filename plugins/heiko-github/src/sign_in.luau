@@ -44,7 +44,7 @@ local function waiting(code)
 		ui.alert("info", code.url .. " · expires in " .. code.expires, code.code),
 		marked("working", ui.text("Waiting for you to approve heiko on GitHub…")),
 		on_github(),
-		ui.row({
+		ui.stack({
 			ui.button("Copy code and open GitHub again", "heiko.copy", { text = code.code, url = "https://" .. code.url }, "plain"),
 			token_link(),
 		}),
@@ -83,7 +83,7 @@ function sign_in.form(state, token, done)
 		children = {
 			done and on_github()
 				or ui.text("heiko copies a code and opens GitHub; paste it there and approve heiko's app for the repositories you want."),
-			ui.row({ ui.button("Sign in with GitHub", "sign_in", {}, "primary"), token_link() }),
+			ui.stack({ ui.button("Sign in with GitHub", "sign_in", {}, "primary"), token_link() }),
 		}
 	elseif state.state == "starting" then
 		children = { marked("working", ui.text("Asking GitHub for a code…")) }
@@ -109,7 +109,7 @@ function sign_in.form(state, token, done)
 	else
 		children = {
 			ui.alert("bad", state.error or ""),
-			ui.row({ ui.button("Try again", "sign_in", {}, "primary"), token_link() }),
+			ui.stack({ ui.button("Try again", "sign_in", {}, "primary"), token_link() }),
 		}
 	end
 	return ui.stack(children)
@@ -150,13 +150,13 @@ function sign_in.section(state, token)
 	end
 	local head = {
 		ui.status(status),
-		ui.stack({ ui.heading("GitHub"), ui.text(line) }),
+		ui.heading("GitHub"),
 		ui.spacer(),
 	}
 	if head_button then
 		table.insert(head, head_button)
 	end
-	local children = { ui.row(head) }
+	local children = { ui.row(head), ui.text(line) }
 	if state.state ~= "signed_in" then
 		table.insert(children, sign_in.form(state, token, false))
 	end

@@ -367,9 +367,7 @@ return heiko.plugin({
 	-- the inbox.
 	app = function()
 		local skills = skills_of()
-		for _, skill in ipairs(skills.found) do
-			skill.files = scan.count_files(skill.dir)
-		end
+		scan.count_all_files(skills.found)
 		return {
 			skills = skills,
 			nav = { detail = heiko.count.plural(#skills.found, "skill") },

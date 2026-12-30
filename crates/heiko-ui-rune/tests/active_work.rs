@@ -176,3 +176,32 @@ fn nothing_open_says_so() {
     let runner = make_runner(PHONE, &catalog, None, Route::Active);
     assert!(has_live_text(&runner, "No sessions are open."));
 }
+
+#[test]
+fn sidebar_active_work_badge_excludes_finished_and_stopped_runs() {
+    let catalog = make_catalog(&[("personal", "heiko")]);
+    let mut state = RuneShellState::new_workspace(DESKTOP.0);
+    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
+    for (id, reason) in [
+        ("done-run", StopReason::Stop),
+        ("stopped-run", StopReason::Cancelled),
+    ] {
+        let mut run = make_run(id, id, "personal", RunStatus::Finished(reason));
+        run.updated_at = 2;
+        state.apply_host_update(&HostUpdate::Run(Box::new(run)), 2);
+        // Mark as viewed so unread == 0 (Idle lane, not NeedsYou).
+        state.navigate_workspace(Route::Run(RunId(id.into())));
+    }
+    state.navigate_workspace(Route::inbox());
+    state.take_workspace_events();
+    install_default_root(&mut state);
+
+    let runner = RuneScreenRunner::new(state, DESKTOP);
+    let sidebar_active_badge = runner.elements().into_iter().any(|el| {
+        !el.exiting && el.text.as_deref() == Some("2") && el.bounds.x < 260.0
+    });
+    assert!(
+        !sidebar_active_badge,
+        "finished/stopped runs must not increment the Active work sidebar badge"
+    );
+}
