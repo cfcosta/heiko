@@ -328,7 +328,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         if matches(&entry.label) || matches(plugin) {
             push_result(
                 entry.label.clone(),
-                plugin,
+                "screen",
                 SearchTarget::Route(link_to_route(s, plugin, entry.to)),
             );
         }

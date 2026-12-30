@@ -47,7 +47,7 @@ local function render(view: Search, navigation: heiko.Navigation, compact: boole
 		end
 		table.insert(
 			results,
-			ui.style(ui.row(row_items), { justify = "between", align = "center", spacing = "normal" })
+			ui.style(ui.row(row_items), { align = "center", spacing = "normal" })
 		)
 	end
 	if #results == 0 then

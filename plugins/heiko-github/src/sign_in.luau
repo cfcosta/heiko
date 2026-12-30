@@ -148,11 +148,12 @@ function sign_in.section(state, token)
 	else
 		line, status = "Signing in…", "working"
 	end
-	local head = {
-		ui.status(status),
-		ui.heading("GitHub"),
-		ui.spacer(),
-	}
+	local head = {}
+	if state.state ~= "signed_out" then
+		table.insert(head, ui.status(status))
+	end
+	table.insert(head, ui.heading("GitHub"))
+	table.insert(head, ui.spacer())
 	if head_button then
 		table.insert(head, head_button)
 	end

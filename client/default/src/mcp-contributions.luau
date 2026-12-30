@@ -53,7 +53,8 @@ local function render_status(
 	if status == nil then
 		return nil
 	end
-	local label = status.owner .. "  " .. status.state
+	local owner = if status.owner == "heiko-mcp" then "MCP" else status.owner
+	local label = owner .. " · " .. status.state
 	local btn = ui.style(
 		ui.button(
 			label,

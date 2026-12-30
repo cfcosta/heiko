@@ -219,7 +219,7 @@ for _, layout in { "desktop", "short", "narrow", "phone" } do
 		choose("Notes: Atlas", "App default (Automatic)")
 		ui.assert_button_hittable(app, "Notes: App default (Automatic)")
 		if layout == "narrow" then ui.click_button(app, "Back to models") end
-		if layout ~= "phone" then app:assert_hittable("Atlas · atlas") end
+		if layout ~= "phone" then app:assert_hittable("Atlas") end
 		app:assert_layout_clean()
 	end)
 end

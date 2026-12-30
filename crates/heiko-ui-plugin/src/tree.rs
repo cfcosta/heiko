@@ -1114,6 +1114,16 @@ enum PieceWire {
         #[serde(default, deserialize_with = "lenient_opt")]
         detail: Option<String>,
     },
+    Choice {
+        #[serde(default, deserialize_with = "lenient_default")]
+        id: String,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        label: Option<String>,
+        #[serde(default, deserialize_with = "lenient_default")]
+        options: Vec<String>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        initial: Option<String>,
+    },
     Segments {
         #[serde(default, deserialize_with = "lenient_default")]
         action: String,
@@ -1683,6 +1693,61 @@ impl<'a> PieceLowerer<'a> {
                     }
                 } else {
                     switch
+                }
+            }
+            PieceWire::Choice {
+                id,
+                label,
+                options,
+                initial,
+            } => {
+                let mut pills = Vec::new();
+                for option in options.into_iter().take(MAX_CHILDREN) {
+                    let is_selected =
+                        initial.as_deref() == Some(option.as_str());
+                    let key = self.alloc_key("choice");
+                    let binding = self.bind(Act::Ui {
+                        key: id.clone(),
+                        value: Some(Value::String(option.clone())),
+                    });
+                    pills.push(PlanNode::Styled {
+                        style: Style {
+                            variant: Some(ButtonVariant::Pill),
+                            selected: is_selected.then_some(true),
+                            ..Default::default()
+                        },
+                        content: Box::new(PlanNode::Button {
+                            key,
+                            label: option,
+                            binding,
+                        }),
+                    });
+                }
+                let row = PlanNode::Styled {
+                    style: Style {
+                        align: Some(Alignment::Center),
+                        spacing: Some(Spacing::Small),
+                        ..Default::default()
+                    },
+                    content: Box::new(PlanNode::Row {
+                        key: None,
+                        children: pills,
+                    }),
+                };
+                if let Some(title) = label.filter(|s| !s.is_empty()) {
+                    PlanNode::Stack {
+                        key: None,
+                        children: vec![
+                            styled_text(
+                                title,
+                                Some(TextHierarchy::Caption),
+                                None,
+                            ),
+                            row,
+                        ],
+                    }
+                } else {
+                    row
                 }
             }
             PieceWire::Segments {

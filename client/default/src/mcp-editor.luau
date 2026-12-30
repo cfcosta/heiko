@@ -118,18 +118,27 @@ local function render(
 			"mcp-editor-open-add",
 			"secondary"
 		)
-		local head = kit.page_header({
-			title = "MCP servers",
-			actions = { add_btn },
-			compact = compact,
-		})
+		local head: heiko.Piece
+		if compact then
+			head = kit.row({ add_btn }, "small", "center")
+		else
+			head = kit.page_header({
+				title = "MCP servers",
+				actions = { add_btn },
+				compact = false,
+			})
+		end
 		if editor.saved then
 			table.insert(items, kit.caption("Saved MCP server configuration.", "good"))
 		end
 		for _, message in editor.errors or {} do
 			table.insert(items, kit.caption(message, "bad"))
 		end
-		for _, r in editor.rows or {} do
+		local rows = editor.rows or {}
+		if #rows == 0 and #(editor.errors or {}) == 0 then
+			table.insert(items, kit.caption("No MCP servers configured. Add one to connect external tools."))
+		end
+		for _, r in rows do
 			table.insert(items, row(r, editor.offline))
 		end
 		return ui.with_header(head, kit.stack(items, "normal"))

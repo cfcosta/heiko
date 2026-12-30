@@ -10,13 +10,9 @@ local KEY = "models-page"
 local function model_row(model: heiko.ModelsPageRow): heiko.Piece
 	local name = model.label
 	-- The name can be shared by distinct models. Identify the choice where it is activated.
-	if model.model ~= model.label then
+	if string.lower(model.model) ~= string.lower(model.label) then
 		name ..= " · " .. model.model
 	end
-	local choose = ui.style(
-		ui.button(name, kit.dispatch({ kind = "models_select", row = model.id }), "select"),
-		{ selected = model.active }
-	)
 	local detail = model.provider
 	local context = kit.non_empty(model.context)
 	if context ~= nil then
@@ -25,7 +21,11 @@ local function model_row(model: heiko.ModelsPageRow): heiko.Piece
 	if model.active then
 		detail = if detail == "" then "Active model" else detail .. " · Active model"
 	end
-	return kit.stack({ choose, kit.caption(detail) }, "none")
+	local choose = ui.style(
+		ui.button(name, kit.dispatch({ kind = "models_select", row = model.id }), "select"),
+		{ selected = model.active, grow = true }
+	)
+	return kit.stack({ ui.style(ui.row({ choose }), { align = "center", spacing = "none" }), kit.caption(detail) }, "none")
 end
 
 -- The accounts rail stays narrow even in a wide desktop window.

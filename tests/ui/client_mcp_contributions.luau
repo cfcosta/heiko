@@ -136,7 +136,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			assert_no_secrets(app)
 			app:assert_text("alpha · search")
 			app:assert_text("beta · search")
-			app:assert_text("heiko-mcp")
+			app:assert_text("MCP · ")
 			app:assert_layout_clean()
 
 			-- Servers deep link navigates cleanly to heiko-mcp / servers in Heiko settings.

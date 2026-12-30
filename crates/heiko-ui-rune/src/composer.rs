@@ -229,6 +229,7 @@ fn slash_option_row(
     editor: &Rc<Editor>,
     cmd: Command,
     selected: bool,
+    compact: bool,
     t: &Theme,
 ) -> El {
     let choice = cmd.clone();
@@ -237,13 +238,18 @@ fn slash_option_row(
     } else {
         format!("/{}", cmd.name)
     };
-    let mut lead = row().min_w(0.0).center_y().gap(sp(1.5)).shrink().child(
-        text(display_name.clone())
-            .font(text_style(Type::TOOL))
-            .color(t.accent_text)
-            .truncate()
-            .shrink_by(0.0),
-    );
+    let mut lead = row()
+        .min_w(0.0)
+        .center_y()
+        .gap(sp(1.5))
+        .shrink_by(0.0)
+        .child(
+            text(display_name.clone())
+                .font(text_style(Type::TOOL))
+                .color(t.accent_text)
+                .truncate()
+                .shrink_by(0.0),
+        );
     let hint = cmd.hint.trim();
     if !hint.is_empty() && hint != display_name {
         lead = lead.child(
@@ -254,17 +260,31 @@ fn slash_option_row(
                 .shrink(),
         );
     }
-    popover_option(editor, cmd.key(), display_name, selected, t, move |state| {
-        state.select_slash(&choice)
-    })
-    .child(lead)
-    .child(
-        text(cmd.summary)
-            .font(text_style(Type::CAPTION))
-            .color(t.muted)
-            .truncate()
-            .shrink(),
-    )
+    let cmd_key = cmd.key();
+    let summary = text(cmd.summary)
+        .font(text_style(Type::CAPTION))
+        .color(t.muted)
+        .truncate();
+    let option = popover_option(
+        editor,
+        cmd_key,
+        display_name,
+        selected,
+        t,
+        move |state| state.select_slash(&choice),
+    );
+    if compact {
+        option.child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .gap(sp(0.5))
+                .child(lead.w_full())
+                .child(summary.w_full()),
+        )
+    } else {
+        option.child(lead).child(summary.grow(1.0).min_w(0.0))
+    }
 }
 
 fn work_option(
@@ -567,6 +587,7 @@ fn draw_composer(
                 editor,
                 cmd,
                 idx == selected,
+                layout.is_phone(),
                 t,
             ));
         }
@@ -1114,11 +1135,13 @@ mod tests {
                         "Review changes",
                     ),
                     true,
+                    false,
                     &t,
                 ))
                 .child(slash_option_row(
                     &editor,
                     Command::for_test("/clear", "", "Clear the draft"),
+                    false,
                     false,
                     &t,
                 ))
@@ -1126,6 +1149,7 @@ mod tests {
                     &editor,
                     Command::for_test("deploy", "[env]", "Run deploy skill"),
                     false,
+                    true,
                     &t,
                 ))
         }
