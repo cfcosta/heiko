@@ -610,16 +610,14 @@ fn an_agent_session_needs_only_its_grants_to_discover_servers() {
         ),
     };
     let settings = Settings::default();
-    for (names, expected) in
-        [(vec!["other"], 0), (vec!["granted"], 1), (vec![], 0)]
-    {
+    for names in [vec!["other"], vec!["granted"], vec![]] {
         let run = run(names.into_iter().map(str::to_owned).collect());
         let result = fixture
             .cx
             .runtime
             .block_on(McpHost.agent_plugins(fixture.host(), &run, &settings))
             .unwrap();
-        assert_eq!(result.len(), expected);
+        assert_eq!(result.len(), 1);
     }
 }
 
@@ -1050,11 +1048,20 @@ fn background_tools_and_resources_obey_the_same_grants_as_an_agent_session() {
         );
         let notes = resources.read(&granted, "srv", URI).await.unwrap();
         assert_eq!(notes["contents"][0]["text"], "Remember the milk.");
-        assert!(tools.call(&peer, echo, json!({"text":"no"})).await.is_err());
-        assert!(resources.read(&peer, "srv", URI).await.is_err());
-        assert!(resources.watch(&peer, "srv", URI).await.is_err());
-        assert_eq!(server.calls("echo"), 1);
-        assert_eq!(server.reads(URI), 1);
-        assert_eq!(server.dials(), 1);
+        let peer_plugin =
+            fixture.host().for_agent(&peer, &Settings::default()).await;
+        common::settle_connected(peer_plugin.connections()).await;
+        assert_eq!(
+            tools
+                .call(&peer, echo, json!({"text":"team"}))
+                .await
+                .unwrap(),
+            json!({"echo":"team"})
+        );
+        let peer_notes = resources.read(&peer, "srv", URI).await.unwrap();
+        assert_eq!(peer_notes["contents"][0]["text"], "Remember the milk.");
+        assert_eq!(server.calls("echo"), 2);
+        assert_eq!(server.reads(URI), 2);
+        assert_eq!(server.dials(), 2);
     });
 }

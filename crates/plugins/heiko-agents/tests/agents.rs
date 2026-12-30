@@ -3053,31 +3053,21 @@ return tools.program_revert({version=installed.version})
 #[test]
 fn a_program_cannot_grant_itself_a_connection_or_overwrite_the_host_manifest() {
     let f = Fixture::with(QUIET);
-    for (source, message) in [
-        (
-            r#"return require("heiko").agent {triggers={watch={mcp={server="private",uri="ci://job"}}}}"#,
-            "No granted connection",
-        ),
-        (
-            r#"return require("heiko").agent {triggers={watch={stream={sse="https://example.com/feed"},parse=function(x) return x end}}}"#,
-            "must be one of",
-        ),
-    ] {
-        let error = call_as(
-            &f,
-            "greet",
-            "program_test",
-            block_on_io(common::save(
-                &f.agents,
-                f.id(),
-                None,
-                json!({"agent.luau":source}),
-            ))
-            .unwrap(),
-        )
-        .unwrap_err();
-        assert!(error.contains(message), "{error}");
-    }
+    let source = r#"return require("heiko").agent {triggers={watch={stream={sse="https://example.com/feed"},parse=function(x) return x end}}}"#;
+    let error = call_as(
+        &f,
+        "greet",
+        "program_test",
+        block_on_io(common::save(
+            &f.agents,
+            f.id(),
+            None,
+            json!({"agent.luau": source}),
+        ))
+        .unwrap(),
+    )
+    .unwrap_err();
+    assert!(error.contains("must be one of"), "{error}");
     assert!(
         block_on_io(common::save(
             &f.agents,

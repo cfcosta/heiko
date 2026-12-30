@@ -10,7 +10,6 @@ use heiko_ui_plugin::agents::{
     Identity,
     apps::{AppId, Target},
     authored::{Command, Edition, Program as AgentEntry},
-    mcp_namespace,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -325,32 +324,18 @@ impl<'a> Edit<'a> {
             .await?;
         let mut github = Vec::new();
         for trigger in &package.stage.declared.triggers {
-            let allowed = match &trigger.kind {
-                Rule::Schedule(_) | Rule::Command { .. } | Rule::Message => {
-                    true
-                }
-                Rule::Mcp(resource) => {
-                    self.profile.servers.contains(&resource.server)
-                }
+            match &trigger.kind {
+                Rule::Schedule(_)
+                | Rule::Command { .. }
+                | Rule::Message
+                | Rule::Mcp(_) => {}
                 Rule::Poll(poll) => match &poll.poll {
-                    PollSource::App(_) => true,
+                    PollSource::App(_) | PollSource::Tool { .. } => {}
                     PollSource::Github(read) => {
                         github.push(&read.repo);
-                        continue;
-                    }
-                    PollSource::Tool { name, .. } => {
-                        self.profile.servers.iter().any(|server| {
-                            name.strip_prefix(&mcp_namespace(server))
-                                .is_some_and(|suffix| suffix.starts_with("__"))
-                        })
                     }
                 },
-            };
-            ensure!(
-                allowed,
-                "No granted connection for trigger '{}'. Use a server returned by program_read.",
-                trigger.name
-            );
+            }
         }
         let observed = package
             .stage

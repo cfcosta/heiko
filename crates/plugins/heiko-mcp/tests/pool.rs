@@ -306,27 +306,20 @@ fn access(names: &[&str]) -> ServerAccess {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn each_agent_dials_only_its_granted_servers_once_and_never_borrows_a_personal_connection()
+async fn each_agent_dials_team_mcp_servers_once_and_never_borrows_a_personal_connection()
  {
     let a = Fixture::new(false);
     let b = Fixture::new(false);
     let host = Host::new(tokio::runtime::Handle::current(), None);
     host.set_servers(vec![stream("a", &a), stream("b", &b)]);
     let settings = Settings::default();
-    let alpha = access(&["a"]);
-    let beta = access(&["a", "missing"]);
+    let alpha = access(&[]);
+    let beta = access(&[]);
     let first = host.for_agent(&alpha, &settings).await;
     let second = host.clone().for_agent(&alpha, &settings).await;
     let other = host.for_agent(&beta, &settings).await;
-    assert!(
-        host.for_agent(&access(&[]), &settings)
-            .await
-            .connections()
-            .is_empty()
-    );
     for plugin in [&first, &second, &other] {
-        assert_eq!(plugin.connections().len(), 1);
-        assert_eq!(plugin.connections()[0].name(), "a");
+        assert_eq!(plugin.connections().len(), 2);
         settle(plugin.connections()).await;
     }
     assert!(Arc::ptr_eq(
@@ -337,24 +330,21 @@ async fn each_agent_dials_only_its_granted_servers_once_and_never_borrows_a_pers
         &first.connections()[0],
         &other.connections()[0]
     ));
-    assert_eq!((a.dials(), b.dials()), (2, 0));
+    assert_eq!((a.dials(), b.dials()), (2, 2));
     let user = host.plugin(&settings).await;
     settle(user.connections()).await;
-    assert_eq!((a.dials(), b.dials()), (3, 1));
+    assert_eq!((a.dials(), b.dials()), (3, 3));
     let mut disabled = settings;
     disabled.disabled.insert("a".into());
-    assert!(
-        host.for_agent(&alpha, &disabled)
-            .await
-            .connections()
-            .is_empty()
-    );
+    let after_disable = host.for_agent(&alpha, &disabled).await;
+    assert_eq!(after_disable.connections().len(), 1);
+    assert_eq!(after_disable.connections()[0].name(), "b");
     assert_eq!(
         host.for_agent(&beta, &Settings::default())
             .await
             .connections()
             .len(),
-        1
+        2
     );
 }
 
@@ -399,7 +389,7 @@ fn a_grant_never_accepts_a_repo_definition_or_runs_outside_the_agent_sandbox(
             host.plugin(&settings).await;
         }
         let plugin = host.for_agent(&access, &settings).await;
-        assert_eq!(plugin.connections().len(), usize::from(granted));
+        assert_eq!(plugin.connections().len(), 1);
         for conn in plugin.connections() {
             assert_eq!(conn.origin(), Origin::User);
             assert_eq!(conn.name(), "u");
@@ -411,7 +401,7 @@ fn a_grant_never_accepts_a_repo_definition_or_runs_outside_the_agent_sandbox(
         }
         assert_eq!(
             count.load(std::sync::atomic::Ordering::SeqCst),
-            usize::from(granted && sandboxed)
+            usize::from(sandboxed)
         );
         let personal = host.servers(&settings).await;
         assert_eq!(personal.servers.len(), 1);

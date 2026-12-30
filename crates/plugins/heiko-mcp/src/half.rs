@@ -191,23 +191,21 @@ impl Host {
         }
     }
 
-    /// An agent uses only granted user servers. Repository files, the
-    /// shared pool and personal launchers cannot enter this path.
+    /// Every agent on the team uses all enabled user MCP servers. Repository
+    /// files, the shared personal pool, and personal launchers never enter this
+    /// path.
     pub async fn for_agent(
         &self,
         access: &ServerAccess,
         settings: &Settings,
     ) -> McpPlugin {
-        let servers = if access.servers.is_empty() {
-            Vec::new()
-        } else {
-            self.load(settings)
-                .await
-                .servers
-                .into_iter()
-                .filter(|(_, s)| s.enabled && access.servers.contains(&s.name))
-                .collect()
-        };
+        let servers = self
+            .load(settings)
+            .await
+            .servers
+            .into_iter()
+            .filter(|(_, s)| s.enabled)
+            .collect();
         let _runtime = self.state.runtime.enter();
         let connections = {
             let mut pools = self.state.pools.lock().expect("not poisoned");

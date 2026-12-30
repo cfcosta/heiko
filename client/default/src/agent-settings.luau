@@ -143,25 +143,6 @@ local function render(
 		if not creation.options_open then
 			return ui.with_header(kit.heading(data.title), ui.style(ui.stack(items), { spacing = "normal", max_width = 600 }))
 		end
-		local servers = creation.servers
-		if #servers > 0 then
-			table.insert(items, kit.body("Connections"))
-			table.insert(items, kit.caption("Choose which services this agent can use."))
-			for _, server in servers do
-				local caption = if server.granted then "✓ " .. server.name else server.name
-				table.insert(
-					items,
-					ui.style(
-						ui.button(
-							caption,
-							{ kind = "agent_server_toggle", name = server.name },
-							"agent-server-" .. server.name
-						),
-						{ selected = server.granted, accessible_name = caption }
-					)
-				)
-			end
-		end
 	end
 	for _, row in data.rows do
 		table.insert(items, render_row(row))
