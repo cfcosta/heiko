@@ -461,61 +461,49 @@ impl ServerConfig {
     /// The entry as the format writes it, defaults left out; `None` for
     /// a [`Transport::Stream`] server.
     pub fn to_entry(&self) -> Option<Value> {
-        let mut wire = WireEntry {
-            exposure: (self.exposure != Exposure::Direct)
-                .then_some(self.exposure),
-            tool_exposure: (!self.tool_exposure.is_empty())
-                .then(|| self.tool_exposure.clone()),
-            description: self.description.clone(),
-            enabled: (!self.enabled).then_some(false),
-            timeout: (self.timeout != DEFAULT_TIMEOUT_SECS)
-                .then_some(self.timeout),
-            ..WireEntry::default()
-        };
-        match &self.transport {
-            Transport::Stdio(s) => {
-                wire.command = Some(s.command.clone());
-                wire.args = (!s.args.is_empty()).then(|| s.args.clone());
-                wire.env = (!s.env.is_empty()).then(|| s.env.clone());
-                wire.cwd = s.cwd.clone();
-            }
+        let transport = match &self.transport {
+            Transport::Stdio(s) => WireTransport::Stdio {
+                command: &s.command,
+                args: (!s.args.is_empty()).then_some(s.args.as_slice()),
+                env: (!s.env.is_empty()).then_some(s.env.as_slice()),
+                cwd: s.cwd.as_deref(),
+            },
             Transport::Http(h) => {
-                wire.url = Some(h.url.clone());
                 let headers = h.headers();
-                wire.headers = (!headers.is_empty()).then(|| headers.to_vec());
-                wire.oauth = h.oauth().map(WireOAuth::from);
+                WireTransport::Http {
+                    url: &h.url,
+                    headers: (!headers.is_empty()).then_some(headers),
+                    oauth: h.oauth().map(WireOAuth::from),
+                }
             }
             #[cfg(feature = "host")]
             Transport::Stream(_) => return None,
-        }
+        };
+        let wire = WireEntryOut {
+            transport,
+            exposure: (self.exposure != Exposure::Direct)
+                .then_some(self.exposure),
+            tool_exposure: (!self.tool_exposure.is_empty())
+                .then_some(self.tool_exposure.as_slice()),
+            description: self.description.as_deref(),
+            enabled: (!self.enabled).then_some(false),
+            timeout: (self.timeout != DEFAULT_TIMEOUT_SECS)
+                .then_some(self.timeout),
+        };
         serde_json::to_value(wire).ok()
     }
 }
 
-/// Preserves key order when serializing/deserializing `Option<Vec<(String, V)>>`
-/// as a JSON object.
+/// Preserves key order when deserializing `Option<Vec<(String, V)>>`
+/// from a JSON object.
 mod opt_pairs {
     use std::fmt;
 
     use serde::{
         Deserialize,
         Deserializer,
-        Serialize,
-        Serializer,
         de::{MapAccess, Visitor},
     };
-
-    pub fn serialize<S: Serializer, V: Serialize>(
-        value: &Option<Vec<(String, V)>>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        match value {
-            Some(pairs) => {
-                serializer.collect_map(pairs.iter().map(|(k, v)| (k, v)))
-            }
-            None => serializer.serialize_none(),
-        }
-    }
 
     pub fn deserialize<'de, D: Deserializer<'de>, V: Deserialize<'de>>(
         deserializer: D,
@@ -633,7 +621,69 @@ impl WireOAuth {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+/// Typed serialization-only transport representation so mixed stdio+HTTP
+/// fields cannot be emitted.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum WireTransport<'a> {
+    Stdio {
+        command: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        args: Option<&'a [String]>,
+        #[serde(
+            skip_serializing_if = "Option::is_none",
+            with = "opt_pairs_ref"
+        )]
+        env: Option<&'a [(String, String)]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cwd: Option<&'a str>,
+    },
+    Http {
+        url: &'a str,
+        #[serde(
+            skip_serializing_if = "Option::is_none",
+            with = "opt_pairs_ref"
+        )]
+        headers: Option<&'a [(String, String)]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        oauth: Option<WireOAuth>,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WireEntryOut<'a> {
+    #[serde(flatten)]
+    transport: WireTransport<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exposure: Option<Exposure>,
+    #[serde(skip_serializing_if = "Option::is_none", with = "opt_pairs_ref")]
+    tool_exposure: Option<&'a [(String, Exposure)]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeout: Option<f64>,
+}
+
+mod opt_pairs_ref {
+    use serde::{Serialize, Serializer};
+
+    pub fn serialize<S: Serializer, V: Serialize>(
+        value: &Option<&[(String, V)]>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match value {
+            Some(pairs) => {
+                serializer.collect_map(pairs.iter().map(|(k, v)| (k, v)))
+            }
+            None => serializer.serialize_none(),
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WireEntry {
     #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
