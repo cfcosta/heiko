@@ -331,9 +331,10 @@ local function render(
 		elseif node.piece == "rule" then
 			return ui.rule()
 		elseif node.piece == "empty" then
-			return ui.style(ui.stack({ kit.caption(node.text, "neutral") }), {
+			return kit.empty(node.text, nil, {
 				surface = "inset",
 				align = "center",
+				tone = "neutral",
 			})
 		elseif node.piece == "badge" then
 			return ui.badge(node.text, node.hot == true)
@@ -349,37 +350,24 @@ local function render(
 				tone = node.tone or "neutral",
 			})
 		elseif node.piece == "alert" then
-			local tone: Tone = node.tone or "neutral"
-			local items: { heiko.Piece } = {}
-			if node.title and node.title ~= "" then
-				table.insert(items, kit.heading(node.title, if tone == "neutral" then nil else tone))
-			end
-			table.insert(items, kit.body(node.text, if tone == "neutral" then nil else tone))
-			return ui.style(ui.stack(items), {
-				surface = "card",
-				spacing = "small",
+			return kit.alert(node.text, {
+				title = node.title,
+				tone = node.tone,
 			})
 		elseif node.piece == "metric" then
-			local tone: Tone = node.tone or "neutral"
-			local items: { heiko.Piece } = {
-				kit.caption(node.label, "neutral"),
-				kit.title(node.value),
-			}
-			if node.delta and node.delta ~= "" then
-				table.insert(items, kit.caption(node.delta, tone))
-			end
-			return kit.card(items, { spacing = "none" })
+			return kit.metric(node.label, node.value, {
+				delta = node.delta,
+				tone = node.tone,
+			})
 		elseif node.piece == "details" then
-			local lines: { heiko.Piece } = {}
+			local rows: { kit.DetailItem } = {}
 			for _, detail_row in node.rows do
-				local value_piece = draw(detail_row.value)
-				if compact then
-					table.insert(lines, kit.stack({ kit.caption(detail_row.label, "neutral"), value_piece }, "none"))
-				else
-					table.insert(lines, kit.between({ kit.caption(detail_row.label, "neutral"), value_piece }, "normal", "center"))
-				end
+				table.insert(rows, {
+					label = detail_row.label,
+					value = draw(detail_row.value),
+				})
 			end
-			return kit.stack(lines, "small")
+			return kit.details(rows, { compact = compact })
 		elseif node.piece == "board" then
 			local col_count = #node.columns
 			local side_by_side = not compact and col_count > 1 and width >= col_count * 200
@@ -397,11 +385,11 @@ local function render(
 						table.insert(col_items, draw(item))
 					end
 				end
-				local col_style: heiko.Style = { surface = "inset", spacing = "small" }
-				if side_by_side then
-					col_style.grow = true
-				end
-				table.insert(cols, ui.style(ui.stack(col_items), col_style))
+				table.insert(cols, kit.card(col_items, {
+					surface = "inset",
+					spacing = "small",
+					grow = if side_by_side then true else nil,
+				}))
 			end
 			if side_by_side then
 				return kit.row(cols, "normal", "start")
@@ -432,7 +420,7 @@ local function render(
 			end
 			return kit.stack({
 				toggle_btn,
-				ui.style(ui.stack(body_items), { surface = "inset", spacing = "small" }),
+				kit.card(body_items, { surface = "inset", spacing = "small" }),
 			}, "small")
 		elseif node.piece == "switch" then
 			ordinal += 1
@@ -777,44 +765,33 @@ local function render(
 				end
 				table_body = kit.stack(cards, "small")
 			elseif node.sortable then
-				local lines: { heiko.Piece } = {}
-				local head_cells: { heiko.Piece } = {}
+				local head_cells: { string | heiko.Piece } = {}
 				for col_idx, col_label in node.head do
 					local active = sort_spec ~= nil and sort_spec.column == col_idx
 					local suffix = if active then (if sort_spec ~= nil and sort_spec.desc then " ↓" else " ↑") else ""
-					local sort_btn = ui.style(
-						ui.button(
-							col_label .. suffix,
-							action(view, { op = "sort_table", table = t_idx, column = col_idx }),
-							"app-table-sort-" .. t_idx .. "-" .. col_idx
-						),
-						{ variant = "ghost", selected = active, disabled = locked }
+					table.insert(
+						head_cells,
+						ui.style(
+							ui.button(
+								col_label .. suffix,
+								action(view, { op = "sort_table", table = t_idx, column = col_idx }),
+								"app-table-sort-" .. t_idx .. "-" .. col_idx
+							),
+							{ variant = "ghost", selected = active, disabled = locked }
+						)
 					)
-					table.insert(head_cells, ui.style(ui.row({ sort_btn }), { grow = true }))
 				end
-				table.insert(
-					lines,
-					ui.style(ui.row(head_cells), { surface = "table_head", spacing = "normal", align = "center" })
-				)
-				if #visible == 0 then
-					table.insert(lines, kit.caption(if filter_query then "No matching rows" else "No rows", "neutral"))
-				else
-					for _, entry in visible do
-						local wide_row = entry.wide
-						if wide_row then
-							local rendered_cells: { heiko.Piece } = {}
-							for _, cell in wide_row do
-								if type(cell) == "string" then
-									table.insert(rendered_cells, ui.style(ui.text(cell), { text = "body", grow = true }))
-								else
-									table.insert(rendered_cells, ui.style(ui.row({ cell :: heiko.Piece }), { grow = true }))
-								end
-							end
-							table.insert(lines, ui.style(ui.row(rendered_cells), { spacing = "normal", align = "center" }))
-						end
+				local rows: { { string | heiko.Piece } } = {}
+				for _, entry in visible do
+					if entry.wide then
+						table.insert(rows, entry.wide)
 					end
 				end
-				table_body = ui.style(ui.stack(lines), { spacing = "normal" })
+				table_body = kit.table(head_cells, rows, {
+					row_spacing = "normal",
+					empty = if filter_query then "No matching rows" else "No rows",
+					empty_tone = "neutral",
+				})
 			else
 				local rows: { { string | heiko.Piece } } = {}
 				for _, entry in visible do

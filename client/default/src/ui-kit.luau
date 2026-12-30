@@ -70,7 +70,39 @@ export type TableOptions = {
 	spacing: Spacing?,
 	row_spacing: Spacing?,
 	empty: string?,
+	empty_tone: Tone?,
 	surface: Surface?,
+}
+
+export type EmptyOptions = {
+	surface: Surface?,
+	align: Align?,
+	tone: Tone?,
+}
+
+export type AlertOptions = {
+	title: string?,
+	tone: Tone?,
+	surface: Surface?,
+	spacing: Spacing?,
+}
+
+export type MetricOptions = {
+	delta: string?,
+	tone: Tone?,
+	surface: Surface?,
+	spacing: Spacing?,
+	grow: boolean?,
+}
+
+export type DetailItem = {
+	label: string,
+	value: string | heiko.Piece,
+}
+
+export type DetailsOptions = {
+	compact: boolean?,
+	spacing: Spacing?,
 }
 
 export type SectionOptions = {
@@ -480,19 +512,81 @@ local function header(title_text: string, subtitle: (string | heiko.Piece)?, act
 	})
 end
 
-local function empty(title_text: string, detail: string?): heiko.Piece
+local function empty(title_text: string, detail: string?, opts: EmptyOptions?): heiko.Piece
 	local detail_text = non_empty(detail)
-	if detail_text ~= nil then
-		return stack({
-			body(title_text),
-			caption(detail_text),
-		}, "small")
+	local tone = if opts ~= nil then opts.tone else nil
+	local items: { heiko.Piece } = if detail_text ~= nil
+		then { body(title_text, tone), caption(detail_text, tone) }
+		else { caption(title_text, tone) }
+	if opts ~= nil and (opts.surface ~= nil or opts.align ~= nil) then
+		local style: heiko.Style = {}
+		if opts.surface ~= nil then
+			style.surface = opts.surface
+		end
+		if opts.align ~= nil then
+			style.align = opts.align
+		end
+		if #items > 1 then
+			style.spacing = "small"
+		end
+		return ui.style(ui.stack(items), style)
 	end
-	return caption(title_text)
+	if #items > 1 then
+		return stack(items, "small")
+	end
+	return items[1]
+end
+
+local function alert(text: string, opts: AlertOptions?): heiko.Piece
+	local tone: Tone = if opts ~= nil and opts.tone ~= nil then opts.tone else "neutral"
+	local accent: Tone? = if tone == "neutral" then nil else tone
+	local items: { heiko.Piece } = {}
+	local heading_text = if opts ~= nil then non_empty(opts.title) else nil
+	if heading_text ~= nil then
+		table.insert(items, heading(heading_text, accent))
+	end
+	table.insert(items, body(text, accent))
+	return card(items, {
+		surface = if opts ~= nil and opts.surface ~= nil then opts.surface else "card",
+		spacing = if opts ~= nil and opts.spacing ~= nil then opts.spacing else "small",
+	})
+end
+
+local function metric(label: string, value: string, opts: MetricOptions?): heiko.Piece
+	local tone: Tone = if opts ~= nil and opts.tone ~= nil then opts.tone else "neutral"
+	local items: { heiko.Piece } = {
+		caption(label, "neutral"),
+		title(value),
+	}
+	local delta_text = if opts ~= nil then non_empty(opts.delta) else nil
+	if delta_text ~= nil then
+		table.insert(items, caption(delta_text, tone))
+	end
+	return card(items, {
+		surface = if opts ~= nil then opts.surface else nil,
+		spacing = if opts ~= nil and opts.spacing ~= nil then opts.spacing else "none",
+		grow = if opts ~= nil then opts.grow else nil,
+	})
+end
+
+local function details(rows: { DetailItem }, opts: DetailsOptions?): heiko.Piece
+	local compact = opts ~= nil and opts.compact == true
+	local lines: { heiko.Piece } = {}
+	for _, item in rows do
+		local value_piece: heiko.Piece = if type(item.value) == "string"
+			then body(item.value :: string)
+			else item.value :: heiko.Piece
+		if compact then
+			table.insert(lines, stack({ caption(item.label, "neutral"), value_piece }, "none"))
+		else
+			table.insert(lines, between({ caption(item.label, "neutral"), value_piece }, "normal", "center"))
+		end
+	end
+	return stack(lines, if opts ~= nil and opts.spacing ~= nil then opts.spacing else "small")
 end
 
 local function table_view(
-	headers: { string },
+	headers: { read [number]: string | heiko.Piece },
 	rows: { { string | heiko.Piece } },
 	opts: TableOptions?
 ): heiko.Piece
@@ -503,7 +597,11 @@ local function table_view(
 	if #headers > 0 then
 		local head_cells: { heiko.Piece } = {}
 		for _, label in headers do
-			table.insert(head_cells, ui.style(ui.text(label), { text = "caption", grow = true }))
+			if type(label) == "string" then
+				table.insert(head_cells, ui.style(ui.text(label), { text = "caption", grow = true }))
+			else
+				table.insert(head_cells, ui.style(ui.row({ label :: heiko.Piece }), { grow = true }))
+			end
 		end
 		table.insert(
 			lines,
@@ -514,7 +612,8 @@ local function table_view(
 	if #rows == 0 then
 		local empty_msg: string? = if opts ~= nil then non_empty(opts.empty) else nil
 		if empty_msg ~= nil then
-			table.insert(lines, caption(empty_msg))
+			local empty_tone = if opts ~= nil then opts.empty_tone else nil
+			table.insert(lines, caption(empty_msg, empty_tone))
 		end
 	else
 		for _, row_cells in rows do
@@ -835,6 +934,9 @@ return table.freeze({
 	page_header = page_header,
 	header = header,
 	empty = empty,
+	alert = alert,
+	metric = metric,
+	details = details,
 	table = table_view,
 	section = section,
 	tabs = tabs,
