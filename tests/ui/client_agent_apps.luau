@@ -503,6 +503,7 @@ t.screen("client_agent_apps talk to the owner without leaving the page",function
     app:host_update({Run=chat})
     app:click("Milo")
     ui.assert_default_root(app)
+    ui.assert_button_absent(app, "Full chat")
     t.equal(ui.has_text(app,"Build a customer tracker"),true)
     t.equal(ui.has_text(app,"The address book is ready."),true)
     t.equal(ui.has_text(app,"Private event"),false)

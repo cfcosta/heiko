@@ -189,7 +189,6 @@ local function wrap(
         and not window.state.inbox_preview and not children["native/inbox-plugin-rows"] then
         return first_request(view, children)
     end
-    local open = { kind = "agent_open_chat", token = view.token }
     local size = width(window)
     -- On small screens the list takes the page. Opening an issue must
     -- reveal its detail, and returning to the board restores the list.
@@ -209,16 +208,14 @@ local function wrap(
     if links then table.insert(tools, app_picker(view, links, overlays)) end
     if handoffs then table.insert(tools, handoffs) end
     if size == 0 then
+        local open = { kind = "agent_open_chat", token = view.token }
         local chat = kit.button("Chat with " .. view.name, open, "team-open-chat", "secondary")
         table.insert(tools, 1, chat)
         local bar = if #tools == 1 then chat elseif #tools == 2 then kit.between(tools, "small", "center")
             else kit.stack(kit.chunk_rows(tools, 2), "small")
         return ui.with_header(bar, content)
     end
-    local header = kit.between({
-        kit.heading("Chat with " .. view.name),
-        kit.button("Full chat", open, "team-open-chat", "ghost"),
-    }, "small", "center")
+    local header = kit.heading("Chat with " .. view.name)
     if #tools > 0 then
         local rows = kit.chunk_rows(tools, 2)
         table.insert(rows, 1, header)
