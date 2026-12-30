@@ -125,7 +125,6 @@ fn a_form_left_unnamed_takes_its_purpose_s_name() {
         name: String::new(),
         purpose: "watch the advisories feed".into(),
         settings: heiko_agents::Settings::default(),
-        servers: Default::default(),
     };
     let suggested = suggest_name(&form.purpose);
     assert_eq!(form.chosen_name(), suggested);

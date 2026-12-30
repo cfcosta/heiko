@@ -14,7 +14,7 @@ type Repository = {
 	github: { remote: string, publish: Toggle, merge: Toggle }?,
 }
 type Creation = { pending: true }
-	| { pending: nil, error: string?, options_open: boolean, servers: { { name: string, granted: boolean } } }
+	| { pending: nil, error: string?, options_open: boolean }
 type View = {
 	title: string,
 	rows: { Row },
@@ -130,7 +130,7 @@ local function render(
 		)
 		local options_btn = ui.style(
 			ui.button(
-				if creation.options_open then "Hide options" else "Model, limits and connections",
+				if creation.options_open then "Hide options" else "Model and limits",
 				{ kind = "agent_creation_options" },
 				"agent-options"
 			),

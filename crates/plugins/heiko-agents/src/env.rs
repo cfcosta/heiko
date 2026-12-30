@@ -108,6 +108,14 @@ pub trait Env: Send + Sync {
     fn models(&self) -> Vec<heiko_ui_plugin::provider::ModelOption> {
         Vec::new()
     }
+
+    /// Enabled MCP server names on the host, or `None` when the host has no
+    /// MCP server source wired.
+    fn mcp_servers(
+        &self,
+    ) -> HostFuture<'_, Option<std::collections::BTreeSet<String>>> {
+        Box::pin(std::future::ready(None))
+    }
 }
 
 /// The host's [`Env`], over what it gives every plugin.
@@ -262,6 +270,17 @@ impl Env for HostEnv {
             match self.cx.outside_resources() {
                 Some(resources) => resources.read(access, server, uri).await,
                 None => Err("this host reads no MCP resources".into()),
+            }
+        })
+    }
+
+    fn mcp_servers(
+        &self,
+    ) -> HostFuture<'_, Option<std::collections::BTreeSet<String>>> {
+        Box::pin(async move {
+            match self.cx.outside_resources() {
+                Some(resources) => resources.servers().await,
+                None => None,
             }
         })
     }

@@ -729,6 +729,12 @@ pub trait ResourceSource: Send + Sync {
     ) -> crate::registry::HostFuture<'a, bool> {
         Box::pin(std::future::ready(false))
     }
+
+    /// Enabled MCP server names available to agents, or `None` when this
+    /// source does not enumerate servers.
+    fn servers(&self) -> crate::registry::HostFuture<'_, Option<Vec<String>>> {
+        Box::pin(std::future::ready(None))
+    }
 }
 
 /// The MCP resources a host half may read and watch outside any run,
@@ -786,6 +792,20 @@ impl OutsideResources {
             }
         }
         std::future::pending().await
+    }
+
+    /// Enabled MCP server names reported by registered sources, or `None`
+    /// if no source reports them.
+    pub async fn servers(&self) -> Option<std::collections::BTreeSet<String>> {
+        let mut found = None;
+        for source in &self.sources() {
+            if let Some(names) = source.servers().await {
+                found
+                    .get_or_insert_with(std::collections::BTreeSet::new)
+                    .extend(names);
+            }
+        }
+        found
     }
 }
 

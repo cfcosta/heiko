@@ -72,8 +72,6 @@ pub struct Form {
     pub name: String,
     pub purpose: String,
     pub settings: Settings,
-    /// The person's MCP servers it starts with.
-    pub servers: std::collections::BTreeSet<String>,
 }
 
 impl Form {
@@ -103,7 +101,7 @@ impl Form {
             name: crate::AgentName::try_from(name)?,
             purpose: crate::Purpose::try_from(purpose)?,
             settings: Some(self.settings.clone()),
-            servers: self.servers.clone(),
+            servers: Default::default(),
         })
     }
 }

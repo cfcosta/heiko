@@ -187,6 +187,13 @@ impl Agents {
         self.0.env.models()
     }
 
+    /// Enabled MCP servers reported by the host, when available.
+    pub(crate) async fn mcp_servers(
+        &self,
+    ) -> Option<std::collections::BTreeSet<String>> {
+        self.0.env.mcp_servers().await
+    }
+
     /// Restore the roster and tested packages from the plugin directory.
     /// Ticks and subscriptions start separately.
     pub async fn at(

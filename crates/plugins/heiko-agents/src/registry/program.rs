@@ -189,12 +189,7 @@ impl Publication<'_, Change> {
                 _stable = apps.publishing.lock().await;
                 registry.check_observations(id, observed).await?;
             }
-            let current =
-                registry.0.roster.lookup(id).context("Unknown agent")?;
-            ensure!(
-                current.servers == profile.servers,
-                "Agent connections changed during testing"
-            );
+            let _ = registry.0.roster.lookup(id).context("Unknown agent")?;
             let sync = async |change: Change| match change {
                 Change::Install(_, source, _) => {
                     source.commit(&registry, before.current()).await
@@ -285,7 +280,12 @@ impl<'a> Edit<'a> {
         } else {
             json!({(crate::ENTRY):crate::roster::STARTER})
         };
-        view["servers"] = json!(self.profile.servers);
+        let servers = self
+            .agents
+            .mcp_servers()
+            .await
+            .unwrap_or_else(|| self.profile.servers.clone());
+        view["servers"] = json!(servers);
         let id = self.profile.id;
         let kept = registry.0.store.snapshot(id).await?;
         kept.definition.expect(history.version())?;

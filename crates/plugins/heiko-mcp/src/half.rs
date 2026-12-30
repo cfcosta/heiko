@@ -940,6 +940,24 @@ impl heiko_ui_plugin::ResourceSource for Outside {
             true
         })
     }
+
+    fn servers(
+        &self,
+    ) -> heiko_ui_plugin::registry::HostFuture<'_, Option<Vec<String>>> {
+        Box::pin(async move {
+            let settings = self.settings();
+            let names = self
+                .host
+                .load(&settings)
+                .await
+                .servers
+                .into_iter()
+                .filter(|(_, s)| s.enabled)
+                .map(|(_, s)| s.name)
+                .collect();
+            Some(names)
+        })
+    }
 }
 
 /// heiko-mcp on the host.
@@ -1118,5 +1136,45 @@ mod tests {
             err.contains("missing") || err.contains("no prompt"),
             "unexpected error: {err}"
         );
+    }
+
+    #[tokio::test]
+    async fn outside_servers_lists_enabled_user_mcp_servers() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(USER_FILE),
+            serde_json::json!({
+                "mcpServers": {
+                    "github": { "command": "gh-mcp" },
+                    "disabled-entry": { "command": "off", "enabled": false },
+                    "linear": { "command": "linear-mcp" },
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let saved = heiko_ui_plugin::SavedSettings::in_memory();
+        let settings = Settings {
+            disabled: ["linear".to_owned()].into_iter().collect(),
+            ..Settings::default()
+        };
+        saved
+            .save(
+                NAME,
+                heiko_ui_plugin::Scope::App
+                    .set(serde_json::to_value(&settings).unwrap()),
+            )
+            .await
+            .unwrap();
+        let host = Host::new(
+            tokio::runtime::Handle::current(),
+            Some(dir.path().to_owned()),
+        );
+        let outside = Outside {
+            host,
+            saved: Some(saved),
+        };
+        let servers = heiko_ui_plugin::ResourceSource::servers(&outside).await;
+        assert_eq!(servers, Some(vec!["github".to_owned()]));
     }
 }

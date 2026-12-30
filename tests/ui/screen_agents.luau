@@ -18,7 +18,7 @@ end)
 t.screen("a setting's choices stay on one line on a phone", function(app)
 	app:phone()
 	app:open("agent-new")
-	ui.click_button(app, "Model, limits and connections")
+	ui.click_button(app, "Model and limits")
 	app:assert_layout_clean()
 	local models = {}
 	for _, el in ipairs(app:elements()) do

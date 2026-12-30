@@ -64,7 +64,6 @@ const FOLDER_ERROR: &str = "workspace_folder_error";
 #[derive(Default, Serialize, Deserialize)]
 struct Registration {
     settings: Settings,
-    servers: BTreeSet<String>,
     options_open: bool,
     phase: Submission<AgentId>,
 }
@@ -86,13 +85,6 @@ fn text(host: &dyn ClientSurfaceHost) -> (String, String) {
     )
 }
 
-fn servers(host: &dyn ClientSurfaceHost) -> BTreeSet<String> {
-    let mcp = host.catalog_plugin_data("heiko-mcp");
-    super::mcp_servers(mcp.as_ref().map(|data| data.json()))
-        .into_iter()
-        .collect()
-}
-
 fn creating(host: &dyn ClientSurfaceHost) -> bool {
     matches!(host.route(), SurfaceRoute::Plugin { plugin, page, params }
         if plugin == NAME && page == NEW && params.is_empty())
@@ -109,12 +101,11 @@ impl Registration {
             name,
             purpose,
             settings: self.settings.clone(),
-            servers: self.servers.clone(),
         };
         let request = self.phase.begin(
             NAME,
             form.act(),
-            ((&form.name, &form.purpose), &form.settings, &form.servers),
+            ((&form.name, &form.purpose), &form.settings),
         );
         self.update(host);
         if let Some((id, act)) = request {
@@ -173,16 +164,12 @@ impl Page {
             None if params.is_empty() => {
                 let defaults = host.plugin_defaults::<Settings>(NAME)?;
                 if page == NEW {
-                    let mut registration = host
+                    let registration = host
                         .local_ui::<Option<Registration>>(NAME, CREATE)
                         .unwrap_or(Registration {
                             settings: defaults,
                             ..Registration::default()
                         });
-                    let available = servers(host);
-                    registration
-                        .servers
-                        .retain(|name| available.contains(name));
                     let settings = registration.settings.clone();
                     (Target::New(registration), "New agent".into(), settings)
                 } else {
@@ -364,9 +351,6 @@ impl ClientSurface for AgentSettingsSurface {
                     creation["error"] = json!(error);
                 }
                 creation["options_open"] = json!(form.options_open);
-                creation["servers"] = json!(servers(host).into_iter().map(|name|
-                    json!({"name": name, "granted":form.servers.contains(&name)})
-                ).collect::<Vec<_>>());
                 slots.push(
                     InputSlot {
                         field_key: input(NAME_INPUT),
@@ -409,7 +393,6 @@ impl ClientSurface for AgentSettingsSurface {
             "agent_settings_select"
                 | "agent_open_folder"
                 | "agent_create"
-                | "agent_server_toggle"
                 | "agent_creation_options"
         ) {
             return false;
@@ -442,13 +425,6 @@ impl ClientSurface for AgentSettingsSurface {
                 form.submit(host);
             } else if kind == "agent_creation_options" {
                 form.options_open = !form.options_open;
-                form.update(host);
-            } else if let Some(server) = str_field(payload, "name")
-                && servers(host).contains(server)
-            {
-                if !form.servers.remove(server) {
-                    form.servers.insert(server.into());
-                }
                 form.update(host);
             }
         }
@@ -486,10 +462,7 @@ impl ClientSurface for AgentSettingsSurface {
             return;
         }
         let mut form: Registration = host.local_ui(NAME, CREATE);
-        match form
-            .phase
-            .finish(event, || (text(host), &form.settings, &form.servers))
-        {
+        match form.phase.finish(event, || (text(host), &form.settings)) {
             Reply::Unrelated => (),
             Reply::Keep => form.update(host),
             Reply::Clear(created) => {

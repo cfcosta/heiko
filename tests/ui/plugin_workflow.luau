@@ -70,7 +70,7 @@ for _, width in { 360, 390, 1440 } do
 		click(app, "new-agent-purpose")
 		app:type("review my tests")
 		ui.assert_button_absent(app, "reviews")
-		choose_option(app, "Model, limits and connections")
+		choose_option(app, "Model and limits")
 		t.equal(ui.find_button(app, "disabled"), nil)
 		ui.assert_button_absent(app, "reviews")
 		choose_option(app, "model-b")
@@ -107,7 +107,7 @@ for _, width in { 360, 390, 1440 } do
 		ui.click_button(app, "New agent")
 		ui.click_button(app, "Create agent")
 		actions(app, "heiko-agents", 0)
-		choose_option(app, "Model, limits and connections")
+		choose_option(app, "Model and limits")
 		t.equal(ui.find_button(app, "✓ reviews"), nil)
 	end)
 end

@@ -304,6 +304,8 @@ pub struct Host {
     pub called: Mutex<Vec<(AgentId, String, Value)>>,
     /// The artifact grants stored, by run.
     pub grants: Mutex<Vec<(String, Value)>>,
+    /// Enabled MCP servers reported by the host when wired.
+    pub mcp_servers: Mutex<Option<std::collections::BTreeSet<String>>>,
 }
 
 impl Host {
@@ -347,6 +349,7 @@ impl Host {
             tracker: Default::default(),
             called: Default::default(),
             grants: Default::default(),
+            mcp_servers: Default::default(),
         })
     }
     pub fn charge(&self, agent: AgentId, at: i64, tokens: u64) {
@@ -369,6 +372,13 @@ impl Env for Host {
 
     fn saved_settings(&self) -> Option<&SavedSettings> {
         Some(&self.settings)
+    }
+
+    fn mcp_servers(
+        &self,
+    ) -> HostFuture<'_, Option<std::collections::BTreeSet<String>>> {
+        let servers = self.mcp_servers.lock().unwrap().clone();
+        Box::pin(async move { servers })
     }
     fn refresh(&self) {}
 

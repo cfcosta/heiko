@@ -3179,3 +3179,16 @@ fn default_ceo_lead_is_provisioned_once_and_can_create_specialist_agents() {
         "expected billing in peers: {peers:?}"
     );
 }
+
+#[test]
+fn program_read_reports_team_enabled_mcp_servers_from_host() {
+    let f = Fixture::with(QUIET);
+    f.create("reviewer", "Review pull requests");
+    *f.host.mcp_servers.lock().unwrap() = Some(
+        ["github".to_owned(), "linear".to_owned()]
+            .into_iter()
+            .collect(),
+    );
+    let read: Value = script(&f, "reviewer", "return tools.program_read({})");
+    assert_eq!(read["servers"], json!(["github", "linear"]));
+}
