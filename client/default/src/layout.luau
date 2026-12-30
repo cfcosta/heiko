@@ -148,7 +148,7 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 	end
 	local palette = require("./search-palette")
 	local query: palette.Search? = state.search
-	local search = if query then palette.render(query, navigation) else nil
+	local search = if query then palette.render(query, navigation, phone_nav_data ~= nil or window.viewport.width < 720) else nil
 	if #overlays > 0 or search then
 		return heiko.ui.window(content, overlays, search)
 	end

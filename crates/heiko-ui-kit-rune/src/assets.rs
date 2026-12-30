@@ -331,6 +331,11 @@ icon_static!(
     "heiko-shield",
     board!("M7 1.7l4.4 1.6v3.3c0 2.6-1.8 4.6-4.4 5.6-2.6-1-4.4-3-4.4-5.6V3.3z")
 );
+icon_static!(
+    IC_MORE,
+    "heiko-more",
+    r#"<circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/>"#
+);
 
 /// Static [`rune::Icon`] descriptor for a Heiko [`Icon`].
 pub fn rune_icon(icon: Icon) -> &'static rune::Icon {
@@ -392,6 +397,7 @@ pub fn rune_icon(icon: Icon) -> &'static rune::Icon {
         Icon::Up => &IC_UP,
         Icon::Shield => &IC_SHIELD,
         Icon::Goal => &IC_GOAL,
+        Icon::More => &IC_MORE,
     }
 }
 

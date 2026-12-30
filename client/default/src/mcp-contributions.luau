@@ -53,16 +53,22 @@ local function render_status(
 	if status == nil then
 		return nil
 	end
-	return ui.style(
-		ui.row({
-			kit.caption(status.owner),
-			ui.style(ui.text(status.state), {
-				text = "caption",
-				tone = kit.status_tone(status.tone),
-			}),
-		}),
-		{ spacing = "small", align = "center" }
+	local label = status.owner .. "  " .. status.state
+	local btn = ui.style(
+		ui.button(
+			label,
+			{
+				kind = "mcp_contributions_open_servers",
+			},
+			"mcp-status-open-servers"
+		),
+		{
+			icon = "plug",
+			variant = "ghost",
+			tone = kit.status_tone(status.tone),
+		}
 	)
+	return ui.style(ui.row({ btn }), { spacing = "small", align = "center" })
 end
 
 local function render_card(

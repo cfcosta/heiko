@@ -6,7 +6,7 @@ local kit = require("./ui-kit")
 
 export type Search = { query: string, selected: string?, rows: { { id: string, label: string, detail: string } } }
 
-local function render(view: Search, navigation: heiko.Navigation): heiko.SearchPalette
+local function render(view: Search, navigation: heiko.Navigation, compact: boolean?): heiko.SearchPalette
 	local index: number? = nil
 	local selected = view.selected
 	if selected then
@@ -53,14 +53,15 @@ local function render(view: Search, navigation: heiko.Navigation): heiko.SearchP
 	if #results == 0 then
 		table.insert(results, kit.caption('No matches for "' .. view.query .. '"'))
 	end
+	local close_style: heiko.Style = { variant = "ghost" }
+	if not compact then
+		close_style.kbd = "esc"
+	end
 	return {
 		header = ui.style(
 			ui.row({
 				ui.style(ui.stack({ ui.input("search-query", "Search", "search-query") }), { grow = true }),
-				ui.style(ui.button("Close", navigation.search({ kind = "close" }), "close-search"), {
-					variant = "ghost",
-					kbd = "esc",
-				}),
+				ui.style(ui.button("Close", navigation.search({ kind = "close" }), "close-search"), close_style),
 			}),
 			{ spacing = "small", align = "center" }
 		),

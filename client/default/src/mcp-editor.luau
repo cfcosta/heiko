@@ -88,7 +88,7 @@ end
 
 local function render(
 	editor: Editor,
-	_window: heiko.Window,
+	window: heiko.Window,
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
@@ -111,7 +111,18 @@ local function render(
 		return kit.stack(items, "small")
 	end
 	if editor.mode == nil then
-		table.insert(items, ui.button("Add a server", { kind = "mcp_editor_open_add" }, "mcp-editor-open-add"))
+		local compact = window.viewport.width < 720
+		local add_btn = kit.button(
+			"Add a server",
+			kit.dispatch({ kind = "mcp_editor_open_add" }),
+			"mcp-editor-open-add",
+			"secondary"
+		)
+		local head = kit.page_header({
+			title = "MCP servers",
+			actions = { add_btn },
+			compact = compact,
+		})
 		if editor.saved then
 			table.insert(items, kit.caption("Saved MCP server configuration.", "good"))
 		end
@@ -121,7 +132,7 @@ local function render(
 		for _, r in editor.rows or {} do
 			table.insert(items, row(r, editor.offline))
 		end
-		return kit.stack(items, "normal")
+		return ui.with_header(head, kit.stack(items, "normal"))
 	end
 
 	local mode = editor.mode

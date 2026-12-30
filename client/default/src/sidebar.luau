@@ -26,7 +26,7 @@ local function avatar(name:string,selected:boolean):string
     return (if selected then "owner-filled:" else "owner:") .. initials(name)
 end
 
-local function row_piece(entry: Row, key_prefix: string?): heiko.Piece
+local function row_piece(entry: Row, key_prefix: string?, compact: boolean?): heiko.Piece
 	local kind = entry.kind
 	if kind.kind == "heading" then
 		return kit.heading(entry.label)
@@ -44,8 +44,10 @@ local function row_piece(entry: Row, key_prefix: string?): heiko.Piece
 	else
         style.icon = kind.icon
         if trailing_detail and (entry.id == "nav-new-run" or entry.id == "btn-search") then
-            local keys = string.gsub(trailing_detail, "%+", " ")
-            style.kbd = string.lower(keys)
+            if not compact then
+                local keys = string.gsub(trailing_detail, "%+", " ")
+                style.kbd = string.lower(keys)
+            end
             trailing_detail = nil
         elseif trailing_detail and entry.id == "nav-inbox" then
             style.badge = trailing_detail
@@ -61,19 +63,19 @@ local function row_piece(entry: Row, key_prefix: string?): heiko.Piece
 	return ui.style(ui.row(pieces), {spacing = "small", align = "center"})
 end
 
-local function footer_piece(sidebar: View): heiko.Piece?
+local function footer_piece(sidebar: View, compact: boolean?): heiko.Piece?
 	local footer_rows = sidebar.footer_rows
 	if #footer_rows == 0 then
 		return nil
 	end
 	local items: {heiko.Piece} = {}
 	for _, entry in footer_rows do
-		table.insert(items, row_piece(entry, "footer"))
+		table.insert(items, row_piece(entry, "footer", compact))
 	end
 	return kit.stack(items, "none")
 end
 
-local function virtual_rows(sidebar: View, viewport: heiko.VirtualViewport?, key: string, row_height: number?): heiko.Piece
+local function virtual_rows(sidebar: View, viewport: heiko.VirtualViewport?, key: string, row_height: number?, compact: boolean?): heiko.Piece
 	return kit.virtual_list({
 		key = key,
 		count = sidebar.count,
@@ -83,13 +85,13 @@ local function virtual_rows(sidebar: View, viewport: heiko.VirtualViewport?, key
 		start = sidebar.start,
 		viewport = viewport,
 		id = kit.row_id,
-		render_row = function(entry: Row) return row_piece(entry) end,
+		render_row = function(entry: Row) return row_piece(entry, nil, compact) end,
 	})
 end
 
-local function rows(sidebar: View, viewport: heiko.VirtualViewport?, key: string, row_height: number?): heiko.Piece
-	local list = virtual_rows(sidebar, viewport, key, row_height)
-	local footer = footer_piece(sidebar)
+local function rows(sidebar: View, viewport: heiko.VirtualViewport?, key: string, row_height: number?, compact: boolean?): heiko.Piece
+	local list = virtual_rows(sidebar, viewport, key, row_height, compact)
+	local footer = footer_piece(sidebar, compact)
 	if footer then
 		return ui.with_footer(list, footer)
 	end
@@ -98,6 +100,9 @@ end
 
 local function has_link(sidebar: View, label: string): boolean
 	for _, entry in sidebar.rows do
+		if entry.kind.kind == "link" and entry.label == label then return true end
+	end
+	for _, entry in sidebar.footer_rows do
 		if entry.kind.kind == "link" and entry.label == label then return true end
 	end
 	return false

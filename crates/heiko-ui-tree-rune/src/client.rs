@@ -1685,7 +1685,6 @@ fn is_selected_node(node: &Node) -> bool {
 
 fn named_icon(name: &str) -> Option<Icon> {
     match name {
-        "more" => Some(Icon::Plus),
         "inbox" => Some(Icon::Target),
         "issues" => Some(Icon::Text),
         "ask" => Some(Icon::Question),

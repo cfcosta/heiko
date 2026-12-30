@@ -45,7 +45,7 @@ local function render(
 		end
 		local review = chrome.review
 		if review ~= nil then
-			local review_style: heiko.Style = { variant = "primary" }
+			local review_style: heiko.Style = { variant = "secondary" }
 			if review.unpushed ~= nil and review.unpushed > 0 then
 				review_style.badge = tostring(review.unpushed)
 			elseif type(review.stage) == "string" and #review.stage > 0 then

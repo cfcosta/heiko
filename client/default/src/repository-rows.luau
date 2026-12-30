@@ -22,16 +22,32 @@ local add_messages: { [string]: string } = {
 }
 
 local function repository_row(repo: Repository, selected_id: string): heiko.Piece
+	local is_selected = selected_id == repo.id
 	local open = kit.dispatch({ kind = "repo_row_toggle", repository = repo.id })
 	local label = ui.style(
 		ui.button(repo.name, open, "open"),
-		{ selected = selected_id == repo.id, icon = "repo", variant = "ghost" }
+		{ selected = is_selected, icon = "repo", variant = "ghost", grow = true }
 	)
+	local parts: { heiko.Piece } = { label }
 	local status = repo.status
-	if status.kind == "ready" then
-		return label
+	if status.kind == "pending" then
+		table.insert(parts, kit.caption(status.message))
+	else
+		if status.kind == "failed" then
+			table.insert(parts, kit.caption(status.message, "bad"))
+		end
+		if is_selected then
+			table.insert(
+				parts,
+				kit.button("Update", kit.dispatch({ kind = "repo_row_update", repository = repo.id }), "update", "secondary")
+			)
+			table.insert(
+				parts,
+				kit.button("Remove", kit.dispatch({ kind = "repo_row_remove", repository = repo.id }), "remove", "danger")
+			)
+		end
 	end
-	return kit.row({ label, kit.caption(status.message, if status.kind == "failed" then "bad" else "neutral") }, "small")
+	return ui.style(ui.row(parts), { spacing = "small", align = "center" })
 end
 
 local function repository_list(
@@ -81,33 +97,13 @@ local function render_header(window: heiko.Window, compact: boolean): heiko.Piec
 	})
 end
 
-local function render(data: RepositoryRows, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+local function render(data: RepositoryRows, window: heiko.Window, _nav: heiko.Navigation, _children: heiko.RootChildren): heiko.Piece
 	local state = window.state
 	local sidebar_open = state.sidebar
 	local available = math.max(200, window.viewport.width - (if sidebar_open then 244 else 0))
 	local compact = available < 900
 	local head = render_header(window, compact)
-	local repo = data.selected
 	local body = repository_list(data, window)
-	if repo then
-		local details: { heiko.Piece } = {
-			kit.heading(repo.name),
-		}
-		local status = repo.status
-		if status.kind == "failed" then
-			table.insert(details, kit.caption(status.message, "bad"))
-		end
-		if status.kind == "pending" then
-			table.insert(details, kit.caption(status.message))
-		else
-			local actions: { heiko.Piece } = {
-				kit.button("Update", kit.dispatch({ kind = "repo_row_update", repository = repo.id }), "update", "secondary"),
-			}
-			table.insert(actions, kit.button("Remove", kit.dispatch({ kind = "repo_row_remove", repository = repo.id }), "remove", "danger"))
-			table.insert(details, kit.action_row(actions))
-		end
-		body = ui.with_footer(body, ui.style(ui.stack(details), { spacing = "small", surface = "panel" }))
-	end
 	return ui.with_header(head, body)
 end
 

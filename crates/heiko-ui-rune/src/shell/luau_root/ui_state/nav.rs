@@ -412,7 +412,7 @@ impl Menu<'_> {
         use heiko_ui_client::route::Route as Screen;
         let sections: &[Section] = match route {
             Screen::More if phone_layout(self.state) => {
-                &[Apps, Activity, Extra, Footer]
+                &[Apps, Activity, Extra, Footer, Devices]
             }
             Screen::More => &[Extra, Footer, Devices],
             _ => return None,
@@ -532,7 +532,7 @@ fn menu(
         "Search",
         Icon::Search,
         SidebarTarget::Search,
-        Some("Ctrl+K".into()),
+        (!compact).then(|| "Ctrl+K".into()),
     );
     if !compact {
         m.link(
@@ -560,7 +560,7 @@ fn menu(
         "New run",
         Icon::Plus,
         Go(Route::NewRun),
-        Some("Ctrl+N".into()),
+        (!compact).then(|| "Ctrl+N".into()),
     );
     m.link(
         Extra,
@@ -574,6 +574,15 @@ fn menu(
         Extra,
         contributions_by(state, points::SIDEBAR_OWNER, &owner),
     );
+    if mcp_nav_enabled(state) {
+        m.extensions(
+            Extra,
+            contributions_by(state, points::SEARCH, &AtApp)
+                .into_iter()
+                .filter(|(plugin, _)| *plugin == "heiko-mcp")
+                .collect(),
+        );
+    }
     m.link(
         Footer,
         "nav-plugins",
@@ -636,6 +645,28 @@ pub(in crate::shell::luau_root) fn destination(
         .remove(row)
 }
 
+fn mcp_nav_enabled(state: &RuneShellState) -> bool {
+    state.with_workspace(|ws| {
+        if super::super::plugin_helpers::plugin_scope_denied(
+            state,
+            ws,
+            "heiko-mcp",
+        ) {
+            return false;
+        }
+        let catalog = &ws.synced.catalog;
+        if catalog.plugins.is_empty() && catalog.packages().is_empty() {
+            return true;
+        }
+        catalog.plugins.iter().any(|p| p.name == "heiko-mcp")
+            || catalog
+                .packages()
+                .iter()
+                .any(|p| p.name == "heiko-mcp" && p.enabled())
+            || catalog.plugin_data.contains_key("heiko-mcp")
+    })
+}
+
 fn format_plugin_slug(raw: &str) -> String {
     let trimmed = raw.strip_prefix("heiko-").unwrap_or(raw);
     let mut chars = trimmed.chars();
@@ -665,6 +696,7 @@ fn phone_plugin_title(
         &active_owner,
     ));
     nav_entries.extend(contributions_by(state, points::EVERYWHERE, &AtApp));
+    nav_entries.extend(contributions_by(state, points::SEARCH, &AtApp));
 
     let mut fallback_label: Option<String> = None;
     let route_entry = params.get(ENTRY);
@@ -1143,7 +1175,7 @@ mod tests {
             )]),
         });
         let nav = capture_phone_navigation(&state, 0);
-        assert_eq!(nav.title, "Servers");
+        assert_eq!(nav.title, "MCP servers");
         assert_eq!(nav.tab, heiko_ui_client::route::Tab::More);
 
         state.navigate_workspace(Route::Repositories);
@@ -1183,6 +1215,20 @@ mod tests {
                 "Conversations" | "Issues"
             )),
             "phone More list must not duplicate the Issues bottom tab"
+        );
+        assert!(
+            list.rows.iter().any(|row| row.label == "Phones"),
+            "phone More list must include Phones"
+        );
+        assert!(
+            list.rows
+                .iter()
+                .filter(|row| matches!(
+                    row.id.as_str(),
+                    "nav-new-run" | "btn-search"
+                ))
+                .all(|row| row.detail.is_none()),
+            "phone More list must omit desktop keyboard shortcut hints"
         );
     }
 

@@ -83,10 +83,12 @@ pub enum Icon {
     Shield,
     /// A goal, and the runs that work toward one: a square in a square.
     Goal,
+    /// More navigation options: three horizontal dots.
+    More,
 }
 
 impl Icon {
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 58] = [
         Self::Check,
         Self::Spinner,
         Self::Blocked,
@@ -144,6 +146,7 @@ impl Icon {
         Self::Up,
         Self::Shield,
         Self::Goal,
+        Self::More,
     ];
 
     pub fn path(self) -> &'static str {
@@ -205,6 +208,7 @@ impl Icon {
             Self::Up => "icons/up.svg",
             Self::Shield => "icons/shield.svg",
             Self::Goal => "icons/goal.svg",
+            Self::More => "icons/more.svg",
         }
     }
 
