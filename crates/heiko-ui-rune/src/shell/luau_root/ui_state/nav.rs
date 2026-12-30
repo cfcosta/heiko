@@ -305,9 +305,10 @@ impl Menu<'_> {
         detail: Option<String>,
     ) {
         let (kind, selected) = match &target {
-            SidebarTarget::Owner(id) => {
-                (SidebarRowKind::Owner, self.owner == *id)
-            }
+            SidebarTarget::Owner(id) => (
+                SidebarRowKind::Link { icon: icon.name() },
+                self.owner == *id,
+            ),
             SidebarTarget::Search => (
                 SidebarRowKind::Link { icon: icon.name() },
                 self.state.overlay.is_search(),
@@ -435,13 +436,8 @@ fn page(
     rows: Vec<SidebarRow>,
     footer_rows: Vec<SidebarRow>,
 ) -> SidebarPageState {
-    let ids = rows
-        .iter()
-        .chain(&footer_rows)
-        .map(|r| &r.id)
-        .collect::<Vec<_>>();
     SidebarPageState {
-        revision: digest((key, owner, ids)),
+        revision: digest((key, owner, &rows, &footer_rows)),
         count: rows.len(),
         start: 0,
         rows,
@@ -466,26 +462,42 @@ fn menu(
     };
     m.heading(Team, "heading-team", "Team");
     let (work, repos) = state.with_workspace(|ws| {
-        let mut notices: BTreeMap<_, _> =
-            super::super::plugin_helpers::read_overview(ws)
-                .into_iter()
-                .flat_map(|overview| overview.notice_agents(OwnerId::Personal))
-                .map(|agent| {
-                    (agent.id.scope(), agent.notices.len().to_string())
-                })
-                .collect();
+        let overview = super::super::plugin_helpers::read_overview(ws);
+        let mut notices: BTreeMap<_, _> = overview
+            .into_iter()
+            .flat_map(|overview| overview.notice_agents(OwnerId::Personal))
+            .map(|agent| (agent.id.scope(), agent.notices.len().to_string()))
+            .collect();
+        let work = active_work_runs(ws);
+        let working_owners: BTreeSet<OwnerId> = overview
+            .into_iter()
+            .flat_map(|overview| &overview.agents)
+            .filter(|agent| {
+                matches!(agent.status, heiko_ui_plugin::agents::Status::Working)
+            })
+            .map(|agent| agent.id.scope())
+            .chain(
+                work.iter()
+                    .filter(|r| matches!(r.display, RunDisplay::Working { .. }))
+                    .map(|r| r.run.owner),
+            )
+            .collect();
         for (id, entry) in ws.synced.catalog.team_owners() {
             let key = address_id("nav-owner", id);
+            let icon = if working_owners.contains(&id) {
+                Icon::Spinner
+            } else {
+                Icon::Agent
+            };
             m.link(
                 Team,
                 &key,
                 &entry.name,
-                Icon::Agent,
+                icon,
                 SidebarTarget::Owner(id),
                 notices.remove(&id),
             );
         }
-        let work = active_work_runs(ws);
         let waiting = work
             .iter()
             .filter(|r| r.lane == ActiveLane::NeedsYou)
@@ -1304,5 +1316,179 @@ mod tests {
             vec!["heiko-chatgpt", "heiko-openrouter", "heiko-google"]
         );
         assert_eq!(package_names, vec!["heiko-phones"]);
+    }
+
+    #[test]
+    fn team_sidebar_rows_match_workspace_links_and_spin_when_working() {
+        use heiko_ui_plugin::{
+            PluginValue,
+            agents::{
+                Agent,
+                AgentId,
+                DailyGrant,
+                MessageText,
+                NAME as AGENTS_PLUGIN,
+                Notice,
+                NoticeId,
+                NoticeKind,
+                Overview,
+                Settings,
+                Status,
+            },
+        };
+
+        let ceo_id = AgentId::allocate();
+        let peer_id = AgentId::allocate();
+        let ceo_owner = ceo_id.scope();
+        let peer_owner = peer_id.scope();
+
+        let make_agent =
+            |id: AgentId, name: &str, status: Status, notices| Agent {
+                id,
+                name: name.to_owned(),
+                purpose: "Help".to_owned(),
+                status,
+                triggers: Vec::new(),
+                used_today: 0,
+                grant: DailyGrant {
+                    since: 0,
+                    tokens: 0,
+                },
+                queued: 0,
+                last: None,
+                settings: Settings::default(),
+                chat: None,
+                secrets: BTreeSet::new(),
+                sandbox: None,
+                notices,
+                scheduled: Vec::new(),
+                apps: Vec::new(),
+            };
+
+        let mut state = RuneShellState::default();
+        let mut catalog = Catalog {
+            owners: Some(OwnerCatalog::new([
+                (OwnerId::Personal, "Personal"),
+                (ceo_owner, "CEO"),
+                (peer_owner, "Analyst"),
+            ])),
+            ..Catalog::default()
+        };
+        let idle_overview = Overview {
+            agents: vec![
+                make_agent(ceo_id, "CEO", Status::Waiting, Vec::new()),
+                make_agent(
+                    peer_id,
+                    "Analyst",
+                    Status::Waiting,
+                    vec![Notice {
+                        id: NoticeId::allocate(),
+                        at: 1,
+                        text: MessageText::try_from("Please review").unwrap(),
+                        kind: NoticeKind::Note,
+                    }],
+                ),
+            ],
+            ..Overview::default()
+        };
+        catalog
+            .plugin_data
+            .insert(AGENTS_PLUGIN.into(), PluginValue::typed(idle_overview));
+        state.apply_host_update(
+            &heiko_ui_state::update::HostUpdate::Catalog(Box::new(catalog)),
+            0,
+        );
+        state.select_owner(ceo_owner);
+
+        let idle_sidebar = menu(&state, ceo_owner, false, 0).sidebar(false);
+        let ceo_row = idle_sidebar
+            .rows
+            .iter()
+            .find(|r| r.label == "CEO")
+            .expect("CEO sidebar row");
+        let peer_row = idle_sidebar
+            .rows
+            .iter()
+            .find(|r| r.label == "Analyst")
+            .expect("Analyst sidebar row");
+        let inbox_row = idle_sidebar
+            .rows
+            .iter()
+            .find(|r| r.id == "nav-inbox")
+            .expect("Inbox sidebar row");
+
+        // Team rows use the exact same Link row kind as Workspace rows.
+        assert_eq!(ceo_row.kind, SidebarRowKind::Link { icon: "agent" });
+        assert!(ceo_row.selected);
+        assert_eq!(peer_row.kind, SidebarRowKind::Link { icon: "agent" });
+        assert!(!peer_row.selected);
+        assert_eq!(peer_row.detail.as_deref(), Some("1"));
+        assert!(matches!(inbox_row.kind, SidebarRowKind::Link { .. }));
+
+        // When an agent is working (via Overview Status::Working), its icon
+        // switches to "spinner" and the sidebar revision updates.
+        let mut working_catalog = Catalog {
+            owners: Some(OwnerCatalog::new([
+                (OwnerId::Personal, "Personal"),
+                (ceo_owner, "CEO"),
+                (peer_owner, "Analyst"),
+            ])),
+            ..Catalog::default()
+        };
+        let working_overview = Overview {
+            agents: vec![
+                make_agent(ceo_id, "CEO", Status::Working, Vec::new()),
+                make_agent(peer_id, "Analyst", Status::Waiting, Vec::new()),
+            ],
+            ..Overview::default()
+        };
+        working_catalog
+            .plugin_data
+            .insert(AGENTS_PLUGIN.into(), PluginValue::typed(working_overview));
+        state.apply_host_update(
+            &heiko_ui_state::update::HostUpdate::Catalog(Box::new(
+                working_catalog,
+            )),
+            1,
+        );
+
+        let working_sidebar = menu(&state, ceo_owner, false, 0).sidebar(false);
+        assert_ne!(
+            idle_sidebar.revision, working_sidebar.revision,
+            "sidebar revision must change when an agent starts working"
+        );
+        let ceo_working = working_sidebar
+            .rows
+            .iter()
+            .find(|r| r.label == "CEO")
+            .expect("CEO sidebar row");
+        let peer_idle = working_sidebar
+            .rows
+            .iter()
+            .find(|r| r.label == "Analyst")
+            .expect("Analyst sidebar row");
+        assert_eq!(ceo_working.kind, SidebarRowKind::Link { icon: "spinner" });
+        assert_eq!(peer_idle.kind, SidebarRowKind::Link { icon: "agent" });
+
+        // A live running session owned by an agent also triggers the spinner.
+        let mut run = RunView::new(
+            RunId("peer-live".into()),
+            "Check metrics",
+            "coder",
+            "m",
+        )
+        .in_owner(peer_owner, "Analyst");
+        run.status = RunStatus::Running;
+        state.apply_host_update(
+            &heiko_ui_state::update::HostUpdate::History(vec![run]),
+            2,
+        );
+        let live_sidebar = menu(&state, ceo_owner, false, 0).sidebar(false);
+        let peer_working = live_sidebar
+            .rows
+            .iter()
+            .find(|r| r.label == "Analyst")
+            .expect("Analyst sidebar row");
+        assert_eq!(peer_working.kind, SidebarRowKind::Link { icon: "spinner" });
     }
 }

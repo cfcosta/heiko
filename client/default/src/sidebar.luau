@@ -6,7 +6,7 @@ local kit = require("./ui-kit")
 
 type Row = {
 	id: string, label: string, selected: boolean, detail: string?,
-	kind: { kind: "heading" } | { kind: "owner" } | { kind: "link", icon: string } | { kind: "run", status: kit.RunWord },
+	kind: { kind: "heading" } | { kind: "link", icon: string } | { kind: "run", status: kit.RunWord },
 }
 
 export type View = {
@@ -36,24 +36,22 @@ local function row_piece(entry: Row, key_prefix: string?, compact: boolean?): he
 		grow = true,
 	}
 	local trailing_detail = kit.non_empty(entry.detail)
-	if kind.kind == "owner" then
-        style.mark=avatar(entry.label,entry.selected)
-    elseif kind.kind == "run" then
+	if kind.kind == "run" then
 		style.mark = kind.status
 		trailing_detail = nil
 	else
-        style.icon = kind.icon
-        if trailing_detail and (entry.id == "nav-new-run" or entry.id == "btn-search") then
-            if not compact then
-                local keys = string.gsub(trailing_detail, "%+", " ")
-                style.kbd = string.lower(keys)
-            end
-            trailing_detail = nil
-        elseif trailing_detail and entry.id == "nav-inbox" then
-            style.badge = trailing_detail
-            trailing_detail = nil
-        end
-    end
+		style.icon = kind.icon
+		if trailing_detail and (entry.id == "nav-new-run" or entry.id == "btn-search") then
+			if not compact then
+				local keys = string.gsub(trailing_detail, "%+", " ")
+				style.kbd = string.lower(keys)
+			end
+			trailing_detail = nil
+		elseif trailing_detail and (entry.id == "nav-inbox" or string.sub(entry.id, 1, 10) == "nav-owner-") then
+			style.badge = trailing_detail
+			trailing_detail = nil
+		end
+	end
 	local open_key = if key_prefix then key_prefix .. "-" .. entry.id else "open"
 	local open = ui.style(ui.button(entry.label, {kind = "sidebar_open", row = entry.id}, open_key), style)
 	local pieces: {heiko.Piece} = {open}

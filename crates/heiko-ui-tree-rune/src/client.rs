@@ -493,13 +493,15 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     if let Some(glyph) =
                         style.icon.as_deref().and_then(named_icon)
                     {
-                        r = r.child(kit_icon(
+                        r = r.child(draw_icon(
                             glyph,
                             IconSize::BASE,
                             tint(to_rune_color(palette.text_soft))
                                 .unwrap_or_else(|| {
                                     to_rune_color(palette.text_soft)
                                 }),
+                            palette,
+                            false,
                         ));
                     }
                     view = r.child(view);
@@ -1057,7 +1059,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         } else {
                             IconSize::BASE
                         };
-                        kit_icon(glyph, icon_sz, icon_ink)
+                        draw_icon(glyph, icon_sz, icon_ink, palette, is_primary)
                     });
                 let trailing_badge = style
                     .badge
@@ -1877,6 +1879,25 @@ fn named_icon(name: &str) -> Option<Icon> {
         "issues" => Some(Icon::Text),
         "ask" => Some(Icon::Question),
         _ => Icon::named(name),
+    }
+}
+
+fn draw_icon(
+    glyph: Icon,
+    size: IconSize,
+    color: rune::Color,
+    palette: &Palette,
+    is_primary: bool,
+) -> El {
+    if glyph == Icon::Spinner {
+        let spinner_color = if is_primary {
+            color
+        } else {
+            to_rune_color(palette.green)
+        };
+        pieces::working_spinner(size.0, spinner_color)
+    } else {
+        kit_icon(glyph, size, color)
     }
 }
 
@@ -3125,6 +3146,119 @@ mod tests {
         assert!(
             has_green,
             "done (State::Met) mark should render with green fill"
+        );
+    }
+
+    #[test]
+    fn client_spinner_icon_animates_and_matches_agent_icon_button_height() {
+        struct RailState {
+            registry: Registry<Target>,
+            mount: MountId,
+            bindings: BTreeMap<BindingRef, LocalControl>,
+            plan: Plan,
+        }
+
+        fn rail_view(state: &RailState, cx: &mut Cx<RailState>) -> El {
+            test_draw(
+                &state.registry,
+                state.mount,
+                &state.bindings,
+                Rc::new(|_: &mut RailState, _, _| {}),
+                cx.window_size().0,
+            )
+            .render(&state.plan)
+            .unwrap()
+            .view
+        }
+
+        let build_state = |icon: &str| {
+            let mut registry = Registry::default();
+            let mount = registry.mount(owner("rail")).unwrap();
+            let key = LocalControl {
+                key: NodeKey("open".to_owned()),
+                entity: Some(RecordId::new("agent-1")),
+            };
+            registry
+                .paint(
+                    mount,
+                    [(
+                        key.clone(),
+                        Target {
+                            id: "a",
+                            revision: "1",
+                        },
+                    )],
+                )
+                .unwrap();
+            let bindings = BTreeMap::from([(BindingRef(1), key)]);
+            let plan = Plan::new(
+                Node::Split {
+                    width: 220,
+                    side: SplitSide::Left,
+                    rail: Box::new(Node::Row {
+                        key: Some(NodeKey("row".to_owned())),
+                        children: vec![Node::Styled {
+                            style: Style {
+                                icon: Some(icon.to_owned()),
+                                grow: Some(true),
+                                selected: Some(true),
+                                ..Default::default()
+                            },
+                            content: Box::new(Node::Button {
+                                key: NodeKey("open".to_owned()),
+                                label: "CEO".to_owned(),
+                                binding: BindingRef(1),
+                            }),
+                        }],
+                    }),
+                    content: Box::new(Node::Text {
+                        key: None,
+                        text: "Main".to_owned(),
+                    }),
+                },
+                Limits::default(),
+            )
+            .unwrap();
+            RailState {
+                registry,
+                mount,
+                bindings,
+                plan,
+            }
+        };
+
+        let run_frame = |icon: &'static str| {
+            let mut runtime = Runtime::new(
+                build_state(icon),
+                rail_view,
+                (960.0, 400.0),
+                Env::new(true, 1.0),
+            );
+            heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
+            let wants_next = runtime.frame(0.0);
+            let btn_h = runtime
+                .elements()
+                .iter()
+                .find(|el| el.label.as_deref() == Some("CEO"))
+                .expect("CEO button")
+                .rect[3];
+            (wants_next, btn_h)
+        };
+
+        let (idle_animates, idle_h) = run_frame("agent");
+        let (working_animates, working_h) = run_frame("spinner");
+
+        assert!(
+            !idle_animates,
+            "static agent icon should not request frames"
+        );
+        assert!(
+            working_animates,
+            "spinner icon must render animated working_spinner requesting frames"
+        );
+        assert_eq!(
+            idle_h, working_h,
+            "spinner and agent icon must produce identical sidebar row heights"
         );
     }
 
