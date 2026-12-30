@@ -39,7 +39,84 @@ use crate::{
 
 pub(crate) const PLUGIN_ROWS: &str = "native/inbox-plugin-rows";
 pub(crate) const BODY: &str = "native/inbox-preview-body";
+pub(crate) const TEAM_CHAT_BODY: &str = "native/team-chat-body";
 pub(crate) const FETCH_PREFIX: &str = "heiko-inbox-preview/";
+
+/// Backing slot for the desktop `Chat with <agent>` right rail so it renders
+/// the real transcript (Markdown prose, Spine tool/codemode cards, notices,
+/// and live streaming updates) instead of plain text excerpts.
+#[derive(PartialEq)]
+pub(crate) struct TeamChatTranscript {
+    run_id: heiko_agent::tool::RunId,
+    agent_name: String,
+}
+
+impl TeamChatTranscript {
+    pub(crate) fn capture(
+        state: &RuneShellState,
+        run_id: &heiko_agent::tool::RunId,
+        agent_name: &str,
+    ) -> Option<Self> {
+        let has_content = state.with_workspace(|ws| {
+            let run = ws.owned_run(run_id)?;
+            if ws.synced.is_closed(run_id) || run.ending.is_some() {
+                return None;
+            }
+            let visible = run.items.iter().any(is_team_chat_item);
+            (visible || run.status.is_live()).then_some(())
+        });
+        has_content.map(|()| Self {
+            run_id: run_id.clone(),
+            agent_name: agent_name.to_owned(),
+        })
+    }
+
+    pub(crate) fn draw(
+        &self,
+        state: &RuneShellState,
+        frame: &ContentFrame<'_>,
+    ) -> Option<El> {
+        let t = frame.theme;
+        state.with_workspace(|ws| {
+            let run = ws.owned_run(&self.run_id)?;
+            if ws.synced.is_closed(&self.run_id) || run.ending.is_some() {
+                return None;
+            }
+            let mut body = col()
+                .key("team-chat-transcript")
+                .w_full()
+                .min_w(0.0)
+                .gap(sp(2.0))
+                .children(run.items.iter().enumerate().filter_map(
+                    |(idx, item)| render_run_item(idx, item, true, false, t),
+                ));
+            if run.status.is_live() {
+                body = body.child(
+                    text(format!("{} is working…", self.agent_name))
+                        .font(text_style(Type::CAPTION))
+                        .color(t.accent)
+                        .wrap(),
+                );
+            }
+            Some(body)
+        })
+    }
+}
+
+fn is_team_chat_item(item: &Item) -> bool {
+    match item {
+        Item::User(body) | Item::Text(body) => !body.trim().is_empty(),
+        Item::Plugin(note) => !note.text.trim().is_empty(),
+        Item::Tool(_) | Item::Events(_) | Item::Retry { .. } => true,
+        Item::Stop { stop, .. } => format_stop_notice(stop).is_some(),
+        Item::Heiko(_)
+        | Item::Pictures(_)
+        | Item::Thinking { .. }
+        | Item::Anchor { .. }
+        | Item::Rewrite { .. }
+        | Item::TurnEnd { .. } => false,
+    }
+}
 
 impl PluginRows {
     pub(crate) fn draw_plugins(&self, installation: u64, theme: &Theme) -> El {
@@ -235,7 +312,7 @@ impl InboxPreview {
             };
             detail.children(run.items.iter().enumerate().filter_map(
                 |(idx, item)| {
-                    render_run_item(idx, item, frame.layout.is_phone(), t)
+                    render_run_item(idx, item, frame.layout.is_phone(), true, t)
                 },
             ))
         });
@@ -262,6 +339,7 @@ fn render_run_item(
     idx: usize,
     item: &Item,
     is_phone: bool,
+    include_heiko: bool,
     t: &Theme,
 ) -> Option<El> {
     match item {
@@ -276,9 +354,10 @@ fn render_run_item(
         Item::User(body) => {
             Some(transcript_user_row().child(pieces::you_message("C", body, t)))
         }
-        Item::Heiko(body) | Item::Text(body) => {
-            Some(render_assistant_body(body, is_phone, t))
+        Item::Heiko(body) => {
+            include_heiko.then(|| render_assistant_body(body, is_phone, t))
         }
+        Item::Text(body) => Some(render_assistant_body(body, is_phone, t)),
         Item::Plugin(note) => {
             Some(render_assistant_body(&note.text, is_phone, t))
         }
@@ -464,4 +543,101 @@ fn render_tool_card(card: &ToolCard, is_phone: bool, t: &Theme) -> El {
         .min_w(0.0)
         .child(pieces::feed_line(true, t))
         .child(row_el)
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_agent::{event::StopReason, tool::RunId};
+    use heiko_ui_state::{
+        update::HostUpdate,
+        view::{Item, RunStatus, RunView, ToolCard, ToolState},
+    };
+
+    use super::*;
+
+    fn tool_item() -> Item {
+        Item::Tool(Box::new(ToolCard {
+            call_id: "c1".into(),
+            tool: "codemode".into(),
+            summary: "99 lines".into(),
+            state: ToolState::Done {
+                summary: Some("ok".into()),
+            },
+            data: Default::default(),
+            dropped: None,
+            cut: None,
+            size: 0,
+            anchors: Vec::new(),
+        }))
+    }
+
+    #[test]
+    fn team_chat_transcript_mounts_for_tool_or_text_but_not_private_heiko_only()
+    {
+        let mut state = RuneShellState::default();
+        let id = RunId("milo-chat".into());
+
+        // Only a private Heiko item in a finished run must not mount the chat body.
+        let mut private_only =
+            RunView::new(id.clone(), "Chat", "coder", "gpt-5");
+        private_only.status = RunStatus::Finished(StopReason::Stop);
+        private_only.items = vec![Item::Heiko("internal".into())];
+        state.apply_host_update(&HostUpdate::Run(Box::new(private_only)), 1);
+        assert!(TeamChatTranscript::capture(&state, &id, "Milo").is_none());
+
+        // Adding a tool call mounts the native transcript even without text.
+        let mut with_tool = RunView::new(id.clone(), "Chat", "coder", "gpt-5");
+        with_tool.status = RunStatus::Finished(StopReason::Stop);
+        with_tool.items = vec![Item::Heiko("internal".into()), tool_item()];
+        state.apply_host_update(&HostUpdate::Run(Box::new(with_tool)), 2);
+        assert!(TeamChatTranscript::capture(&state, &id, "Milo").is_some());
+    }
+
+    #[hegel::test(test_cases = 80)]
+    fn team_chat_visibility_matches_visible_items_or_live_status(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let live = tc.draw(gs::booleans());
+        let kinds = tc.draw(
+            gs::vecs(gs::integers::<u8>().max_value(4))
+                .min_size(0)
+                .max_size(6),
+        );
+        let mut items = Vec::new();
+        let mut expected_visible = live;
+        for kind in kinds {
+            match kind {
+                0 => items.push(Item::Heiko("private".into())),
+                1 => items.push(Item::User("   ".into())),
+                2 => {
+                    items.push(Item::User("hello".into()));
+                    expected_visible = true;
+                }
+                3 => {
+                    items.push(Item::Text("**bold**".into()));
+                    expected_visible = true;
+                }
+                _ => {
+                    items.push(tool_item());
+                    expected_visible = true;
+                }
+            }
+        }
+        let mut state = RuneShellState::default();
+        let id = RunId("agent-chat".into());
+        let mut run = RunView::new(id.clone(), "Chat", "coder", "gpt-5");
+        run.status = if live {
+            RunStatus::Running
+        } else {
+            RunStatus::Finished(StopReason::Stop)
+        };
+        run.items = items;
+        state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
+        assert_eq!(
+            TeamChatTranscript::capture(&state, &id, "Milo").is_some(),
+            expected_visible
+        );
+    }
 }

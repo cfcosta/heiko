@@ -615,13 +615,26 @@ t.screen("client_agent_apps renders markdown in agent chat and hides it from des
 	chat.status = { Finished = "Stop" }
 	chat.items = {
 		{ User = "help me plan a trip to greece from GRU in march" },
+		{ Heiko = "Private event" },
+		{ Tool = {
+			call_id = "call-1",
+			tool = "codemode",
+			summary = "99 lines",
+			state = { Done = { summary = "ok" } },
+			data = { args = {}, updates = { "ran" } },
+			size = 0,
+		} },
 		{ Text = "Built and published **Greece from GRU · March** in your workspace." },
 		{ TurnEnd = { turn = 1 } },
 	}
 	app:host_update({ Run = chat })
 	app:click("Milo")
 	ui.assert_default_root(app)
-	-- Markdown in the right-hand Chat with Milo pane is formatted, not raw `**`.
+	-- Right-hand Chat with Milo renders the real native transcript: formatted Markdown,
+	-- Spine tool cards, and no leaked private Heiko events.
+	t.equal(ui.has_text(app, "codemode"), true)
+	t.equal(ui.has_text(app, "99 lines"), true)
+	t.equal(ui.has_text(app, "Private event"), false)
 	t.equal(ui.has_text(app, "Built and published Greece from GRU · March in your workspace."), true)
 	t.equal(ui.has_text(app, "**Greece from GRU · March**"), false)
 	-- Because Chat with Milo is visible on desktop, the same chat is not duplicated in Inbox.

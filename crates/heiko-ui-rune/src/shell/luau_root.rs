@@ -362,6 +362,7 @@ struct Input {
     composer: Option<crate::composer::Slot>,
     inbox_slot: Option<inbox::PluginRows>,
     inbox_preview_slot: Option<inbox::InboxPreview>,
+    team_chat_slot: Option<native_slots::inbox::TeamChatTranscript>,
     inspector_slot: Option<native_slots::inspector::Inspector>,
     phones_pairing_slot: Option<native_slots::phones_management::PairingSlot>,
     transcript: Option<ui_state::run::transcript::Native>,
@@ -460,7 +461,7 @@ impl Input {
         // person is already reading that agent's persistent chat there. Mark
         // its replies seen and exclude it from Inbox so the same conversation
         // is not duplicated side-by-side.
-        let visible_team_chat = (!compact && viewport.0 >= 1120.0)
+        let visible_team_view = (!compact && viewport.0 >= 1120.0)
             .then(|| client_surfaces.views.get("agent_team"))
             .flatten()
             .filter(|view| {
@@ -471,8 +472,21 @@ impl Input {
                         .get("first_request")
                         .and_then(serde_json::Value::as_bool)
                         != Some(true)
-            })
+            });
+        let visible_team_chat = visible_team_view
             .and_then(|_| inbox::mark_active_agent_chat_seen(state));
+        let team_chat_slot =
+            visible_team_chat.as_ref().and_then(|chat_run_id| {
+                let name = visible_team_view
+                    .and_then(|v| v.get("name"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("Agent");
+                native_slots::inbox::TeamChatTranscript::capture(
+                    state,
+                    chat_run_id,
+                    name,
+                )
+            });
         let ui_state::Captured {
             snapshot: mut ui_state,
             inspector_slot,
@@ -540,6 +554,7 @@ impl Input {
             ),
             inbox_slot,
             inbox_preview_slot,
+            team_chat_slot,
             inspector_slot,
             phones_pairing_slot,
             transcript,
@@ -597,6 +612,10 @@ impl Input {
                 native_slots::plugin_details::PLUGIN_DETAILS_SETTINGS_SLOT,
             ),
             (self.inbox_preview_slot.is_some(), native_slots::inbox::BODY),
+            (
+                self.team_chat_slot.is_some(),
+                native_slots::inbox::TEAM_CHAT_BODY,
+            ),
             (self.inbox_slot.is_some(), native_slots::inbox::PLUGIN_ROWS),
             (self.composer.is_some(), crate::composer::SLOT),
             (
@@ -1308,6 +1327,7 @@ impl Live {
                 native_slots::phones_management::PAIRING_SLOT => phones_pairing_slot.draw(state, child_frame),
                 native_slots::plugin_details::PLUGIN_DETAILS_SETTINGS_SLOT => plugin_details_settings.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::PluginDetailsSettings)?),
                 native_slots::inbox::BODY => inbox_preview_slot.draw_body(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::InboxPreview)),
+                native_slots::inbox::TEAM_CHAT_BODY => team_chat_slot.draw(state, child_frame),
                 native_slots::settings::SLOT => settings_slot.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::Settings)?),
             ),
         }

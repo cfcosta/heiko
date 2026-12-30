@@ -229,24 +229,31 @@ local function wrap(
         table.insert(rows, 1, header)
         header = kit.stack(rows, "small")
     end
-    local lines: { heiko.Piece } = {}
-    local recent = view.recent
-    if recent and #recent.messages > 0 then
-        for _, line in recent.messages do
-            local person = line.from == "person"
-            local message = {
-                kit.caption(if person then "You" else view.name, if person then "neutral" else "info"),
-                if person then kit.body(line.text) else ui.prose(line.text),
-            }
-            table.insert(lines, if person then kit.card(message, "small") else kit.stack(message, "small"))
-        end
+    local native_chat = children["native/team-chat-body"]
+    local body: heiko.Piece
+    if native_chat then
+        body = native_chat
     else
-        table.insert(lines, kit.body(view.purpose))
+        local lines: { heiko.Piece } = {}
+        local recent = view.recent
+        if recent and #recent.messages > 0 then
+            for _, line in recent.messages do
+                local person = line.from == "person"
+                local message = {
+                    kit.caption(if person then "You" else view.name, if person then "neutral" else "info"),
+                    if person then kit.body(line.text) else ui.prose(line.text),
+                }
+                table.insert(lines, if person then kit.card(message, "small") else kit.stack(message, "small"))
+            end
+        else
+            table.insert(lines, kit.body(view.purpose))
+        end
+        if recent and recent.running then
+            table.insert(lines, kit.caption(view.name .. " is working…", "info"))
+        end
+        body = kit.stack(lines, "large")
     end
-    if recent and recent.running then
-        table.insert(lines, kit.caption(view.name .. " is working…", "info"))
-    end
-    local panel = ui.with_footer(ui.with_header(header, kit.stack(lines, "large")), composer(view, children))
+    local panel = ui.with_footer(ui.with_header(header, body), composer(view, children))
     return ui.split(panel, content, size, "right")
 end
 
