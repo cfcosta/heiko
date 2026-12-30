@@ -864,3 +864,144 @@ fn pressing_enter_in_run_composer_submits_message() {
     );
     assert!(runner.state().composer_text().is_empty());
 }
+
+#[test]
+fn event_cards_show_actual_event_descriptions_in_transcript_inspector_and_inbox()
+{
+    use heiko_ai::message::{EventCard, EventKind, EventPreview};
+    use heiko_ui_state::view::Item;
+
+    let single = Item::Events(Box::new(EventCard {
+        span: "13:05:31".into(),
+        events: vec![EventPreview {
+            kind: EventKind::Message,
+            trigger: "message".into(),
+            id: "msg-1".into(),
+            time: "13:05:31".into(),
+        }],
+        omitted: 0,
+    }));
+    let multi = Item::Events(Box::new(EventCard {
+        span: "14:00:00–14:01:00".into(),
+        events: vec![
+            EventPreview {
+                kind: EventKind::Schedule,
+                trigger: "morning".into(),
+                id: "sch-1".into(),
+                time: "14:00:00".into(),
+            },
+            EventPreview {
+                kind: EventKind::Command,
+                trigger: "triage".into(),
+                id: "cmd-1".into(),
+                time: "14:01:00".into(),
+            },
+        ],
+        omitted: 2,
+    }));
+
+    // 1. Run transcript + inspector events drawer
+    let mut state = seeded_run_state(1280., 800., false);
+    let run_id = RunId("run-b".into());
+    state.update_workspace(|ws| {
+        let run = ws.synced.runs.iter_mut().find(|r| r.id == run_id).unwrap();
+        run.items = vec![single.clone(), multi.clone()];
+        ((), vec![])
+    });
+    state.navigate_workspace(Route::Run(run_id.clone()));
+    state.inspector_open = true;
+    state.inspector_events_open = true;
+
+    let mut roots = Roots::default();
+    let installed = register_default_root(&mut roots);
+    let mut runner = RuneScreenRunner::with_root(
+        state,
+        (1280., 800.),
+        &roots,
+        &Choice::Installed(installed.clone()),
+    )
+    .unwrap();
+    runner.settle();
+
+    assert!(
+        has_text(&runner, "Message from a teammate"),
+        "single-event card must show the event description"
+    );
+    assert!(
+        !has_text(&runner, "1 event"),
+        "single-event card must not render generic '1 event'"
+    );
+    assert!(
+        has_text(&runner, "4 events"),
+        "multi-event card must show total event count"
+    );
+    assert!(
+        has_text(&runner, "Scheduled check · morning"),
+        "multi-event card must list first event summary"
+    );
+    assert!(
+        has_text(&runner, "Command · triage"),
+        "multi-event card must list second event summary"
+    );
+    assert!(
+        has_text(&runner, "+ 2 more"),
+        "multi-event card must show '+ N more' for omitted events"
+    );
+
+    // 2. Native inbox preview transcript (same renderer as TeamChatTranscript)
+    let mut inbox_state = seeded_run_state(1280., 800., false);
+    let waiting_id = RunId("run-a".into());
+    inbox_state.update_workspace(|ws| {
+        let run = ws
+            .synced
+            .runs
+            .iter_mut()
+            .find(|r| r.id == waiting_id)
+            .unwrap();
+        run.status = RunStatus::Finished(heiko_agent::event::StopReason::Stop);
+        run.items = vec![single, multi];
+        ((), vec![])
+    });
+    inbox_state.navigate_workspace(Route::Inbox {
+        done: true,
+        item: Some(heiko_ui_state::route::InboxSelection::run(&*waiting_id.0)),
+    });
+
+    let mut inbox_runner = RuneScreenRunner::with_root(
+        inbox_state,
+        (1280., 800.),
+        &roots,
+        &Choice::Installed(installed),
+    )
+    .unwrap();
+    inbox_runner.settle();
+
+    assert!(
+        has_text(&inbox_runner, "Message from a teammate"),
+        "native inbox/team-chat single-event row must show the event summary"
+    );
+    assert!(
+        has_text(&inbox_runner, "13:05:31"),
+        "native inbox/team-chat single-event row must keep the timestamp"
+    );
+    assert!(
+        !has_text(&inbox_runner, "1 event"),
+        "native inbox/team-chat single-event row must not render generic '1 event'"
+    );
+    assert!(
+        has_text(&inbox_runner, "4 events"),
+        "native inbox/team-chat multi-event row must show total event count"
+    );
+    assert!(
+        has_text(&inbox_runner, "Scheduled check · morning"),
+        "native inbox/team-chat multi-event row must list first event summary"
+    );
+    assert!(
+        has_text(&inbox_runner, "Command · triage"),
+        "native inbox/team-chat multi-event row must list second event summary"
+    );
+    assert!(
+        has_text(&inbox_runner, "+ 2 more"),
+        "native inbox/team-chat multi-event row must show '+ N more' for omitted events"
+    );
+}

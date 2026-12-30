@@ -106,17 +106,26 @@ local function render_banner(data: Panel, window: heiko.Window, _nav: heiko.Navi
 end
 
 local function render_event_card(card: EventCard): heiko.Piece
+	local span = kit.non_empty(card.span)
 	if #card.events == 1 and card.omitted == 0 then
-		return kit.row({ kit.caption(card.events[1], "info"), kit.caption(card.span) }, "small")
+		local parts: { heiko.Piece } = { kit.caption(card.events[1], "info") }
+		if span then
+			table.insert(parts, kit.caption(span))
+		end
+		return kit.row(parts, "small")
+	end
+	local header: { heiko.Piece } = { kit.body(events_count_label(#card.events + card.omitted)) }
+	if span then
+		table.insert(header, kit.caption(span))
 	end
 	local items: { heiko.Piece } = {
-		kit.row({ kit.body(events_count_label(#card.events + card.omitted)), kit.caption(card.span) }, "small"),
+		kit.row(header, "small"),
 	}
 	for _, label in card.events do
 		table.insert(items, kit.caption(label, "info"))
 	end
 	if card.omitted > 0 then
-		table.insert(items, kit.caption(string.format("%d more", card.omitted)))
+		table.insert(items, kit.caption(string.format("+ %d more", card.omitted)))
 	end
 	return kit.stack(items, "small")
 end

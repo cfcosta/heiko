@@ -30,7 +30,13 @@ use super::{
 };
 use crate::{
     RuneShellState,
-    format::{format_retry_label, format_stop_notice, format_tokens},
+    format::{
+        format_event_card_summary,
+        format_event_preview,
+        format_retry_label,
+        format_stop_notice,
+        format_tokens,
+    },
     shell::luau_root::{
         MAX_LABEL_BYTES,
         canonical_digest as digest,
@@ -266,25 +272,7 @@ fn project_item(
                 .iter()
                 .take(events_per_batch)
                 .map(|event| {
-                    use heiko_ai::message::EventKind;
-                    let label = match event.kind {
-                        EventKind::Schedule => "Scheduled check",
-                        EventKind::Command => "Command",
-                        EventKind::Poll => "Update",
-                        EventKind::Mcp => "Connected tool",
-                        EventKind::Scheduled => "Reminder",
-                        EventKind::Answer => return "Your reply".to_owned(),
-                        EventKind::Change => {
-                            return "Change finished".to_owned();
-                        }
-                        EventKind::Message => {
-                            return "Message from a teammate".to_owned();
-                        }
-                    };
-                    capped(
-                        &format!("{label} · {}", event.trigger),
-                        MAX_LABEL_BYTES,
-                    )
+                    capped(&format_event_preview(event), MAX_LABEL_BYTES)
                 })
                 .collect::<Vec<_>>();
             TranscriptPageItem::Events {
@@ -516,10 +504,7 @@ fn capture_inspector(
                     .map(|(index, item)| {
                         let summary = match item {
                             Item::Events(card) => {
-                                heiko_ui_data::format::counted(
-                                    card.count(),
-                                    "event",
-                                )
+                                format_event_card_summary(card)
                             }
                             Item::User(text) => format!("User: {text}"),
                             Item::Text(text) => format!("Assistant: {text}"),

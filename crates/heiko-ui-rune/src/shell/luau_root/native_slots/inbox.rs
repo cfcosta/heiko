@@ -37,7 +37,12 @@ use serde_json::{Value, json};
 
 use crate::{
     RuneShellState,
-    format::{format_retry_label, format_stop_notice},
+    format::{
+        format_event_card_headline,
+        format_event_preview,
+        format_retry_label,
+        format_stop_notice,
+    },
     machines::ComposerPopover,
     shell::luau_root::{
         ContentFrame,
@@ -903,14 +908,7 @@ fn render_run_item(
     t: &Theme,
 ) -> Option<El> {
     match item {
-        Item::Events(card) => Some(render_transcript_notice(
-            &format!("delivery-{idx}"),
-            &heiko_ui_data::format::counted(card.count(), "event"),
-            Some(&card.span),
-            false,
-            is_phone,
-            t,
-        )),
+        Item::Events(card) => Some(render_event_card(idx, card, is_phone, t)),
         Item::User(body) => {
             Some(transcript_user_row().child(pieces::you_message("C", body, t)))
         }
@@ -974,6 +972,61 @@ fn render_assistant_body(body: &str, is_phone: bool, t: &Theme) -> El {
             is_phone,
             t,
         ))
+}
+
+const MAX_VISIBLE_EVENTS: usize = 6;
+
+fn render_event_card(
+    idx: usize,
+    card: &heiko_ai::message::EventCard,
+    is_phone: bool,
+    t: &Theme,
+) -> El {
+    let headline = format_event_card_headline(card);
+    let glyph = pieces::feed_icon(Icon::Stop, t);
+    let says = text(headline)
+        .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
+        .color(t.text)
+        .wrap_anywhere()
+        .shrink();
+    let span = (!card.span.trim().is_empty()).then(|| {
+        text(card.span.trim())
+            .font(text_style(Type::CAPTION))
+            .color(t.dim)
+            .shrink()
+    });
+    let mut out = col()
+        .key(format!("delivery-{idx}"))
+        .w_full()
+        .min_w(0.0)
+        .child(pieces::feed_line(true, t))
+        .child(pieces::feed_row_of(glyph, says, span, t));
+    let is_single = card.events.len() == 1 && card.omitted == 0;
+    if !is_single && !card.events.is_empty() {
+        let shown = card.events.len().min(MAX_VISIBLE_EVENTS);
+        let mut list = col().w_full().min_w(0.0).gap(sp(0.5));
+        for event in &card.events[..shown] {
+            list = list.child(
+                text(format_event_preview(event))
+                    .font(text_style(Type::CAPTION))
+                    .color(t.text_soft)
+                    .wrap_anywhere()
+                    .selectable(true)
+                    .shrink(),
+            );
+        }
+        let remaining = card.count().saturating_sub(shown);
+        if remaining > 0 {
+            list = list.child(
+                text(format!("+ {remaining} more"))
+                    .font(text_style(Type::CAPTION))
+                    .color(t.dim)
+                    .shrink(),
+            );
+        }
+        out = out.child(pieces::feed_said(list, is_phone, t));
+    }
+    out
 }
 
 fn render_transcript_notice(
