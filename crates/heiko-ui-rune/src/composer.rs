@@ -974,6 +974,17 @@ fn draw_composer(
     container.child(shell)
 }
 
+fn run_composer_placeholder(
+    live: bool,
+    answer_placeholder: Option<&str>,
+) -> &str {
+    answer_placeholder.unwrap_or(if live {
+        "Steer the run"
+    } else {
+        "Reply…"
+    })
+}
+
 fn run_footer(
     s: &RuneShellState,
     at_run: &AtRun,
@@ -994,8 +1005,10 @@ fn run_footer(
     let composer_inner = if !replaced.is_empty() {
         col().w_full().min_w(0.0).gap(sp(2.0)).children(replaced)
     } else {
-        let placeholder =
-            answer_placeholder.as_deref().unwrap_or("Steer the run");
+        let placeholder = run_composer_placeholder(
+            at_run.run.live,
+            answer_placeholder.as_deref(),
+        );
         draw_composer(s, layout, t, Composer::Chat(placeholder), editor)
     };
 
@@ -1013,4 +1026,19 @@ fn run_footer(
         .px(pad_x)
         .pb(sp(4.0))
         .child(composer_stack)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::run_composer_placeholder;
+
+    #[test]
+    fn run_composer_placeholder_uses_steer_only_while_live() {
+        assert_eq!(run_composer_placeholder(true, None), "Steer the run");
+        assert_eq!(run_composer_placeholder(false, None), "Reply…");
+        assert_eq!(
+            run_composer_placeholder(false, Some("Answer the prompt")),
+            "Answer the prompt"
+        );
+    }
 }

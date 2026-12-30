@@ -62,14 +62,17 @@ local function detail_body(
 	local chrome = window.state.run_chrome
 
 	if details ~= nil then
+		local has_checkout = type(details.checkout) == "string" and #details.checkout > 0
 		local status_style: heiko.Style = { text = "body", mark = details.status }
 		local meta_items: { heiko.Piece } = {
 			meta_row("Status", ui.style(ui.text(kit.run_label(details.status)), status_style)),
 			meta_row("Turn", kit.body(tostring(details.turns))),
 			meta_row("Model", ui.badge(details.model)),
 			meta_row("Reasoning", ui.badge(details.mode or "—")),
-			meta_row("Agent", kit.body(details.agent)),
 		}
+		if type(details.agent) == "string" and #details.agent > 0 and (has_checkout or details.agent ~= "coder") then
+			table.insert(meta_items, meta_row("Agent", kit.body(details.agent)))
+		end
 		if type(details.started) == "string" and #details.started > 0 then
 			table.insert(
 				meta_items,
@@ -84,11 +87,13 @@ local function detail_body(
 		end
 		table.insert(sections, kit.stack(meta_items, "normal"))
 
-		local repo_items: { heiko.Piece } = {
-			meta_row("Checkout", if details.checkout then kit.body(details.checkout) else kit.caption("Private directory")),
-		}
+		local repo_items: { heiko.Piece } = {}
+		if has_checkout then
+			table.insert(repo_items, meta_row("Checkout", kit.body(details.checkout)))
+		end
 		if
-			chrome ~= nil
+			has_checkout
+			and chrome ~= nil
 			and chrome.kind == "ready"
 			and type(chrome.branch) == "string"
 			and #chrome.branch > 0
@@ -97,7 +102,9 @@ local function detail_body(
 		then
 			table.insert(repo_items, meta_row("Branch", ui.badge(chrome.branch)))
 		end
-		table.insert(sections, kit.stack(repo_items, "small"))
+		if #repo_items > 0 then
+			table.insert(sections, kit.stack(repo_items, "small"))
+		end
 
 		local context_style: heiko.Style = { text = "body" }
 		if parse_tokens(details.tokens) > 0 then
@@ -133,24 +140,6 @@ local function detail_body(
 
 	local content = kit.stack(sections, "large")
 
-	local details_action: any = if insp.placement == "drawer"
-		then { kind = "dismiss_overlay", id = DRAWER }
-		else { kind = "inspector_toggle" }
-	local details_row = ui.style(
-		ui.row({
-			ui.style(
-				ui.button("Details", details_action, "inspector-footer-details"),
-				{
-					variant = "ghost",
-					grow = true,
-					accessible_name = "Hide details",
-				}
-			),
-			ui.style(ui.text(""), { text = "caption", icon = "chevron" }),
-		}),
-		{ align = "center", spacing = "small" }
-	)
-
 	local events_chevron = if insp.events_open then "down" else "chevron"
 	local events_row = ui.style(
 		ui.row({
@@ -174,8 +163,6 @@ local function detail_body(
 	)
 
 	local footer_items: { heiko.Piece } = {
-		details_row,
-		ui.rule(),
 		events_row,
 	}
 	if insp.events_open then
@@ -201,53 +188,17 @@ local function render_panel(
 		return kit.caption("Details")
 	end
 
-	local header: heiko.Piece? = nil
-	if insp.placement == "drawer" then
-		local drawer_row = ui.style(
-			ui.row({
-				kit.heading("Details"),
-				ui.style(
-					ui.button("Close", ({ kind = "dismiss_overlay", id = DRAWER } :: any), "inspector-close-btn"),
-					{ variant = "ghost" }
-				),
-			}),
-			{ justify = "between", align = "center", spacing = "small" }
-		)
-		if #insp.tabs > 0 then
-			local tab_buttons: { heiko.Piece } = {
-				ui.style(
-					ui.button(
-						"Details",
-						{ kind = "inspector_select", section = "details" },
-						"inspector-tab-details"
-					),
-					{ selected = insp.selected == "details", accessible_name = "Details", variant = "tab" }
-				),
-			}
-			for _, tab in insp.tabs do
-				table.insert(
-					tab_buttons,
-					ui.style(
-						ui.button(
-							tab.title,
-							{ kind = "inspector_select", section = tab.id },
-							"inspector-tab-" .. tab.id
-						),
-						{ selected = insp.selected == tab.id, accessible_name = tab.title, variant = "tab" }
-					)
-				)
-			end
-			header = ui.style(
-				ui.stack({
-					drawer_row,
-					kit.row(tab_buttons, "small"),
-				}),
-				{ spacing = "small" }
-			)
-		else
-			header = drawer_row
-		end
-	elseif #insp.tabs > 0 then
+	local close_action: any = if insp.placement == "drawer"
+		then { kind = "dismiss_overlay", id = DRAWER }
+		else { kind = "inspector_toggle" }
+	local close_key = if insp.placement == "drawer" then "inspector-close-btn" else "inspector-toggle"
+	local close_btn = ui.style(
+		ui.button("Close", close_action, close_key),
+		{ variant = "ghost", accessible_name = "Close details" }
+	)
+
+	local leading: heiko.Piece
+	if #insp.tabs > 0 then
 		local tab_buttons: { heiko.Piece } = {
 			ui.style(
 				ui.button(
@@ -271,8 +222,14 @@ local function render_panel(
 				)
 			)
 		end
-		header = kit.row(tab_buttons, "small")
+		leading = kit.row(tab_buttons, "small")
+	else
+		leading = kit.heading("Details")
 	end
+	local header = ui.style(
+		ui.row({ leading, close_btn }),
+		{ justify = "between", align = "center", spacing = "small" }
+	)
 
 	local body: heiko.Piece
 	if insp.selected == "details" then

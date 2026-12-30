@@ -96,7 +96,9 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 			end
 		end
 		local insp = state.inspector
-		local details_toggle = if insp and state.phone_navigation == nil
+		local details_toggle = if insp
+				and state.phone_navigation == nil
+				and not (insp.placement == "pane" and insp.open)
 			then require("./inspector").render_toggle(insp)
 			else nil
 		local run_view = require("./run-header").render(state.run_chrome, window, navigation, run_body, children, details_toggle)

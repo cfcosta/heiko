@@ -742,3 +742,86 @@ mod plugin_manager {
         assert_eq!(select(&mut state, choice), before);
     }
 }
+
+#[test]
+fn cold_start_inbox_empty_state_has_primary_new_run_action() {
+    let mut roots = Roots::default();
+    let installed = register_default_root(&mut roots);
+
+    for (width, height, phone) in [(1280., 800., false), (390., 844., true)] {
+        let mut state = workspace(width);
+        state.window_size = (width, height);
+        state.set_phone_preview(phone);
+        state.apply_host_update(&HostUpdate::History(vec![]), 0);
+        state.select_owner(heiko_ui_plugin::OwnerId::Personal);
+        state.navigate_workspace(Route::inbox());
+        state.take_workspace_events();
+
+        let mut runner = RuneScreenRunner::with_root(
+            state,
+            (width, height),
+            &roots,
+            &Choice::Installed(installed.clone()),
+        )
+        .unwrap();
+        runner.settle();
+
+        assert!(has_text(&runner, "All caught up"));
+        assert!(has_text_substr(
+            &runner,
+            "Runs waiting for your input and completed updates appear here."
+        ));
+        let cta = runner
+            .elements()
+            .into_iter()
+            .find(|el| {
+                !el.exiting
+                    && el.role == "button"
+                    && el
+                        .key
+                        .as_deref()
+                        .is_some_and(|k| k.ends_with("inbox-empty-new-run"))
+            })
+            .expect("empty inbox primary New run button");
+        runner.click(cta.key.as_deref().unwrap()).unwrap();
+        runner.settle();
+        assert_eq!(runner.state().route(), Route::NewRun);
+    }
+}
+
+#[test]
+fn conversations_rows_show_timestamp_model_and_status() {
+    let mut roots = Roots::default();
+    let installed = register_default_root(&mut roots);
+
+    let mut state = workspace(1280.);
+    state.window_size = (1280., 800.);
+    let mut run = RunView::new(
+        RunId("conv-1".into()),
+        "Draft release notes",
+        "coder",
+        "gpt-5.4",
+    )
+    .started("2026-03-14 09:42");
+    run.owner = heiko_ui_plugin::OwnerId::Personal;
+    run.checkout = None;
+    run.status = RunStatus::Finished(heiko_agent::event::StopReason::Stop);
+    state.apply_host_update(&HostUpdate::History(vec![run]), 0);
+    state.select_owner(heiko_ui_plugin::OwnerId::Personal);
+    state.navigate_workspace(Route::Conversations);
+
+    let mut runner = RuneScreenRunner::with_root(
+        state,
+        (1280., 800.),
+        &roots,
+        &Choice::Installed(installed),
+    )
+    .unwrap();
+    runner.settle();
+
+    assert!(has_text(&runner, "Draft release notes"));
+    assert!(has_text(&runner, "2026-03-14 09:42"));
+    assert!(has_text(&runner, "gpt-5.4"));
+    assert!(has_text(&runner, "Personal"));
+    assert!(has_text(&runner, "Done"));
+}

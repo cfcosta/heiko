@@ -707,3 +707,86 @@ fn transcript_controls_survive_a_full_page_and_release_when_windowed() {
             || k.starts_with("native/transcript-")));
     }
 }
+
+#[test]
+fn run_header_and_inspector_omit_uuid_deduplicate_details_and_hide_private_checkout()
+ {
+    let mut state = workspace(1440.);
+    state.window_size = (1440., 900.);
+    let uuid = "0199b283-f06a-722b-8c75-476700ee1002";
+    let long_title = heiko_ui_state::titles::from_text(
+        "Plan a three-week autumn itinerary across Portugal and Spain",
+    );
+    assert_eq!(
+        long_title,
+        "Plan a three-week autumn itinerary across Portugal and Spain"
+    );
+    let mut run = RunView::new(
+        RunId(uuid.into()),
+        long_title.clone(),
+        "coder",
+        "gpt-6-luna",
+    );
+    run.owner = heiko_ui_plugin::OwnerId::Personal;
+    run.checkout = None;
+    run.status = RunStatus::Finished(heiko_agent::event::StopReason::Stop);
+    state.apply_host_update(&HostUpdate::History(vec![run]), 0);
+    state.select_owner(heiko_ui_plugin::OwnerId::Personal);
+    state.navigate_workspace(Route::Run(RunId(uuid.into())));
+    state.inspector_open = true;
+
+    let mut roots = Roots::default();
+    let installed = register_default_root(&mut roots);
+    let mut runner = RuneScreenRunner::with_root(
+        state,
+        (1440., 900.),
+        &roots,
+        &Choice::Installed(installed),
+    )
+    .unwrap();
+    runner.settle();
+
+    assert!(!has_text(&runner, uuid), "raw UUID badge must not appear");
+    assert!(has_text(&runner, &long_title), "full H1 title must appear");
+    assert!(
+        !has_text(&runner, "Private directory"),
+        "non-repo run must not show Private directory"
+    );
+    assert!(
+        !has_text(&runner, "Checkout"),
+        "non-repo run must not show Checkout row"
+    );
+    assert!(
+        !has_text(&runner, "Agent"),
+        "non-repo default coder run must not show Agent row"
+    );
+    let details_count = runner
+        .elements()
+        .into_iter()
+        .filter(|el| {
+            !el.exiting
+                && (el.text.as_deref() == Some("Details")
+                    || el.label.as_deref() == Some("Details"))
+        })
+        .count();
+    assert_eq!(
+        details_count, 1,
+        "Details should appear once when inspector pane is open"
+    );
+    assert!(
+        button_by_label(&runner, "Close details").is_some(),
+        "inspector pane header should provide a Close button"
+    );
+
+    // Closing the inspector restores a single Details toggle in the run header.
+    let close_key = button_by_label(&runner, "Close details")
+        .unwrap()
+        .key
+        .unwrap();
+    runner.click(&close_key).unwrap();
+    runner.settle();
+    assert!(
+        button_by_label(&runner, "Details").is_some(),
+        "closed inspector should show Details toggle"
+    );
+}

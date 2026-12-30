@@ -228,24 +228,27 @@ fn capture_conversations(
     let scoped: Vec<_> = workspace.owner_runs().collect();
     let rows: Vec<ConversationRow> = scoped
         .iter()
-        .map(|run| ConversationRow {
-            id: run.id.0.to_string(),
-            title: display(&run.title, 120),
-            subtitle: match &run.checkout {
-                Some(id) => display(catalog.checkout_name(id), 160),
-                None if run.owner.agent().is_some() => "Inbox".into(),
-                None => "Personal".into(),
-            },
-            status: RunDisplay::of(run).word(),
+        .map(|run| {
+            let model = run.model.trim();
+            let started = run.started.trim();
+            ConversationRow {
+                id: run.id.0.to_string(),
+                title: display(&run.title, 120),
+                subtitle: match &run.checkout {
+                    Some(id) => display(catalog.checkout_name(id), 160),
+                    None if run.owner.agent().is_some() => "Inbox".into(),
+                    None => "Personal".into(),
+                },
+                status: RunDisplay::of(run).word(),
+                model: (!model.is_empty()).then(|| display(model, 64)),
+                timestamp: (!started.is_empty()).then(|| display(started, 32)),
+            }
         })
         .collect();
     let anchor_index =
         focus.and_then(|id| scoped.iter().position(|run| &run.id == id));
     Some(ConversationsState {
-        revision: digest((
-            workspace.owner,
-            scoped.iter().map(|run| &run.id).collect::<Vec<_>>(),
-        )),
+        revision: digest((workspace.owner, &rows)),
         anchor_index,
         rows,
     })

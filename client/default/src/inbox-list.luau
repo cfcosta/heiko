@@ -135,7 +135,30 @@ local function render(inbox_view: Inbox, window: heiko.Window, nav: heiko.Naviga
 		variant = "secondary",
 	})
 	local header = if compact then tabs else ui.style(ui.row({tabs, new_run}), {justify = "between"})
-	local waiting = if not inbox_view.loaded then "Loading Inbox…" elseif inbox_view.showing_done then "No resolved items yet." else "All caught up."
+	local empty_body: heiko.Piece
+	if not inbox_view.loaded then
+		empty_body = kit.caption("Loading Inbox…")
+	elseif inbox_view.showing_done then
+		empty_body = ui.style(
+			ui.stack({
+				kit.heading("No resolved items yet."),
+				kit.caption("Finished questions and completed runs appear here."),
+			}),
+			{ spacing = "small", align = "start", max_width = 480 }
+		)
+	else
+		empty_body = ui.style(
+			ui.stack({
+				kit.heading("All caught up"),
+				kit.body("Runs waiting for your input and completed updates appear here."),
+				ui.style(
+					ui.button("New run", kit.dispatch({kind = "inbox_new_run"}), "inbox-empty-new-run"),
+					{ icon = "plus", variant = "primary" }
+				),
+			}),
+			{ spacing = "normal", align = "start", max_width = 480 }
+		)
+	end
 	local show_pending = not inbox_view.showing_done
 	local env: heiko.DirenvContributions? = state.direnv_contributions
 	local notices: agents_notices.View? = state.agents and state.agents.notices
@@ -180,7 +203,7 @@ local function render(inbox_view: Inbox, window: heiko.Window, nav: heiko.Naviga
 	if not body and apps then
 		return ui.with_header(header, apps)
 	end
-	local list = ui.with_header(header, body or ui.text(waiting))
+	local list = ui.with_header(header, body or empty_body)
 	if not split then
 		return list
 	end

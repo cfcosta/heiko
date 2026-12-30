@@ -91,20 +91,12 @@ local function render_row(
 	end
 end
 
-local function render_run_header(page: Page, chrome: header.Chrome?, compact: boolean): heiko.Piece?
-	local slug = kit.non_empty(page.run)
+local function render_run_header(_page: Page, chrome: header.Chrome?, compact: boolean): heiko.Piece?
 	local title: string? = if chrome and chrome.kind == "ready" then kit.non_empty(chrome.title) else nil
-	local parts: { heiko.Piece } = {}
-	if slug ~= nil and slug ~= title then
-		table.insert(parts, ui.badge(slug, false))
-	end
-	if title ~= nil then
-		table.insert(parts, kit.display_title(title, compact))
-	end
-	if #parts == 0 then
+	if title == nil then
 		return nil
 	end
-	return ui.style(ui.stack(parts), { spacing = "small", align = "start" })
+	return kit.display_title(title, compact)
 end
 
 local function render(page: Page, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece

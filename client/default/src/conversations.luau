@@ -4,7 +4,14 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
-type Row = { id: string, title: string, subtitle: string, status: kit.RunWord }
+type Row = {
+	id: string,
+	title: string,
+	subtitle: string,
+	status: kit.RunWord,
+	model: string?,
+	timestamp: string?,
+}
 type Conversations = { revision: string, anchor_index: number?, rows: { Row } }
 
 local function render(page: Conversations, window: heiko.Window, _nav: heiko.Navigation): heiko.Piece
@@ -24,12 +31,23 @@ local function render(page: Conversations, window: heiko.Window, _nav: heiko.Nav
 				ui.button(row.title, kit.dispatch({ kind = "conversation_open", run = row.id }), "open"),
 				{ variant = "ghost", selected = index == page.anchor_index, mark = row.status, grow = true }
 			)
+			local heading_items: { heiko.Piece } = { open }
+			local ts = kit.non_empty(row.timestamp)
+			if ts ~= nil then
+				table.insert(heading_items, kit.caption(ts))
+			end
+			local meta_items: { heiko.Piece } = {
+				ui.style(ui.badge(kit.run_label(row.status), false), { tone = kit.run_tone(row.status) }),
+				kit.caption(row.subtitle),
+			}
+			local model = kit.non_empty(row.model)
+			if model ~= nil then
+				table.insert(meta_items, kit.caption("·"))
+				table.insert(meta_items, kit.caption(model))
+			end
 			return kit.stack({
-				kit.row({ open }, "none"),
-				kit.row({
-					kit.caption(row.subtitle),
-					kit.caption(kit.run_label(row.status), kit.run_tone(row.status)),
-				}, "small"),
+				ui.style(ui.row(heading_items), { align = "center", spacing = "small" }),
+				ui.style(ui.row(meta_items), { align = "center", spacing = "small" }),
 			}, "none")
 		end,
 	})
