@@ -128,10 +128,18 @@ local function render(
 			items,
 			kit.button(if creation.error then "Try again" else "Create agent", { kind = "agent_create" }, "agent-create", "primary")
 		)
-		table.insert(items, kit.button(
-			if creation.options_open then "Hide options" else "Model, limits and connections",
-			{ kind = "agent_creation_options" }, "agent-options", "ghost"
-		))
+		local options_btn = ui.style(
+			ui.button(
+				if creation.options_open then "Hide options" else "Model, limits and connections",
+				{ kind = "agent_creation_options" },
+				"agent-options"
+			),
+			{
+				variant = "secondary",
+				icon = if creation.options_open then "down" else "chevron",
+			}
+		)
+		table.insert(items, ui.style(ui.row({ options_btn }), { align = "center" }))
 		if not creation.options_open then
 			return ui.with_header(kit.heading(data.title), ui.style(ui.stack(items), { spacing = "normal", max_width = 600 }))
 		end

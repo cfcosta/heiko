@@ -74,7 +74,7 @@ fn sending_an_image_shows_it_inline_and_after_reopening() {
         );
     assert_eq!(picture.mime, "image/png");
     ui.send(outgoing);
-    ui.wait_for_text("1 image attachment(s)");
+    ui.wait_for_text("1 image attachment");
     assert!(shows_text(&ui.screen, "Check this image"));
 
     ui.host.block_on(async {
@@ -93,7 +93,7 @@ fn sending_an_image_shows_it_inline_and_after_reopening() {
         }).await.expect("the sent image is in durable history");
     });
     ui.reopen(Route::Run(run));
-    ui.wait_for_text("1 image attachment(s)");
+    ui.wait_for_text("1 image attachment");
 }
 
 #[test]

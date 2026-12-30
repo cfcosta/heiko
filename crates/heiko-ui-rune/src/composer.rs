@@ -510,7 +510,14 @@ fn draw_composer(
                 ComposerLook::Run
             },
         ),
-        Composer::Inbox => ("Or answer in your own words", ComposerLook::Run),
+        Composer::Inbox => (
+            "Or answer in your own words",
+            if layout.is_phone() {
+                ComposerLook::Phone
+            } else {
+                ComposerLook::Run
+            },
+        ),
     };
     let suggestions = s.slash_suggestions();
     let is_new = look == ComposerLook::New;
@@ -930,32 +937,28 @@ fn draw_composer(
         };
         actions.push(save_button.key("composer-save-later"));
     }
-    if !matches!(composer, Composer::Inbox) {
-        let verb = if unavailable {
-            "Choose"
-        } else if is_new {
-            "Start"
-        } else {
-            "Send"
-        };
-        actions.push(
-            pieces::btn_with(
-                None,
-                verb,
-                Some(pieces::kbd_on("↵", t)),
-                BtnKind::Primary,
-                btn_sz,
-                false,
-                t,
-            )
-            .key("composer-submit")
-            .focusable(true)
-            .motion(tok::motion::SNAPPY)
-            .on_press(
-                editor.press(|state| state.apply(ShellAction::SubmitPrompt)),
-            ),
-        );
-    }
+    let verb = if unavailable {
+        "Choose"
+    } else if is_new {
+        "Start"
+    } else {
+        "Send"
+    };
+    actions.push(
+        pieces::btn_with(
+            None,
+            verb,
+            Some(pieces::kbd_on("↵", t)),
+            BtnKind::Primary,
+            btn_sz,
+            false,
+            t,
+        )
+        .key("composer-submit")
+        .focusable(true)
+        .motion(tok::motion::SNAPPY)
+        .on_press(editor.press(|state| state.apply(ShellAction::SubmitPrompt))),
+    );
 
     let shell =
         pieces::composer_shell(input_area, sentence, hints, actions, look, t)

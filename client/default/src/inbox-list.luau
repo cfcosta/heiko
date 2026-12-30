@@ -65,19 +65,7 @@ local function render_preview(
 	end
 	local reply = children.composer
 	if reply then
-		local send_btn = ui.style(ui.button("Send", kit.dispatch({kind = "inbox_preview_send", run = preview.run}), "send"), {
-			variant = "primary",
-		})
-		table.insert(
-			footer_items,
-			ui.style(
-				ui.row({
-					ui.style(ui.stack({reply}), {grow = true}),
-					send_btn,
-				}),
-				{align = "end", spacing = "normal"}
-			)
-		)
+		table.insert(footer_items, reply)
 	end
 	local content = ui.with_header(header, body)
 	if #footer_items > 0 then

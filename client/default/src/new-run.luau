@@ -12,16 +12,26 @@ local function render_launch_row(
 	local state_word = if is_failed then "Not started" else "Starting…"
 	local state_tone: "bad" | "neutral" = if is_failed then "bad" else "neutral"
 
-	local head_parts: { heiko.Piece } = {
-		ui.text(launch.headline),
-		kit.caption(state_word, state_tone),
-	}
-	if type(launch.model) == "string" and #launch.model > 0 then
-		table.insert(head_parts, kit.caption(launch.model))
+	local head: heiko.Piece
+	if compact then
+		local meta_parts: { heiko.Piece } = { kit.caption(state_word, state_tone) }
+		if type(launch.model) == "string" and #launch.model > 0 then
+			table.insert(meta_parts, kit.caption(launch.model))
+		end
+		head = kit.stack({
+			ui.text(launch.headline),
+			kit.row(meta_parts, "small", "center"),
+		}, "none")
+	else
+		local head_parts: { heiko.Piece } = {
+			ui.text(launch.headline),
+			kit.caption(state_word, state_tone),
+		}
+		if type(launch.model) == "string" and #launch.model > 0 then
+			table.insert(head_parts, kit.caption(launch.model))
+		end
+		head = kit.row(head_parts, "small", "center")
 	end
-	local head = if compact
-		then kit.stack(head_parts, "none")
-		else kit.row(head_parts, "small")
 
 	local items: { heiko.Piece } = { head }
 
@@ -30,36 +40,35 @@ local function render_launch_row(
 			table.insert(items, kit.caption(launch.status.reason, "bad"))
 		end
 		local actions: { heiko.Piece } = {
-			ui.button(
+			kit.button(
 				"Retry",
 				{
 					kind = "new_run_retry_launch",
 					request = launch.request,
 				},
-				"launch-retry-" .. launch.request
+				"launch-retry-" .. launch.request,
+				"secondary"
 			),
-			ui.button(
+			kit.button(
 				"Edit",
 				{
 					kind = "new_run_edit_launch",
 					request = launch.request,
 				},
-				"launch-edit-" .. launch.request
+				"launch-edit-" .. launch.request,
+				"secondary"
 			),
-			ui.button(
+			kit.button(
 				"Dismiss",
 				{
 					kind = "new_run_dismiss_launch",
 					request = launch.request,
 				},
-				"launch-dismiss-" .. launch.request
+				"launch-dismiss-" .. launch.request,
+				"ghost"
 			),
 		}
-		if compact then
-			table.insert(items, kit.stack(actions, "small"))
-		else
-			table.insert(items, kit.row(actions, "small"))
-		end
+		table.insert(items, kit.row(actions, "small", "center"))
 	end
 
 	return kit.stack(items, "small")
@@ -119,14 +128,7 @@ local function render(
 ): heiko.Piece
 	local owner_name = window.state.owner.name
 	local compact = window.viewport.width < 720
-
-	local top_parts: { heiko.Piece } = {}
-	if owner_name ~= "" then
-		table.insert(top_parts, kit.caption(owner_name))
-		table.insert(top_parts, kit.caption("/"))
-	end
-	table.insert(top_parts, kit.body("New run"))
-	local header = ui.style(ui.row(top_parts), { align = "center", spacing = "small" })
+	local phone_nav = window.state.phone_navigation ~= nil
 
 	local body_items: { heiko.Piece } = {}
 	if children.composer then
@@ -138,10 +140,16 @@ local function render(
 
 	if #view.launches > 0 then
 		local launch_items: { heiko.Piece } = {}
-		for _, launch in view.launches do
+		for index, launch in view.launches do
+			if index > 1 then
+				table.insert(launch_items, ui.rule())
+			end
 			table.insert(launch_items, render_launch_row(launch, compact))
 		end
-		table.insert(body_items, kit.stack(launch_items, "small"))
+		table.insert(
+			body_items,
+			ui.style(ui.stack(launch_items), { surface = "card", spacing = "small" })
+		)
 	end
 
 	local ready_issues = view.ready_issues
@@ -184,7 +192,18 @@ local function render(
 	end
 
 	local main_column = ui.style(ui.stack(body_items), { max_width = 680, spacing = "large" })
-	return ui.with_header(header, kit.stack({ main_column }, "none"))
+	local body = kit.stack({ main_column }, "none")
+	if phone_nav then
+		return body
+	end
+	local top_parts: { heiko.Piece } = {}
+	if owner_name ~= "" then
+		table.insert(top_parts, kit.caption(owner_name))
+		table.insert(top_parts, kit.caption("/"))
+	end
+	table.insert(top_parts, kit.body("New run"))
+	local header = ui.style(ui.row(top_parts), { align = "center", spacing = "small" })
+	return ui.with_header(header, body)
 end
 
 return table.freeze({ render = render })

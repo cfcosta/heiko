@@ -533,7 +533,10 @@ fn capture_inspector(
                                 format!("Stop: {stop:?}")
                             }
                             Item::Pictures(pics) => {
-                                format!("{} image(s)", pics.len())
+                                heiko_ui_data::format::counted(
+                                    pics.len(),
+                                    "image",
+                                )
                             }
                             Item::Anchor { plugin, key, .. } => {
                                 format!("{plugin}: {key}")

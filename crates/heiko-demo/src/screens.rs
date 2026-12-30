@@ -353,6 +353,10 @@ fn open_inbox(ws: &mut HeadlessWorkspace, _: &DemoHost) {
 
 fn open_run(ws: &mut HeadlessWorkspace, _: &DemoHost) {
     ensure_retry_after(ws);
+    ws.synced.catalog.models.settings.composer.effort =
+        heiko_ui_state::models::Effort::Exact(
+            heiko_ai::responses::request::ReasoningEffort::High,
+        );
     nav(ws, Route::Run(run_id()));
 }
 

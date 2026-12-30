@@ -82,7 +82,13 @@ local function render_row(
 	elseif item.kind == "turn_end" then
 		return kit.caption("Turn " .. tostring(item.turn) .. " ended")
 	elseif item.kind == "pictures" then
-		return kit.caption(string.format("%d image attachment(s)", item.count))
+		local label = if item.count == 1
+			then "1 image attachment"
+			else string.format("%d image attachments", item.count)
+		return ui.style(
+			ui.row({ ui.style(ui.badge(label), { tone = "neutral" }) }),
+			{ align = "center", spacing = "small" }
+		)
 	elseif item.kind == "anchor" then
 		if mounts and item.slot then return mounts[item.slot] end
 		return kit.caption(item.source_label .. " · " .. item.key)

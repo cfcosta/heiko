@@ -472,7 +472,10 @@ fn a_click_on_one_inbox_preview_cannot_follow_a_new_arrival() {
             })
             .unwrap_or_else(|| panic!("missing {kind}"))
     };
-    let send = action("inbox_preview_send");
+    let send = serde_json::json!({
+        "kind": "inbox_preview_send",
+        "run": "run-a",
+    });
     let open = action("inbox_preview_open_run");
     let state = runner.state_mut();
     state.update_workspace(|ws| {
