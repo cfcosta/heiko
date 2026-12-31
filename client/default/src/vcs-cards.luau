@@ -3,8 +3,8 @@
 local heiko = require("@heiko")
 local kit = require("./ui-kit")
 
-type VcsChangeKind = "added" | "removed" | "modified"
-type VcsFileRow = {
+export type VcsChangeKind = "added" | "removed" | "modified"
+export type VcsFileRow = {
 	file_id: string, path: string, kind: VcsChangeKind, added: number, removed: number,
 	conflicted: boolean, binary: boolean, metadata: string?, expanded: boolean, diff_slot: string?, empty_note: string?,
 }
@@ -40,10 +40,10 @@ local function file_stat_text(file: VcsFileRow): string
 	return string.format("+%d −%d", file.added, file.removed)
 end
 
-local function render_file_row(
-	card: VcsCard,
+-- A row with a `toggle` opens on its diff.
+local function render_file(
 	file: VcsFileRow,
-	interactive: boolean,
+	toggle: kit.DispatchPayload?,
 	compact: boolean,
 	children: heiko.RootChildren
 ): heiko.Piece
@@ -52,7 +52,7 @@ local function render_file_row(
 		kit.caption(kit.change_kind_letter(file.kind), change_kind_tone(file.kind)),
 	}
 
-	if interactive then
+	if toggle then
 		local btn_label = if compact
 			then string.format("%s (%s)", file.path, stat)
 			else file.path
@@ -61,11 +61,7 @@ local function render_file_row(
 			kit.style(
 				kit.button(
 					btn_label,
-					kit.dispatch({
-						kind = "vcs_cards_toggle_file",
-						call_id = card.call_id,
-						file_id = file.file_id,
-					}),
+					kit.dispatch(toggle),
 					"vcs-file-" .. file.file_id,
 					"ghost"
 				),
@@ -84,7 +80,7 @@ local function render_file_row(
 		table.insert(header_parts, kit.badge("Conflict", "bad"))
 	end
 
-	if not compact or not interactive then
+	if not compact or not toggle then
 		table.insert(header_parts, kit.caption(stat))
 	end
 
@@ -92,7 +88,7 @@ local function render_file_row(
 		kit.action_row(header_parts),
 	}
 
-	if interactive and file.expanded then
+	if toggle and file.expanded then
 		if file.diff_slot ~= nil then
 			local mounted = children[file.diff_slot]
 			if mounted ~= nil then
@@ -250,10 +246,10 @@ local function render_card(
 
 	local interactive_files = card.kind == "diff" or card.kind == "status"
 	for _, file in card.files do
-		table.insert(
-			sections,
-			render_file_row(card, file, interactive_files, compact, children)
-		)
+		local toggle: kit.DispatchPayload? = if interactive_files
+			then { kind = "vcs_cards_toggle_file", call_id = card.call_id, file_id = file.file_id }
+			else nil
+		table.insert(sections, render_file(file, toggle, compact, children))
 	end
 	if card.kind == "diff" and #card.files == 0 then
 		table.insert(sections, kit.caption("No changes."))
@@ -272,4 +268,4 @@ local function render_card(
 	return kit.stack(sections, "small")
 end
 
-return table.freeze({ render_card = render_card })
+return table.freeze({ render_card = render_card, render_file = render_file })

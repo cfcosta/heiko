@@ -31,7 +31,8 @@ pub(super) fn insert(
     position: TranscriptPosition,
 ) -> (Option<transcript::Native>, Option<Inspector>) {
     let allows_inspector = !state.phone_preview()
-        && crate::ShellLayout::from_width(viewport.0).allows_inspector();
+        && crate::ShellLayout::from_width(viewport.0).allows_inspector()
+        && super::nav::shows_session_only(state, viewport.0);
 
     chrome::insert(map, state);
     transcript::insert(

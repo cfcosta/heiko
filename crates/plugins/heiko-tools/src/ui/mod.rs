@@ -10,8 +10,10 @@
 //! The host builds the plugin's tools on the run's workspace, where they
 //! act (`heiko-tools-host`); this UI draws what they return.
 
+pub mod checks_surface;
 pub mod decode;
 pub mod listing;
+mod test_report;
 pub mod tool_artifacts_surface;
 pub mod tool_output_surface;
 
@@ -127,6 +129,7 @@ impl UiPlugin for ToolsUi {
         Manifest::new()
             .client_surface(tool_output_surface::ToolOutputSurface)
             .client_surface(tool_artifacts_surface::ToolArtifactsSurface)
+            .client_surface(checks_surface::ChecksSurface)
     }
 
     /// What its trees' buttons ask: the inspector's previews.

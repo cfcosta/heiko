@@ -9,6 +9,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
+    sync::Arc,
 };
 
 use heiko_agent::tool::RunId;
@@ -48,7 +49,7 @@ pub use repositories::{AgentRepositories, AgentRepository};
 pub use submission::ActionResult;
 
 pub use crate::view_types::{ToolCard, ToolState};
-use crate::{OwnerId, PluginValue, step::Step};
+use crate::{OwnerId, PluginValue, step::Step, vcs::RunChange};
 
 /// Single shared label byte limit for client surface projections.
 pub const MAX_LABEL_BYTES: usize = 256;
@@ -234,6 +235,8 @@ pub struct SurfaceRun {
     pub is_live: bool,
     /// Resolved by the host, or absent for a private directory.
     pub checkout: Option<String>,
+    /// What it changed there, once the host said.
+    pub change: Option<Arc<Result<Option<RunChange>, String>>>,
     pub tool_cards: Vec<ToolCard>,
     pub plugin_states: BTreeMap<String, PluginValue>,
 }
@@ -827,6 +830,7 @@ mod tests {
             id: RunId("run-prop".into()),
             is_live: true,
             checkout: None,
+            change: None,
             tool_cards: entries
                 .iter()
                 .map(|(id_num, matches)| {

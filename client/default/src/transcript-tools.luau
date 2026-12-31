@@ -8,6 +8,7 @@ local tool_output = require("./tool-output")
 local tool_artifacts = require("./tool-artifacts")
 local vcs_cards = require("./vcs-cards")
 local codemode_card = require("./codemode-card")
+local tabs = require("./tabs")
 
 type Fallback = { args: string?, output: string?, output_is_error: boolean, error: string? }
 export type ToolRow = {
@@ -50,13 +51,13 @@ local function render_row(
 	local vcs_view: vcs_cards.View? = state.vcs_cards
 	local vcs = kit.find_card(vcs_view and vcs_view.cards, row.call_id)
 	if vcs ~= nil then
-		return vcs_cards.render_card(vcs, window.viewport.width < 720, children)
+		return vcs_cards.render_card(vcs, tabs.narrow(window), children)
 	end
 	local codemode_view: codemode_card.View? = state.codemode_card
 	if codemode_view ~= nil and row.tool == "codemode" then
 		local card = kit.find_card(codemode_view.cards, row.call_id)
 		if card ~= nil then
-			return codemode_card.render_card(card, window.viewport.width < 720, children)
+			return codemode_card.render_card(card, tabs.narrow(window), children)
 		end
 	end
 	local output_view: tool_output.View? = state.tool_output

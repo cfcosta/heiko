@@ -15,7 +15,7 @@ use heiko_ui_state::{
     route::Route,
     update::HostUpdate,
     view::RunView,
-    workspace::WorkspaceEvent,
+    workspace::{HostCommand, WorkspaceEvent},
 };
 use rune::{ElementInfo, Ime, Key, KeyEvent, Mods};
 
@@ -306,7 +306,11 @@ end }
         route(runner.state()),
         Route::Run(RunId("run-alternate".into()))
     );
-    assert!(runner.state_mut().take_workspace_events().is_empty());
+    let mut asked = runner.state_mut().take_workspace_events();
+    asked.retain(|event| {
+        !matches!(event, WorkspaceEvent::Command(HostCommand::Change { .. }))
+    });
+    assert!(asked.is_empty(), "{asked:?}");
     assert_eq!(runner.state_mut().take_events().iter().filter(|event| matches!(
         event, crate::ShellEvent::Navigated { to: Route::Run(id), .. } if id.0.as_ref() == "run-alternate"
     )).count(), 1);

@@ -168,7 +168,9 @@ fn assert_delivery(
                 images,
                 ..
             }) if images.is_empty() => Some((run.0.to_string(), text)),
-            WorkspaceEvent::Command(HostCommand::Ui { .. }) => None,
+            WorkspaceEvent::Command(
+                HostCommand::Ui { .. } | HostCommand::Change { .. },
+            ) => None,
             event => panic!("unexpected sample dispatch: {event:?}"),
         })
         .collect::<Vec<_>>();

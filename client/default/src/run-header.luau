@@ -43,22 +43,6 @@ local function render(
 		if details_toggle ~= nil then
 			table.insert(action_parts, details_toggle)
 		end
-		local review = chrome.review
-		if review ~= nil then
-			local review_style: heiko.Style = { variant = "secondary" }
-			if review.unpushed ~= nil and review.unpushed > 0 then
-				review_style.badge = tostring(review.unpushed)
-			elseif type(review.stage) == "string" and #review.stage > 0 then
-				review_style.badge = review.stage
-			end
-			table.insert(
-				action_parts,
-				ui.style(
-					ui.button("Review", { kind = "run_header_open_review" }, "run-review-ship"),
-					review_style
-				)
-			)
-		end
 		if chrome.control.kind == "cancelling" then
 			table.insert(action_parts, kit.caption("Cancelling…"))
 		elseif chrome.control.kind == "live" then

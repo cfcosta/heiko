@@ -9,8 +9,7 @@ local stages = {
 	{ "ship-ready", "Merge pull request", "MergePullRequest" },
 }
 
--- The id of the stage's action button. The label alone is not enough:
--- the step header also shows the word "Merge".
+-- The id of the stage's action button.
 local function button(m)
 	local label = m.stage[2]
 	return assert(ui.find_button(m.app, label), "missing button " .. label).id
@@ -21,7 +20,7 @@ local function submit(m)
 	local target = button(m)
 	app:assert_hittable(target)
 	app:click(target)
-	local events = app:take_events()
+	local events = ui.asked(app)
 	t.equal(#events, 1)
 	t.equal(events[1][m.stage[3]].run, "retry-after")
 	if m.original then t.equal(events, m.original) end
@@ -40,7 +39,7 @@ end
 
 local function check(m)
 	local app = m.app
-	app:assert_route('PullRequest(RunId("retry-after"))')
+	assert(string.find(app:route(), '(RunId("retry-after"))', 1, true), app:route())
 	app:assert_layout_clean()
 	t.equal(#ui.asked(app), 0)
 	if m.failure then
@@ -58,7 +57,12 @@ local rules = {
 	end,
 	resize = function(m)
 		m.phone = not m.phone
-		if m.phone then m.app:phone() else m.app:desktop() end
+		if m.phone then
+			m.app:phone()
+			ui.click_button(m.app, "Changes")
+		else
+			m.app:desktop()
+		end
 	end,
 	reject = function(m)
 		t.assume(m.failure == nil)

@@ -256,7 +256,7 @@ impl Route {
             Self::Plugins => "Plugins",
             Self::Setup(step) => step.title(),
             Self::Pair(step) => step.title(),
-            Self::PullRequest(_) => "Review & ship",
+            Self::PullRequest(_) => "Changes",
             Self::Models => "Models",
             Self::Accounts => "Accounts",
             Self::Repositories => "Repositories",

@@ -101,8 +101,8 @@ struct TooLargeFile {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-struct VcsFileRow {
-    file_id: String,
+pub(super) struct VcsFileRow {
+    pub file_id: String,
     path: String,
     kind: ChangeKind,
     added: usize,
@@ -111,7 +111,7 @@ struct VcsFileRow {
     binary: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     metadata: Option<String>,
-    expanded: bool,
+    pub expanded: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     diff_slot: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -267,95 +267,108 @@ fn parent_line(parent: &ChangeInfo) -> String {
     parts.join(" · ")
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_file_rows(
-    run: &str,
-    call_id: &str,
-    parsed_files: &[FileDiff],
-    limit: usize,
-    conflicts: &[String],
-    interactive: bool,
-    ui_state: &BTreeMap<String, Value>,
-    slots: &mut Vec<MountedNativeSlot>,
-) -> (Vec<VcsFileRow>, usize) {
-    let shown = parsed_files
-        .iter()
-        .take(limit)
-        .map(|file| {
-            let fid = file_id(run, call_id, &file.path);
-            let expanded = interactive
-                && ui_state
-                    .get(&open_key(&fid))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-            let metadata = file.metadata_summary();
-            let (mut diff_slot, mut empty_note) = (None, None);
+/// The rows of one list of changed files, and what a click on them does.
+pub(super) struct FileRows<'a> {
+    pub run: &'a str,
+    pub call_id: &'a str,
+    pub limit: usize,
+    pub conflicts: &'a [String],
+    /// A row opens on its diff.
+    pub interactive: bool,
+    /// Each row is open until the person closes it.
+    pub open: bool,
+}
 
-            if expanded {
-                if file.binary {
-                    empty_note = Some("A binary file.".into());
-                } else if file.hunks.is_empty() {
-                    empty_note = Some(
-                        metadata
-                            .clone()
-                            .unwrap_or_else(|| "No lines changed.".into()),
-                    );
-                } else if !file_diff_bounded(file) {
-                    empty_note = Some(
-                        "The selected diff is too large to show here.".into(),
-                    );
-                } else {
-                    let slot =
-                        format!("native/vcs-card-diff/{run}/{call_id}/{fid}");
-                    let unified = file.unified();
-                    let content_digest = hash_digest((
-                        run,
-                        call_id,
-                        &fid,
-                        &file.path,
-                        file.added,
-                        file.removed,
-                        &unified,
-                    ));
-                    let dom_key = format!(
-                        "native-vcs-card-diff-{call_id}-{fid}-{}",
-                        &content_digest[..content_digest.len().min(8)]
-                    );
-                    let mount_key = format!(
-                        "{run}\u{1f}{call_id}\u{1f}{fid}\u{1f}{}",
-                        file.path
-                    );
-                    slots.push(MountedNativeSlot::new(
-                        slot.clone(),
-                        mount_key,
-                        NativeSlot::Diff {
-                            dom_key,
-                            label: format!("Diff for {}", file.path),
-                            path: file.path.clone(),
-                            unified,
-                            horizontal_scroll: true,
-                        },
-                    ));
-                    diff_slot = Some(slot);
+impl FileRows<'_> {
+    /// The rows, and how many files are past the limit.
+    pub fn build(
+        &self,
+        files: &[FileDiff],
+        ui_state: &BTreeMap<String, Value>,
+        slots: &mut Vec<MountedNativeSlot>,
+    ) -> (Vec<VcsFileRow>, usize) {
+        let Self { run, call_id, .. } = *self;
+        let shown = files
+            .iter()
+            .take(self.limit)
+            .map(|file| {
+                let fid = file_id(run, call_id, &file.path);
+                let expanded = self.interactive
+                    && ui_state
+                        .get(&open_key(&fid))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(self.open);
+                let metadata = file.metadata_summary();
+                let (mut diff_slot, mut empty_note) = (None, None);
+
+                if expanded {
+                    if file.binary {
+                        empty_note = Some("A binary file.".into());
+                    } else if file.hunks.is_empty() {
+                        empty_note = Some(
+                            metadata
+                                .clone()
+                                .unwrap_or_else(|| "No lines changed.".into()),
+                        );
+                    } else if !file_diff_bounded(file) {
+                        empty_note = Some(
+                            "The selected diff is too large to show here."
+                                .into(),
+                        );
+                    } else {
+                        let slot = format!(
+                            "native/vcs-card-diff/{run}/{call_id}/{fid}"
+                        );
+                        let unified = file.unified();
+                        let content_digest = hash_digest((
+                            run,
+                            call_id,
+                            &fid,
+                            &file.path,
+                            file.added,
+                            file.removed,
+                            &unified,
+                        ));
+                        let dom_key = format!(
+                            "native-vcs-card-diff-{call_id}-{fid}-{}",
+                            &content_digest[..content_digest.len().min(8)]
+                        );
+                        let mount_key = format!(
+                            "{run}\u{1f}{call_id}\u{1f}{fid}\u{1f}{}",
+                            file.path
+                        );
+                        slots.push(MountedNativeSlot::new(
+                            slot.clone(),
+                            mount_key,
+                            NativeSlot::Diff {
+                                dom_key,
+                                label: format!("Diff for {}", file.path),
+                                path: file.path.clone(),
+                                unified,
+                                horizontal_scroll: true,
+                            },
+                        ));
+                        diff_slot = Some(slot);
+                    }
                 }
-            }
 
-            VcsFileRow {
-                file_id: fid,
-                path: file.path.clone(),
-                kind: file.kind,
-                added: file.added,
-                removed: file.removed,
-                conflicted: conflicts.iter().any(|c| c == &file.path),
-                binary: file.binary,
-                metadata,
-                expanded,
-                diff_slot,
-                empty_note,
-            }
-        })
-        .collect();
-    (shown, parsed_files.len().saturating_sub(limit))
+                VcsFileRow {
+                    file_id: fid,
+                    path: file.path.clone(),
+                    kind: file.kind,
+                    added: file.added,
+                    removed: file.removed,
+                    conflicted: self.conflicts.iter().any(|c| c == &file.path),
+                    binary: file.binary,
+                    metadata,
+                    expanded,
+                    diff_slot,
+                    empty_note,
+                }
+            })
+            .collect();
+        (shown, files.len().saturating_sub(self.limit))
+    }
 }
 
 fn parse_working_copy(details: &Value) -> Option<ChangeInfo> {
@@ -387,16 +400,15 @@ fn project_card(
             let Some(parsed) = ChangeStatus::parse(details) else {
                 return Some(malformed(card));
             };
-            let (files, more_files) = build_file_rows(
+            let (files, more_files) = FileRows {
                 run,
-                &card.call_id,
-                &parsed.files,
-                FILES_PEEK,
-                &parsed.conflicts,
-                true,
-                ui_state,
-                slots,
-            );
+                call_id: &card.call_id,
+                limit: FILES_PEEK,
+                conflicts: &parsed.conflicts,
+                interactive: true,
+                open: false,
+            }
+            .build(&parsed.files, ui_state, slots);
             let warning = if !parsed.conflicts.is_empty() {
                 Some("conflicts".into())
             } else if !parsed.too_large.is_empty() {
@@ -444,20 +456,19 @@ fn project_card(
                 return Some(malformed(card));
             };
             let is_diff = card.tool == "vcs_diff";
-            let (files, more_files) = build_file_rows(
+            let (files, more_files) = FileRows {
                 run,
-                &card.call_id,
-                &parsed.files,
-                if is_diff {
+                call_id: &card.call_id,
+                limit: if is_diff {
                     MAX_FILES_PER_CARD
                 } else {
                     FILES_PEEK
                 },
-                &[],
-                is_diff,
-                ui_state,
-                slots,
-            );
+                conflicts: &[],
+                interactive: is_diff,
+                open: false,
+            }
+            .build(&parsed.files, ui_state, slots);
             let receipt = vec![parsed.stat()];
             let (kind, subject, author, parents) = if is_diff {
                 (
@@ -529,16 +540,15 @@ fn project_card(
             let Some(parsed) = Commit::parse(details) else {
                 return Some(malformed(card));
             };
-            let (files, more_files) = build_file_rows(
+            let (files, more_files) = FileRows {
                 run,
-                &card.call_id,
-                &parsed.files,
-                FILES_PEEK,
-                &[],
-                false,
-                ui_state,
-                slots,
-            );
+                call_id: &card.call_id,
+                limit: FILES_PEEK,
+                conflicts: &[],
+                interactive: false,
+                open: false,
+            }
+            .build(&parsed.files, ui_state, slots);
             let mut changes = vec![
                 to_change_row(&parsed.working_copy, false),
                 to_change_row(&parsed.change, false),

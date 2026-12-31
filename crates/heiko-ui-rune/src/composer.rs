@@ -391,11 +391,12 @@ fn draw_composer(
     composer: Composer<'_>,
     editor: &Rc<Editor>,
 ) -> El {
+    let narrow = layout.is_phone() || crate::shell::session_beside(s);
     let (placeholder, look) = match composer {
         Composer::NewRun => ("Describe the task", ComposerLook::New),
         Composer::Chat(placeholder) => (
             placeholder,
-            if layout.is_phone() {
+            if narrow {
                 ComposerLook::Phone
             } else {
                 ComposerLook::Run
@@ -726,6 +727,8 @@ fn draw_composer(
 
     let btn_sz = if layout.is_phone() {
         BtnSize::Touch
+    } else if narrow {
+        BtnSize::Small
     } else {
         BtnSize::Base
     };
@@ -848,7 +851,11 @@ fn run_footer(
     layout: ShellLayout,
     t: &Theme,
 ) -> El {
-    let pad_x = if layout.is_phone() { sp(3.5) } else { sp(6.0) };
+    let pad_x = if layout.is_phone() || crate::shell::session_beside(s) {
+        sp(3.5)
+    } else {
+        sp(6.0)
+    };
     let thread_w = size::THREAD.min(content_width(s, layout));
     let composer_bands =
         drawn_point(s, points::COMPOSER_BAND, at_run, thread_w);

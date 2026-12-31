@@ -74,7 +74,14 @@ pub(crate) fn format_event_card_summary(
     format!("{count}: {}", parts.join(", "))
 }
 
+/// What a session has beside its thing: `SESSION` in `layout.luau`, less
+/// its padding.
+const SESSION_BESIDE: f32 = 392.0;
+
 pub(crate) fn content_width(s: &RuneShellState, layout: ShellLayout) -> f32 {
+    if crate::shell::session_beside(s) {
+        return SESSION_BESIDE;
+    }
     heiko_ui_shell::format::content_width_for(
         s.screen_width(),
         layout.is_phone(),

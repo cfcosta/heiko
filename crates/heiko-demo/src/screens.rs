@@ -183,6 +183,15 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("ship-ready", |ws, _| {
         ship_at(ws, Some(opened_pull_request()), AGENT_HEAD)
     }),
+    ("ship-checks", |ws, _| {
+        ship_at(ws, Some(opened_pull_request()), AGENT_HEAD);
+        let _ = ws.set_plugin_ui(
+            heiko_vcs::ui::NAME,
+            format!("page:{}", run_id().0),
+            Some(json!("checks")),
+            0,
+        );
+    }),
     // Issues
     ("issues", open_issues_board),
     ("issues-board", open_issues_board),
@@ -463,6 +472,12 @@ fn ship_at(ws: &mut HeadlessWorkspace, pr: Option<ChangeReview>, agent: &str) {
     ensure_retry_after(ws);
     let run = run_id();
     if let Some(view) = ws.synced.runs.iter_mut().find(|v| v.id == run) {
+        if crate::run_change(view).is_none() {
+            *view = retry_after();
+            for (_, update) in crate::script() {
+                view.update(update);
+            }
+        }
         view.status = RunStatus::Finished(heiko_agent::event::StopReason::Stop);
     }
     let _ = ws.apply(

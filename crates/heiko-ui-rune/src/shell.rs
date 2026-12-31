@@ -20,7 +20,7 @@ pub(crate) mod luau_root;
 pub(crate) use luau_root::{
     ui_dispatch::issues::finish_issue_triage,
     ui_state::{
-        nav::is_app,
+        nav::{TWO_HALVES, is_app, session_beside, shows_session_only},
         setup_helpers as repository_folder,
         setup_helpers::RepositoryOperations,
     },
@@ -182,7 +182,7 @@ fn active_route_title(s: &RuneShellState) -> String {
             .unwrap_or_else(|| id.0.to_string()),
         Route::Issues { .. } => "Issues".to_owned(),
         Route::Issue { issue } => format!("Issues / {issue}"),
-        Route::PullRequest(_) => "Review & ship".to_owned(),
+        Route::PullRequest(_) => "Changes".to_owned(),
         Route::Plugin { plugin, page, .. } => {
             format_plugin_route_title(plugin, page)
         }

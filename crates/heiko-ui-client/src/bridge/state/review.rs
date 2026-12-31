@@ -3,32 +3,16 @@
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ValidationFreshness {
-    Current,
-    Stale { now_short: String },
-    Unknown,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ReviewChromeBadge {
     pub stage: &'static str,
     pub unpushed: u32,
 }
 
+/// What the forge's own checks say, and on which commit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ReviewValidationRow {
-    pub kind: &'static str,
-    pub outcome: String,
+pub struct ForgeChecks {
+    pub outcome: &'static str,
     pub on_short: String,
-    pub freshness: ValidationFreshness,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ReviewCommitRow {
-    pub title: String,
-    pub added: u32,
-    pub removed: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -51,11 +35,8 @@ pub struct ReviewAction {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ReviewStatusState {
     pub run: String,
-    pub title: String,
     pub stage: &'static str,
     pub stage_key: &'static str,
-    pub step: usize,
-    pub steps: &'static [&'static str],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review_label: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,7 +46,7 @@ pub struct ReviewStatusState {
     pub change: Option<ChangeCard>,
     pub editable: bool,
     pub has_link: bool,
-    pub validations: Vec<ReviewValidationRow>,
-    pub commits: Vec<ReviewCommitRow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forge_checks: Option<ForgeChecks>,
     pub actions: Vec<ReviewAction>,
 }

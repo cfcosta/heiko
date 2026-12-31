@@ -28,7 +28,7 @@ change. No step keeps a shim for what it replaces.
   halves. A window under 1120 px has room for one half at a time.
 - A chat that is not on screen keeps its replies unread.
 
-## 3. A repository change is a thing
+## 3. A repository change is a thing (built 2026-12-31)
 
 - The host gives a run's changed files and its last test runs as data.
 - Pages Changes and Checks beside the session. A run with a checkout

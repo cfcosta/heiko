@@ -4,12 +4,10 @@
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::state::review::{
     ChangeCard,
+    ForgeChecks,
     ReviewAction,
     ReviewChromeBadge,
-    ReviewCommitRow,
     ReviewStatusState,
-    ReviewValidationRow,
-    ValidationFreshness,
 };
 use heiko_ui_state::{
     pull_request::{
@@ -54,24 +52,24 @@ enum Stage {
 }
 
 impl Stage {
-    fn meta(self) -> (&'static str, &'static str, usize) {
+    fn meta(self) -> (&'static str, &'static str) {
         match self {
-            Self::Working => ("Working", "working", 0),
-            Self::Review => ("Ready for review", "review", 0),
-            Self::Writing => ("Writing", "writing", 0),
-            Self::Draft => ("Draft", "draft", 1),
-            Self::Outdated => ("Draft out of date", "outdated", 0),
-            Self::Opening => ("Opening", "opening", 1),
-            Self::Updating => ("Pushing update", "updating", 2),
-            Self::InReview => ("In review", "in_review", 2),
-            Self::Ready => ("Ready to merge", "ready", 3),
-            Self::Merging => ("Merging", "merging", 3),
-            Self::Merged => ("Merged", "merged", 4),
-            Self::Closed => ("Closed", "closed", 2),
-            Self::Bookmarked => ("Bookmark saved", "bookmarked", 2),
-            Self::Publishing => ("Submission saved", "publishing", 1),
-            Self::FollowUp => ("Merged with local changes", "follow_up", 0),
-            Self::Failed => ("Failed", "failed", 0),
+            Self::Working => ("Working", "working"),
+            Self::Review => ("Ready for review", "review"),
+            Self::Writing => ("Writing", "writing"),
+            Self::Draft => ("Draft", "draft"),
+            Self::Outdated => ("Draft out of date", "outdated"),
+            Self::Opening => ("Opening", "opening"),
+            Self::Updating => ("Pushing update", "updating"),
+            Self::InReview => ("In review", "in_review"),
+            Self::Ready => ("Ready to merge", "ready"),
+            Self::Merging => ("Merging", "merging"),
+            Self::Merged => ("Merged", "merged"),
+            Self::Closed => ("Closed", "closed"),
+            Self::Bookmarked => ("Bookmark saved", "bookmarked"),
+            Self::Publishing => ("Submission saved", "publishing"),
+            Self::FollowUp => ("Merged with local changes", "follow_up"),
+            Self::Failed => ("Failed", "failed"),
         }
     }
 }
@@ -259,7 +257,8 @@ impl<'a> Screen<'a> {
         ws: &'a HeadlessWorkspace,
         state: &'a RuneShellState,
     ) -> Option<Self> {
-        let Route::PullRequest(id) = ws.route() else {
+        // A phone gives the change a screen of its own.
+        let (Route::Run(id) | Route::PullRequest(id)) = ws.route() else {
             return None;
         };
         let run = ws.synced.runs.iter().find(|r| &r.id == id)?;
@@ -350,7 +349,7 @@ impl<'a> Screen<'a> {
     }
 
     fn status(&self, state: &RuneShellState) -> ReviewStatusState {
-        let (stage, stage_key, step) = self.stage.meta();
+        let (stage, stage_key) = self.stage.meta();
         let local = matches!(
             self.review,
             Some(ChangeReview::Local(_) | ChangeReview::Bookmarked(_))
@@ -391,20 +390,7 @@ impl<'a> Screen<'a> {
             Stage::Draft if change.as_ref().is_some_and(|c|!local && c.title.trim().is_empty())=>blockers.push("Enter a title to open this pull request.".into()),
             _=>{}
         }
-        let mut validations = Vec::new();
-        let mut commits = Vec::new();
-        if let Some(p) = self.review.and_then(ChangeReview::proposal) {
-            commits = p
-                .commits
-                .iter()
-                .take(64)
-                .map(|c| ReviewCommitRow {
-                    title: display(&c.title, 160),
-                    added: c.added,
-                    removed: c.removed,
-                })
-                .collect();
-        }
+        let mut forge_checks = None;
         let mut review_label_text = None;
         if let Some(p) = self.review.and_then(ChangeReview::pull)
             && let PrState::Open {
@@ -417,12 +403,10 @@ impl<'a> Screen<'a> {
         {
             review_label_text = Some(review_label(*review));
             let on = checks_on.as_deref();
-            validations.push(validation(
-                "Checks",
-                checks.label(),
-                on,
-                Some(&p.head),
-            ));
+            forge_checks = Some(ForgeChecks {
+                outcome: checks.label(),
+                on_short: on.map_or("-", short).to_owned(),
+            });
             if self.stage != Stage::Updating {
                 match self.run.revision.as_deref() {
                     Some(revision) if revision != p.revision => {
@@ -449,50 +433,21 @@ impl<'a> Screen<'a> {
         }
         ReviewStatusState {
             run: self.run.id.0.to_string(),
-            title: display(&self.run.title, 200),
             stage,
             stage_key,
-            step,
-            steps: if local {
-                &["Review", "Bookmark"]
-            } else {
-                &["Review", "Open", "Checks", "Merge"]
-            },
             review_label: review_label_text,
             error: self.error.map(|e| display(e, 640)),
             blockers,
             change,
             editable: self.editable(),
             has_link: self.link().is_some(),
-            validations,
-            commits,
+            forge_checks,
             actions: self
                 .actions(state)
                 .iter()
                 .map(|a| a.describe(self))
                 .collect(),
         }
-    }
-}
-
-fn validation(
-    kind: &'static str,
-    outcome: &str,
-    on: Option<&str>,
-    now: Option<&str>,
-) -> ReviewValidationRow {
-    let freshness = match (on, now) {
-        (Some(on), Some(now)) if on == now => ValidationFreshness::Current,
-        (Some(_), Some(now)) => ValidationFreshness::Stale {
-            now_short: short(now).to_owned(),
-        },
-        _ => ValidationFreshness::Unknown,
-    };
-    ReviewValidationRow {
-        kind,
-        outcome: display(outcome, 160),
-        on_short: on.map_or("-", short).to_owned(),
-        freshness,
     }
 }
 

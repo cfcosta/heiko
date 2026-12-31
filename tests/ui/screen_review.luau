@@ -3,89 +3,83 @@ local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
 
-t.screen("review and ship draft shows commits and emits Publish and Back to run", function(app)
+t.screen("a draft shows beside its session and opens the pull request", function(app)
 	app:desktop()
 	app:open("ship-draft")
+	app:assert_route('Run(RunId("retry-after"))')
 	app:assert_text("Honor retry-after on 429 and 503")
-	app:assert_text("heiko-agent · heiko/retry-after-3f2a91 → main")
-	app:assert_text("feat(heiko-ai): honor retry-after on 429 and 503")
+	app:assert_text("heiko/retry-after-3f2a91 → main")
 	app:assert_text("Draft")
-	t.equal(ui.find_button(app, "Open pull request") ~= nil, true, "Open pull request button is visible")
-	t.equal(ui.find_button(app, "Back to run") ~= nil, true, "Back to run button is visible")
+	app:assert_visible("composer-input")
 	app:assert_layout_clean()
 
 	app:take_events()
 	ui.click_button(app, "Open pull request")
-	local events = app:take_events()
-	local created = nil
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.Publish ~= nil then
-			created = ev.Publish
-		end
+	local created = ui.events(app, "Publish")
+	t.equal(#created, 1)
+	t.equal(created[1].run, "retry-after")
+	t.equal(created[1].request.Open.title, "Honor retry-after on 429 and 503")
+end)
+
+t.screen("each changed file opens and closes on its diff", function(app)
+	app:desktop()
+	app:open("ship-ready")
+	local file = "crates/heiko-ai/src/retry.rs"
+	local hunk = "@@ -131,1 +131,3 @@"
+	local shown = ui.count_text(app, hunk)
+	ui.click_button(app, file)
+	t.equal(ui.count_text(app, hunk), shown - 1)
+	app:assert_layout_clean()
+	ui.click_button(app, file)
+	t.equal(ui.count_text(app, hunk), shown)
+	app:assert_layout_clean()
+end)
+
+t.screen("checks show the tests the session ran, newest first", function(app)
+	for _, mode in { "desktop", "phone" } do
+		app[mode](app)
+		app:open("ship-ready")
+		ui.click_button(app, "Checks")
+		app:assert_text("Checks on GitHub")
+		app:assert_text("cargo nextest run -p heiko-ai retry::")
+		app:assert_text("honors_http_date")
+		app:assert_layout_clean()
+		ui.click_button(app, "Changes")
+		app:assert_text("crates/heiko-ai/src/retry.rs")
 	end
-	t.equal(created ~= nil, true, "clicking Open pull request emits Publish")
-	t.equal(created.run, "retry-after", "Publish targets the active run")
-	t.equal(created.request.Open.title, "Honor retry-after on 429 and 503", "Publish carries PR title")
+end)
 
-	ui.click_button(app, "Back to run")
-	t.equal(app:route(), 'Run(RunId("retry-after"))', "Back to run returns to the run screen")
-	app:assert_layout_clean()
-
-	app:phone()
-	app:open("ship-draft")
-	t.equal(ui.find_button(app, "Open pull request") ~= nil, true, "Open pull request button is visible on phone")
-	t.equal(ui.find_button(app, "Back to run") ~= nil, true, "Back to run button is visible on phone")
+t.screen("a session that changed nothing has its tab to itself", function(app)
+	app:desktop()
+	app:open("run")
+	t.equal(ui.find_button(app, "Checks"), nil)
+	app:host_update({ Change = { run = "retry-after", change = { Err = "The repository is gone" } } })
+	app:assert_text("The repository is gone")
+	app:assert_visible("composer-input")
+	app:host_update({ Change = { run = "retry-after", change = { Ok = json.null } } })
+	t.equal(ui.find_button(app, "Checks"), nil)
 	app:assert_layout_clean()
 end)
 
-t.screen("opened pull request screen shows checks and opens GitHub URL", function(app)
-	app:desktop()
-	app:open("pr-opened")
-	app:assert_text("Honor retry-after on 429 and 503")
-	app:assert_text("Validation")
-	app:assert_text("passed")
-	t.equal(ui.find_button(app, "Open on GitHub") ~= nil, true, "Open on GitHub button is visible")
-	t.equal(ui.find_button(app, "Back to run") ~= nil, true, "Back to run button is visible")
-	app:assert_layout_clean()
-
-	app:take_open_urls()
-	ui.click_button(app, "Open on GitHub")
-	local urls = app:take_open_urls()
-	t.equal(#urls, 1, "clicking Open on GitHub queues one external URL")
-	t.equal(
-		urls[1],
-		"https://github.com/cfcosta/heiko-agent/pull/142",
-		"Open on GitHub pushes the PR URL"
-	)
-
-	ui.click_button(app, "Back to run")
-	t.equal(app:route(), 'Run(RunId("retry-after"))', "Back to run returns to the run screen")
-	app:assert_layout_clean()
-
-	app:phone()
-	app:open("pr-opened")
-	t.equal(ui.find_button(app, "Open on GitHub") ~= nil, true, "Open on GitHub button is visible on phone")
-	t.equal(ui.find_button(app, "Back to run") ~= nil, true, "Back to run button is visible on phone")
-	app:assert_layout_clean()
+t.screen("an opened pull request links to GitHub on desktop and phone", function(app)
+	for _, mode in { "desktop", "phone" } do
+		app[mode](app)
+		app:open("pr-opened")
+		app:assert_text("Honor retry-after on 429 and 503")
+		app:take_open_urls()
+		ui.click_button(app, "Open on GitHub")
+		t.equal(app:take_open_urls(), { "https://github.com/cfcosta/heiko-agent/pull/142" })
+		app:assert_layout_clean()
+	end
 end)
 
-t.screen("pull request screens show branch context on desktop and phone", function(app)
-	app:desktop()
-	app:open("pr")
-	app:assert_text("Review & ship")
-	app:assert_layout_clean()
-
-	app:open("pr-opened")
-	app:assert_text("Review & ship")
-	app:assert_layout_clean()
-
-	-- Verify PR screens at phone width too.
+t.screen("a phone shows the change on a screen of its own", function(app)
 	app:phone()
-	app:open("pr")
-	app:assert_text("Review & ship")
-	app:assert_layout_clean()
-
-	app:open("pr-opened")
-	app:assert_text("Review & ship")
+	app:open("ship-ready")
+	app:assert_route('PullRequest(RunId("retry-after"))')
+	app:desktop()
+	app:assert_route('Run(RunId("retry-after"))')
+	app:assert_visible("composer-input")
+	app:assert_text("crates/heiko-ai/src/retry.rs")
 	app:assert_layout_clean()
 end)

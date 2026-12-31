@@ -68,12 +68,11 @@ t.screen("client_run_header keeps the session title while review state changes",
 	-- Owner and title render once in the main pane (no duplicate header from body).
 	t.equal(count_text(app, "Alpha", 244), 1, "owner renders once in client run header")
 	assert_title_once(app, "Initial alpha run", "title renders once in client run header")
-	t.equal(has_text(app, "Review", 244), true, "finished run offers review")
-	t.equal(has_text(app, "Ready for review", 244), true, "initial review stage is shown")
+	t.equal(has_text(app, "Checks", 244), false, "a session that changed nothing has its tab to itself")
 	app:assert_layout_clean()
 
 	app:phone()
-	ui.assert_button_hittable(app, "Review")
+	ui.assert_button_hittable(app, "Changes")
 	app:assert_layout_clean()
 	app:desktop()
 
@@ -99,15 +98,17 @@ t.screen("client_run_header keeps the session title while review state changes",
 		},
 	})
 	assert_title_once(app, "Initial alpha run", "review leaves the session title intact")
-	t.equal(has_text(app, "Review", 244), true, "review entry stays eligible")
+	app:assert_text("Review of the alpha change")
 	t.equal(has_text(app, "Draft", 244), true, "new review stage is shown")
 	app:assert_layout_clean()
 
-	-- Activate Review -> exact PullRequest route for run-a with no stray events.
+	-- A phone opens the change on a screen of its own, with no stray events.
+	app:phone()
 	app:take_events()
-	click_button(app, "Review", 244)
+	click_button(app, "Changes")
 	app:assert_route('PullRequest(RunId("run-a"))')
-	t.equal(#app:take_events(), 0, "review navigation emits no stray workspace events")
+	app:assert_text("Review of the alpha change")
+	t.equal(#app:take_events(), 0, "opening the change emits no stray workspace events")
 end)
 
 t.screen("client_run_header clears review on replacement or unavailability, supports Back, alerts, and opt-in boundary", function(app)
@@ -147,7 +148,6 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	})
 	click_button(app, "Soon replaced run", 244)
 	app:assert_route('Run(RunId("run-vanish"))')
-	t.equal(has_text(app, "Review", 244), true)
 
 	app:seed_run({
 		id = "run-vanish",
@@ -158,7 +158,6 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	})
 	t.equal(has_text(app, "Soon replaced run", 244), false, "no stale title after replacement")
 	assert_title_once(app, "Replacement live run", "replacement title renders once")
-	t.equal(has_text(app, "Review", 244), false, "no review offer from prior revision")
 
 	-- Move the run out of the active workspace so the selected run is unavailable.
 	app:seed_run({
@@ -173,7 +172,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 		local named = el.text == "Other owner run" and el.x >= 244 and el.y >= 48
 		t.equal(named, false, "foreign owner run never leaks into header")
 	end
-	t.equal(has_text(app, "Review", 244), false, "no review offer when unavailable")
+	t.equal(has_text(app, "Checks", 244), false, "no change when unavailable")
 	t.equal(has_text(app, "Run not found", 244), true, "missing-run fallback renders")
 	app:assert_layout_clean()
 

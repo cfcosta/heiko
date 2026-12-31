@@ -1032,6 +1032,35 @@ impl HeadlessWorkspace {
         Some(self.save_tabs(&tabs, now))
     }
 
+    /// A computer shows what a run changed in the run's tab: `beside` its
+    /// session, or alone where both do not fit. The way back does not lead
+    /// to the same tab again.
+    pub fn open_change_tab(
+        &mut self,
+        beside: bool,
+        now: u64,
+    ) -> Vec<WorkspaceEvent> {
+        let Route::PullRequest(run) = &self.route else {
+            return Vec::new();
+        };
+        self.route = Route::Run(run.clone());
+        self.back_stack
+            .pop_if(|entry| Thing::of(&entry.route) == Thing::of(&self.route));
+        let mut events: Vec<_> =
+            self.settle_tab(false, now).into_iter().collect();
+        if let Some(thing) = Thing::of(&self.route)
+            && let Some(size) = self.tabs().size(&thing)
+        {
+            let shown = match size {
+                TabSize::Session | TabSize::Both if !beside => TabSize::Thing,
+                TabSize::Session => TabSize::Both,
+                size => size,
+            };
+            events.extend(self.resize_tab(&thing, shown, now));
+        }
+        events
+    }
+
     /// Closes the tab of `thing`; its session goes on. The one on show
     /// makes room for the nearest tab whose thing `exists`, and the way
     /// back no longer leads to it.
@@ -2182,6 +2211,24 @@ mod tab_tests {
     }
 
     #[test]
+    fn a_change_opens_in_the_tab_of_its_session() {
+        let mut ws = workspace();
+        go(&mut ws, Route::Models, 2);
+        go(&mut ws, Route::run_id("a"), 3);
+        let a = Thing::of(&Route::run_id("a")).unwrap();
+        ws.resize_tab(&a, TabSize::Session, 4);
+        ws.navigate(Route::pull_request("a"));
+        ws.open_change_tab(true, 5);
+        assert_eq!(ws.route(), &Route::run_id("a"));
+        assert_eq!(ws.tabs().size(&a), Some(TabSize::Both));
+        ws.navigate(Route::pull_request("a"));
+        ws.open_change_tab(false, 6);
+        assert_eq!(ws.tabs().size(&a), Some(TabSize::Thing));
+        ws.go_back();
+        assert_eq!(ws.route(), &Route::Models);
+    }
+
+    #[test]
     fn closing_the_tab_on_show_opens_its_neighbour_with_its_owner() {
         let mut ws = workspace();
         go(&mut ws, app("crm"), 2);
@@ -2263,6 +2310,18 @@ mod tab_tests {
                 _ => {
                     ws.navigate(screens[at].clone());
                 }
+            }
+            let beside = tc.draw(gs::booleans());
+            let asked = match ws.route() {
+                Route::PullRequest(run) => Some(run.clone()),
+                _ => None,
+            };
+            ws.open_change_tab(beside, now);
+            if let Some(run) = asked {
+                assert_eq!(ws.route(), &Route::Run(run));
+                let size = ws.tabs().size(&Thing::of(ws.route()).unwrap());
+                assert!(size == Some(TabSize::Thing) || beside);
+                assert_ne!(size, Some(TabSize::Session));
             }
             let shown = ws.route().clone();
             ws.settle_tab(is_app(&shown), now);

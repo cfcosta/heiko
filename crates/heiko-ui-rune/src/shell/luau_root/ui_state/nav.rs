@@ -340,7 +340,7 @@ pub(in crate::shell::luau_root) fn open_tabs(
 }
 
 /// Two halves need this much window. A narrower one shows them in turns.
-pub(in crate::shell::luau_root) const TWO_HALVES: f32 = 1120.0;
+pub(crate) const TWO_HALVES: f32 = 1120.0;
 
 /// The sizes of the tab on show, when it has a thing and a session.
 pub(in crate::shell::luau_root) fn tab_sizes(
@@ -350,11 +350,21 @@ pub(in crate::shell::luau_root) fn tab_sizes(
     if state.is_remote() || phone_layout(state) {
         return None;
     }
-    let saved = state.with_workspace(|ws| {
+    let (saved, one_half) = state.with_workspace(|ws| {
         let thing = Thing::of(ws.route())?;
-        matches!(thing, Thing::App { .. })
-            .then(|| ws.tabs().size(&thing))
-            .flatten()
+        let one_half = match &thing {
+            Thing::App { .. } => TabSize::Thing,
+            Thing::Run { .. } => {
+                let run = ws.route().run()?;
+                if !ws.synced.reviews.contains_key(run)
+                    && !state.run_changes.shows(run)
+                {
+                    return None;
+                }
+                TabSize::Session
+            }
+        };
+        Some((ws.tabs().size(&thing)?, one_half))
     })?;
     Some(if width >= TWO_HALVES {
         TabSizes {
@@ -364,12 +374,23 @@ pub(in crate::shell::luau_root) fn tab_sizes(
     } else {
         TabSizes {
             now: match saved {
-                TabSize::Both => TabSize::Thing,
+                TabSize::Both => one_half,
                 one => one,
             },
             all: &TabSize::ONE_HALF,
         }
     })
+}
+
+/// Whether the session has the whole tab to itself.
+pub(crate) fn shows_session_only(state: &RuneShellState, width: f32) -> bool {
+    tab_sizes(state, width).is_none_or(|sizes| sizes.now == TabSize::Session)
+}
+
+/// Whether the session shares the tab with its thing.
+pub(crate) fn session_beside(state: &RuneShellState) -> bool {
+    tab_sizes(state, state.window_size.0)
+        .is_some_and(|sizes| sizes.now == TabSize::Both)
 }
 
 /// The desktop, drawer and lists publish the same typed destinations.

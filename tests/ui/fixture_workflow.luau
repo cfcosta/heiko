@@ -20,7 +20,7 @@ local families = {
 	Accounts = "accounts",
 	NewRun = "new new-run",
 	Setup = "memory-import-setup welcome setup github token model github-signed-in plan-signing-in model-signed-in plan-declined not-eligible ready repos",
-	PullRequest = "pr ship-review ship-local pr-opened ship-draft ship-outdated ship-stale ship-ready",
+	PullRequest = "pr ship-review ship-local pr-opened ship-draft ship-outdated ship-stale ship-ready ship-checks",
 	Issues = "issues issues-board issues-list issues-proposed",
 	Issue = "issue issue-pr issue-empty issue-edit",
 	Pair = "pair pair-scan pair-address pair-paired pair-unreachable outbox",
@@ -86,8 +86,10 @@ local function pair_step(app, name)
 	end
 end
 
-local function exercise(app, name, family)
+local function exercise(app, name, family, phone)
 	local route = app:route()
+	-- A computer shows a change in the tab of its session.
+	if family == "PullRequest" and not phone then family = "Run" end
 	t.equal(string.match(route, "^%a+"), family, name)
 	app:take_events()
 	if family == "Setup" then
@@ -142,7 +144,7 @@ for family, names in pairs(families) do
 				app:reset()
 				app[mode](app)
 				app:open(name)
-				exercise(app, name, family)
+				exercise(app, name, family, mode == "phone")
 				app:assert_layout_clean()
 			end
 		end)

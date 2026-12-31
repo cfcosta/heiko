@@ -118,7 +118,7 @@ impl RuneScreenRunner {
         let width = width.max(1.0);
         let height = height.max(1.0);
         self.viewport = (width, height);
-        self.runtime.state.window_size = (width, height);
+        self.runtime.state.window_size.1 = height;
         self.runtime.state.apply(ShellAction::Resize(width));
         self.runtime.set_viewport(self.viewport, self.scale);
         self.runtime.invalidate();

@@ -182,6 +182,7 @@ fn push_update_requires_the_reviewed_head_and_local_revision() {
         });
     let mut runner = screen(proposal.clone());
     runner.resize(390., 844.);
+    click_label(&mut runner, "Changes");
     let mut pull = PullRequest {
         revision: proposal.revision.clone(),
         proposal,
@@ -208,7 +209,6 @@ fn push_update_requires_the_reviewed_head_and_local_revision() {
         revision: Some(id.to_owned()),
     };
     apply_update(&mut runner, &revision("local-version-a"), 2);
-    assert!(has_text_substr(&runner, "Original commits · 1"));
     assert!(has_text_substr(&runner, "Local revision local-version-a"));
     click_before_redraw(
         &mut runner,

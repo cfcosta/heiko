@@ -2,6 +2,7 @@
 //! and workspace dispatch for Heiko's Rune interface (ADR 0045, ADR 0075).
 
 pub(crate) mod commands;
+pub(crate) mod run_changes;
 pub(crate) mod submission;
 use submission::{PendingSaves, Save};
 type ComposerSave = Save<heiko_crdt::egwalker::DraftSlot>;
@@ -290,6 +291,7 @@ pub struct RuneShellState {
     /// A pending review action or the failure the user can retry.
     pub(crate) ship_requests:
         std::collections::BTreeMap<heiko_agent::tool::RunId, ShipRequest>,
+    pub(crate) run_changes: run_changes::RunChanges,
     steering: heiko_ui_shell::Steering,
 
     /// Most recent host alert, shown on the run that was on screen when it
@@ -423,6 +425,7 @@ impl RuneShellState {
             inspector_selected: None,
             expanded_cards: HashSet::new(),
             ship_requests: std::collections::BTreeMap::new(),
+            run_changes: Default::default(),
             steering: Default::default(),
 
             run_alert: None,
@@ -716,6 +719,11 @@ impl RuneShellState {
                 );
             }
             HostUpdate::Event(event) => self.steering.observe(event),
+            HostUpdate::Change { run, change } => {
+                let change = change.clone().map(|c| c.map(|c| *c));
+                self.run_changes.answer(run, change);
+            }
+            HostUpdate::Snapshot(_) => self.run_changes.ask_again(),
             HostUpdate::RepositoryFinished { scope, error } => {
                 self.repository_operations.finish(scope, error.as_deref());
             }
@@ -837,6 +845,30 @@ impl RuneShellState {
         drop(ws);
         crate::shell::reconcile_account_slices(self);
         self.settle_tab();
+        self.ask_for_change();
+    }
+
+    /// Keeps what the run on show changed up to date.
+    fn ask_for_change(&mut self) {
+        let mut changes = std::mem::take(&mut self.run_changes);
+        let asked = self.with_workspace(|ws| {
+            changes.retain(|id| ws.synced.runs.iter().any(|r| r.id == *id));
+            let run = ws.selected_client_run()?;
+            changes.ask(run).then(|| run.id.clone())
+        });
+        self.run_changes = changes;
+        self.pending_workspace_events.extend(
+            asked.map(|run| {
+                WorkspaceEvent::Command(HostCommand::Change { run })
+            }),
+        );
+    }
+
+    /// Whether the inspector has room beside the session. The thing of the
+    /// tab takes that room first.
+    pub(crate) fn inspector_beside(&self) -> bool {
+        self.layout().allows_inspector()
+            && crate::shell::shows_session_only(self, self.window_size.0)
     }
 
     /// Every way of opening an app or a run leads to its tab (ADR 0093).
@@ -846,6 +878,12 @@ impl RuneShellState {
         if self.is_remote() || self.is_compact() {
             return;
         }
+        let now = heiko_ui_state::class_a::now_nanos();
+        // A change shows in its session's tab, and not on a screen of its
+        // own as on a phone.
+        let beside = self.window_size.0 >= crate::shell::TWO_HALVES;
+        let opened = self.lock_workspace().open_change_tab(beside, now);
+        self.pending_workspace_events.extend(opened);
         let page = self.with_workspace(|ws| {
             let thing = Thing::of(ws.route())?;
             (!ws.tabs().contains(&thing)).then(|| ws.route().clone())
@@ -855,7 +893,6 @@ impl RuneShellState {
         };
         let is_app = matches!(route, Route::Plugin { .. })
             && crate::shell::is_app(self, &route);
-        let now = heiko_ui_state::class_a::now_nanos();
         let event = self.lock_workspace().settle_tab(is_app, now);
         self.pending_workspace_events.extend(event);
     }
@@ -1280,6 +1317,7 @@ impl RuneShellState {
                         width: clamped.round() as u32,
                         layout: next,
                     });
+                    self.settle_tab();
                 }
             }
             ShellAction::TogglePhoneDrawer => {
@@ -1291,7 +1329,7 @@ impl RuneShellState {
                 }
             }
             ShellAction::ToggleInspector => {
-                if self.layout().allows_inspector() {
+                if self.inspector_beside() {
                     self.inspector_open = !self.inspector_open;
                     self.observation.record(|| ShellEvent::InspectorChanged {
                         open: self.inspector_open,
@@ -1515,7 +1553,7 @@ impl RuneShellState {
     /// Whether the inspector panel (Desktop embedded) or inspector drawer
     /// (Narrow/Phone overlay) is currently visible.
     pub fn inspector_visible(&self) -> bool {
-        if self.layout().allows_inspector() {
+        if self.inspector_beside() {
             self.inspector_open
         } else {
             self.overlay.is_inspector()

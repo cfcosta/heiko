@@ -10,7 +10,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app[mode](app)
 		for _, entry in ipairs({
 			{ "ship-review", "Ready for review", "Prepare review" },
-			{ "ship-local", "Local bookmark", "Save bookmark" },
+			{ "ship-local", "Draft", "Save bookmark" },
 			{ "ship-draft", "Draft", "Open pull request" },
 			{ "ship-outdated", "Draft out of date", "Rewrite draft" },
 			{ "ship-stale", "In review", "Open on GitHub" },
@@ -58,8 +58,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		t.equal(ui.find_button(app, "Merge pull request"), nil)
 		t.equal(ui.find_button(app, "Save bookmark"), nil)
 		app:assert_layout_clean()
-		ui.click_button(app, "Back to run")
-		app:assert_route('Run(RunId("retry-after"))')
 	end)
 end
 
@@ -70,7 +68,6 @@ t.screen("a stale title cannot recreate a saved submission", function(app)
 	app:type(" edited")
 	app:click("pr-body")
 	app:type(" Evidence")
-	app:phone()
 	app:take_events()
 	ui.click_button(app, "Open pull request")
 	local sent = ui.events(app, "Publish")

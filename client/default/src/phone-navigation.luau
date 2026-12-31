@@ -62,7 +62,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 			table.insert(
 				secondary,
 				ui.style(
-					ui.button("Review", { kind = "run_header_open_review" }, "run-review-ship"),
+					ui.button("Changes", { kind = "run_header_open_review" }, "run-review-ship"),
 					review_style
 				)
 			)

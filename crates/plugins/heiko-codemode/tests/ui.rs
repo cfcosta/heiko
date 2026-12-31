@@ -92,6 +92,7 @@ fn capture_card(data: CallData, state: ToolState) -> Value {
             id: RunId("run-1".into()),
             is_live: true,
             checkout: None,
+            change: None,
             tool_cards: vec![ToolCard {
                 call_id: CALL.into(),
                 tool: "codemode".into(),

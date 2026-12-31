@@ -89,7 +89,6 @@ pub enum ShellCommand {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReviewCommand {
     ReviewOpenLink { run: String },
-    ReviewBackToRun,
     ReviewSubmit { run: String, version: String },
 }
 
@@ -476,8 +475,12 @@ mod tests {
             Some(UiCommand::Shell(ShellCommand::Back))
         );
         assert_eq!(
-            UiCommand::from_value(json!({ "kind": "review_back_to_run" })),
-            Some(UiCommand::Review(ReviewCommand::ReviewBackToRun))
+            UiCommand::from_value(
+                json!({ "kind": "review_open_link", "run": "a" })
+            ),
+            Some(UiCommand::Review(ReviewCommand::ReviewOpenLink {
+                run: "a".into()
+            }))
         );
         assert_eq!(
             UiCommand::from_value(json!({ "kind": "models_refresh" })),

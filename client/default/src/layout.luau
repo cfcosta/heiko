@@ -5,6 +5,9 @@ local kit = require("./ui-kit")
 local agent_panel = require("./agent-panel")
 local layout = {}
 
+-- The session beside what it changed.
+local SESSION = 420
+
 -- A plugin can disappear while its page is still open.
 local function main(window: heiko.Window, navigation: heiko.Navigation, children: heiko.RootChildren, overlays: { heiko.Overlay }): heiko.Piece
 	local state = window.state
@@ -34,8 +37,8 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 	elseif state.issues_board then
 		if not kit.enabled(window, "heiko-issues") then return unavailable() end
 		return require("./issues-board").render(state.issues_board, window, navigation, children)
-	elseif state.review_status then
-		return require("./review-status").render(state.review_status, window, navigation, children)
+	elseif state.route ~= nil and state.route.route == "pull_request" then
+		return require("./run-change").render(window, children)
 	elseif state.active_work then
 		return require("./active-work").render(state.active_work, window, navigation)
 	elseif state.conversations then
@@ -91,6 +94,10 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 	elseif state.new_run then
 		return require("./new-run").render(state.new_run, window, navigation, children)
 	elseif state.run_chrome then
+		local shown = require("./tabs").size(window)
+		if shown == "thing" then
+			return require("./run-change").render(window, children)
+		end
 		local transcript = require("./transcript-page")
 		local page: transcript.Page? = state.transcript_page
 		local run_body = if page and state.run_chrome.kind == "ready"
@@ -109,6 +116,9 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 			then require("./inspector").render_toggle(insp)
 			else nil
 		local run_view = require("./run-header").render(state.run_chrome, window, navigation, run_body, children, details_toggle)
+		if shown == "both" then
+			return heiko.ui.split(run_view, require("./run-change").render(window, children), SESSION, "right")
+		end
 		if insp and insp.placement == "pane" and insp.open then
 			return heiko.ui.split(require("./inspector").render_panel(insp, window, navigation, children), run_view, 280, "right")
 		end

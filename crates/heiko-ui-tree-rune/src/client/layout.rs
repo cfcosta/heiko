@@ -123,8 +123,14 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 && chrome == Chrome::Main
                 && *side == SplitSide::Left;
             let rail_structural = is_structural_pane(rail);
+            // The left side navigates. The right one holds a page of its
+            // own: a session beside its thing, or details.
+            let rail_chrome = match side {
+                SplitSide::Left => Chrome::Rail,
+                SplitSide::Right => Chrome::Main,
+            };
             let rail_el =
-                self.node(rail, Chrome::Rail, controls, input, shortcuts)?;
+                self.node(rail, rail_chrome, controls, input, shortcuts)?;
             let content_structural = is_structural_pane(content);
             let content_el =
                 self.node(content, Chrome::Main, controls, input, shortcuts)?;

@@ -393,6 +393,31 @@ impl RuneSession {
         }))
     }
 
+    /// Says what a run changed as soon as it is asked, like the demo's
+    /// host. A test sees the page of a session, and not the question.
+    fn answer_changes(&mut self) -> bool {
+        let state = self.runner.state_mut();
+        let mut asked = Vec::new();
+        state.pending_workspace_events.retain(|event| match event {
+            WorkspaceEvent::Command(heiko_ui_state::HostCommand::Change {
+                run,
+            }) => {
+                asked.push(run.clone());
+                false
+            }
+            _ => true,
+        });
+        self.pairing_events_seen = self
+            .pairing_events_seen
+            .min(state.pending_workspace_events.len());
+        for run in &asked {
+            let update =
+                state.with_workspace(|ws| crate::change_update(ws, run));
+            state.apply_host_update(&update, 0);
+        }
+        !asked.is_empty()
+    }
+
     fn settle(&mut self) {
         if let Some(tree) = self.tree.as_mut() {
             tree.invalidate();
@@ -402,6 +427,10 @@ impl RuneSession {
         } else {
             self.runner.invalidate();
             self.runner.settle();
+            while self.answer_changes() {
+                self.runner.invalidate();
+                self.runner.settle();
+            }
         }
     }
 
@@ -793,6 +822,9 @@ impl RuneSession {
     }
 
     fn handle_op(&mut self, args: Value) -> Result<Value, String> {
+        if self.answer_changes() {
+            self.settle();
+        }
         let op = args["op"]
             .as_str()
             .ok_or_else(|| "missing `op` in tools.ui call".to_owned())?;

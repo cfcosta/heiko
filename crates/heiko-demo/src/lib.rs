@@ -9,6 +9,8 @@ use heiko_agent::{
     tool::{RunId, ToolOutput},
 };
 use heiko_ai::message::{Usage, UsageCost};
+use heiko_ui_data::diff::FileDiff;
+use heiko_ui_plugin::vcs::RunChange;
 use heiko_ui_state::{
     catalog::{Catalog, Repo, StoreInfo},
     pairing::{Computer, PairStep, Pairing, PairingUpdate, Progress},
@@ -28,6 +30,7 @@ use heiko_ui_state::{
     update::HostUpdate,
     view::{
         ContextWindow,
+        Item,
         Limits,
         PlanField,
         PluginStatus,
@@ -267,6 +270,7 @@ fn rotation_jitter() -> RunView {
                 pass(0.012, "heiko-ai ws::proto::pool::tests::deadline_is_jittered")
             ),
             0,
+            7_100,
         ),
     );
     s.end_turn(102_000, 800, 0.05);
@@ -1105,6 +1109,54 @@ impl Script {
     }
 }
 
+/// The demo host's answer to `HostCommand::Change`.
+pub fn change_update(ws: &HeadlessWorkspace, run: &RunId) -> HostUpdate {
+    let view = ws.synced.runs.iter().find(|view| &view.id == run);
+    let change = view.and_then(run_change);
+    HostUpdate::Change {
+        run: run.clone(),
+        change: Ok(change.map(Box::new)),
+    }
+}
+
+/// What the demo's host says a run changed: the edits its calls made.
+pub fn run_change(run: &RunView) -> Option<RunChange> {
+    let mut files: Vec<FileDiff> = Vec::new();
+    for item in &run.items {
+        let Item::Tool(card) = item else { continue };
+        let Some(diff) = card
+            .data
+            .result
+            .as_ref()
+            .filter(|result| !result.error)
+            .and_then(|result| result.details.as_ref()?.get("diff")?.as_str())
+        else {
+            continue;
+        };
+        let Some(path) = card.data.args["path"].as_str() else {
+            continue;
+        };
+        for file in heiko_ui_data::diff::parse_files(&format!(
+            "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n{diff}"
+        )) {
+            match files.iter_mut().find(|other| other.path == file.path) {
+                Some(other) => {
+                    other.added += file.added;
+                    other.removed += file.removed;
+                    other.hunks.extend(file.hunks);
+                }
+                None => files.push(file),
+            }
+        }
+    }
+    (!files.is_empty()).then(|| RunChange {
+        base: AGENT_PUSHED.into(),
+        head: AGENT_HEAD.into(),
+        uncommitted: run.status.is_live(),
+        files,
+    })
+}
+
 fn base64_of(bytes: &[u8]) -> String {
     use base64::Engine as _;
     base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -1127,7 +1179,7 @@ fn plain(ansi: &str) -> String {
     out
 }
 
-fn term_output(ansi: &str, code: i32) -> ToolOutput {
+fn term_output(ansi: &str, code: i32, ms: u64) -> ToolOutput {
     let text = plain(ansi);
     let text = if code == 0 {
         text
@@ -1136,7 +1188,7 @@ fn term_output(ansi: &str, code: i32) -> ToolOutput {
     };
     ToolOutput {
         details: Some(json!({ "term": {
-            "status": "exited", "exitCode": code,
+            "status": "exited", "exitCode": code, "elapsedMs": ms,
         }})),
         ..ToolOutput::text(text)
     }
@@ -1833,7 +1885,7 @@ pub fn script() -> Vec<Step> {
         900,
         "c5t",
         "cargo nextest run -p heiko-ai",
-        term_output(&failing_tests(), 100),
+        term_output(&failing_tests(), 100, 41_300),
     );
     s.exec(
         600,
@@ -1855,7 +1907,7 @@ pub fn script() -> Vec<Step> {
         800,
         "c7",
         "cargo nextest run --workspace",
-        term_output(&workspace_tests(), 0),
+        term_output(&workspace_tests(), 0, 88_600),
     );
     s.read(300, "c8", "crates/heiko-ai/src/client.rs", lines(610));
     s.read(
@@ -1917,7 +1969,7 @@ pub fn script() -> Vec<Step> {
     );
     log.push_str(&summary);
     s.term_chunk(300, "c11", &log);
-    s.end_tool(300, "c11", term_output(&log, 0));
+    s.end_tool(300, "c11", term_output(&log, 0, 5_900));
     s.tool(200, LOG_CALL, "vcs_log", json!({}), change_log());
     s.tool(
         200,

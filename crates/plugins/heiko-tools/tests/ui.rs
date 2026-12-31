@@ -105,6 +105,7 @@ fn only_a_successful_result_with_a_diff_mounts_a_diff_slot() {
             id: RunId("run-1".into()),
             is_live: true,
             checkout: None,
+            change: None,
             tool_cards: vec![
                 make_card("c-ok", Some(json!({ "diff": diff })), false),
                 make_card("c-err", Some(json!({ "diff": diff })), true),
@@ -152,6 +153,7 @@ fn artifact_grant_fold_reloads_and_surface_projects_bounded_metadata() {
             id: RunId("run-1".into()),
             is_live: true,
             checkout: None,
+            change: None,
             tool_cards: Vec::new(),
             plugin_states: BTreeMap::from([(
                 NAME.to_owned(),

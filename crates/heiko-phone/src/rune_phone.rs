@@ -837,6 +837,13 @@ mod tests {
             .navigate_workspace(Route::Run(AgentRunId("run-2".into())));
         let mut sent = Vec::new();
         assert!(phone.forward_events(|_, event| sent.push(event)));
+        // Opening the second run asks what it changed.
+        let asked = sent.pop();
+        assert!(matches!(
+            asked,
+            Some(WorkspaceEvent::Command(HostCommand::Change { run }))
+                if run.0.as_ref() == "run-2"
+        ));
         assert_eq!(sent, pending);
         assert!(
             !phone

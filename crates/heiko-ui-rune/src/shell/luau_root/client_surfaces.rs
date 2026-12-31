@@ -69,7 +69,10 @@ fn convert_route(route: &Route) -> SurfaceRoute {
     }
 }
 
-fn build_surface_run(workspace: &HeadlessWorkspace) -> Option<SurfaceRun> {
+fn build_surface_run(
+    state: &RuneShellState,
+    workspace: &HeadlessWorkspace,
+) -> Option<SurfaceRun> {
     let run = workspace.selected_client_run()?;
     let tool_cards = run
         .items
@@ -86,6 +89,7 @@ fn build_surface_run(workspace: &HeadlessWorkspace) -> Option<SurfaceRun> {
             .checkout
             .as_ref()
             .map(|id| workspace.synced.catalog.checkout_name(id).to_owned()),
+        change: state.run_changes.get(&run.id).cloned(),
         tool_cards,
         plugin_states: run.plugin_states.clone(),
     })
@@ -117,7 +121,7 @@ impl ClientSurfaceHost for RuneShellState {
     }
 
     fn selected_run(&self) -> Option<SurfaceRun> {
-        self.with_workspace(build_surface_run)
+        self.with_workspace(|ws| build_surface_run(self, ws))
     }
 
     fn open_run_owner(&self, id: &RunId) -> Option<OwnerId> {

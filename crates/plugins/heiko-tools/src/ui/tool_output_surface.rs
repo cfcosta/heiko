@@ -1072,7 +1072,7 @@ impl ParsedCommand {
     }
 }
 
-fn took(ms: u64) -> String {
+pub(super) fn took(ms: u64) -> String {
     match ms / 1000 {
         0..10 => format!("{:.1} s", ms as f64 / 1000.0),
         s @ 10..60 => format!("{s} s"),
@@ -1511,6 +1511,7 @@ mod tests {
                     id: RunId(std::sync::Arc::from("42")),
                     is_live: true,
                     checkout: None,
+                    change: None,
                     tool_cards: cards,
                     plugin_states: BTreeMap::new(),
                 },
