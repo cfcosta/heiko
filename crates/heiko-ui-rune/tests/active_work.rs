@@ -2,7 +2,6 @@
 //! by lane, with open, stop and close, on the desktop and the phone.
 
 use heiko_agent::{event::StopReason, tool::RunId};
-use heiko_ui_plugin::OwnerId;
 use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
     route::Route,
@@ -27,7 +26,7 @@ use crate::common::{
 /// and an idle docbert run.
 fn state(width: f32) -> RuneShellState {
     let catalog = make_catalog(&[
-        ("personal", "heiko"),
+        ("agent-0199b283-f06a-722b-8c75-476700ee1000", "heiko"),
         ("agent-0199b283-f06a-722b-8c75-476700ee1001", "docbert"),
     ]);
     let mut state = RuneShellState::new_workspace(width);
@@ -39,7 +38,12 @@ fn state(width: f32) -> RuneShellState {
             "agent-0199b283-f06a-722b-8c75-476700ee1001",
             RunStatus::Finished(StopReason::Error("x".into())),
         ),
-        make_run("working", "working", "personal", RunStatus::Running),
+        make_run(
+            "working",
+            "working",
+            "agent-0199b283-f06a-722b-8c75-476700ee1000",
+            RunStatus::Running,
+        ),
         make_run(
             "idle",
             "idle",
@@ -49,7 +53,7 @@ fn state(width: f32) -> RuneShellState {
     ] {
         state.apply_host_update(&HostUpdate::Run(Box::new(view)), 2);
     }
-    state.select_owner(OwnerId::Personal);
+    state.select_owner(heiko_ui_plugin::sample::CEO);
     state.navigate_workspace(Route::Active);
     state.take_workspace_events();
     install_default_root(&mut state);
@@ -172,21 +176,32 @@ fn the_sidebar_and_more_reach_it_and_count_what_needs_you() {
 
 #[test]
 fn nothing_open_says_so() {
-    let catalog = make_catalog(&[("personal", "heiko")]);
+    let catalog = make_catalog(&[(
+        "agent-0199b283-f06a-722b-8c75-476700ee1000",
+        "heiko",
+    )]);
     let runner = make_runner(PHONE, &catalog, None, Route::Active);
     assert!(has_live_text(&runner, "No sessions are open."));
 }
 
 #[test]
 fn sidebar_active_work_badge_excludes_finished_and_stopped_runs() {
-    let catalog = make_catalog(&[("personal", "heiko")]);
+    let catalog = make_catalog(&[(
+        "agent-0199b283-f06a-722b-8c75-476700ee1000",
+        "heiko",
+    )]);
     let mut state = RuneShellState::new_workspace(DESKTOP.0);
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
     for (id, reason) in [
         ("done-run", StopReason::Stop),
         ("stopped-run", StopReason::Cancelled),
     ] {
-        let run = make_run(id, id, "personal", RunStatus::Finished(reason));
+        let run = make_run(
+            id,
+            id,
+            "agent-0199b283-f06a-722b-8c75-476700ee1000",
+            RunStatus::Finished(reason),
+        );
         state.apply_host_update(&HostUpdate::Run(Box::new(run)), 2);
         // Mark as viewed so unread == 0 (Idle lane, not NeedsYou).
         state.navigate_workspace(Route::Run(RunId(id.into())));

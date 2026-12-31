@@ -24,6 +24,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SearchTarget {
     Route(Route),
+    AgentChat,
     Owner(heiko_ui_plugin::OwnerId),
     Repository(heiko_ui_plugin::RepoId),
 }
@@ -31,8 +32,8 @@ pub(super) enum SearchTarget {
 impl SearchTarget {
     pub(super) fn activate(self, state: &mut RuneShellState, tx: &mut Tx) {
         match self {
-            Self::Route(Route::NewRun) => {
-                if let Some(focus) = state.open_new_work() {
+            Self::AgentChat => {
+                if let Some(focus) = state.open_agent_chat() {
                     tx.focus_when_shown(focus, false);
                 }
             }
@@ -294,7 +295,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
     let phones_target =
         SearchTarget::Route(super::phones_route(layout.is_phone()));
     let routes = [
-        ("New run", SearchTarget::Route(Route::NewRun)),
+        ("Message your agent", SearchTarget::AgentChat),
         ("Issues", SearchTarget::Route(Route::board())),
         ("Conversations", SearchTarget::Route(Route::Conversations)),
         ("Models and accounts", SearchTarget::Route(Route::Models)),
@@ -382,8 +383,8 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
     // 5. Workspaces and repositories (shown when filtering so default list stays focused).
     if !query.is_empty() {
         s.with_workspace(|ws| {
-            for (id, owner) in ws.synced.catalog.team_owners() {
-                if matches(&owner.name) || matches(&id.to_string()) {
+            for (id, owner) in ws.synced.catalog.owners() {
+                if matches(&owner.name) {
                     push_result(
                         owner.name.clone(),
                         "workspace",
@@ -538,64 +539,6 @@ mod tests {
         assert!(
             agents.view.rows.iter().any(|r| r.label == "Manage team"),
             "searching 'Agents' should find Manage team"
-        );
-    }
-
-    #[test]
-    fn search_hides_personal_owner_when_ceo_exists_and_keeps_it_otherwise() {
-        use heiko_ui_plugin::{OwnerId, agents::AgentId};
-        use heiko_ui_state::{
-            catalog::{Catalog, OwnerCatalog},
-            update::HostUpdate,
-        };
-
-        // Without ceo: Personal remains searchable.
-        let mut legacy = RuneShellState::sample();
-        legacy.apply(ShellAction::OpenSearch);
-        legacy.search_input.text = "Personal".into();
-        let legacy_snap =
-            Snapshot::capture(&legacy, ShellLayout::Desktop).unwrap();
-        assert!(
-            legacy_snap
-                .targets
-                .values()
-                .any(|t| *t == SearchTarget::Owner(OwnerId::Personal)),
-            "legacy catalog without ceo should keep Personal searchable"
-        );
-
-        // With ceo: Personal is hidden from search results while ceo is found.
-        let ceo = AgentId::allocate().scope();
-        let mut modern = RuneShellState::new_workspace(1440.0);
-        modern.apply_host_update(
-            &HostUpdate::Catalog(Box::new(Catalog {
-                owners: Some(OwnerCatalog::new([
-                    (OwnerId::Personal, "Personal"),
-                    (ceo, "ceo"),
-                ])),
-                ..Catalog::default()
-            })),
-            0,
-        );
-        modern.apply(ShellAction::OpenSearch);
-        modern.search_input.text = "Personal".into();
-        let hidden = Snapshot::capture(&modern, ShellLayout::Desktop).unwrap();
-        assert!(
-            !hidden
-                .targets
-                .values()
-                .any(|t| *t == SearchTarget::Owner(OwnerId::Personal)),
-            "Personal must be hidden from search when ceo exists"
-        );
-        modern.search_input.text = "ceo".into();
-        modern.search_revision += 1;
-        let ceo_snap =
-            Snapshot::capture(&modern, ShellLayout::Desktop).unwrap();
-        assert!(
-            ceo_snap
-                .targets
-                .values()
-                .any(|t| *t == SearchTarget::Owner(ceo)),
-            "ceo must be searchable as a workspace owner"
         );
     }
 }

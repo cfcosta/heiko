@@ -12,7 +12,7 @@ local INERT_SCRIPT = '-- INERT_MARKER_DO_NOT_EVAL\nerror("must never execute")\n
 local function setup_run(app, run_id, title)
 	app:seed_catalog({
 		owners = fixtures.owners({
-			{ id = "personal", name = "Alpha" },
+			{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "Alpha" },
 		}),
 	})
 	app:host_update({ History = json.decode("[]") })
@@ -21,7 +21,7 @@ local function setup_run(app, run_id, title)
 	app:seed_run({
 		id = run_id,
 		title = title,
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = "Run codemode script",
 	})

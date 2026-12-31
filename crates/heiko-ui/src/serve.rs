@@ -931,7 +931,7 @@ mod tests {
         let catalog = Catalog {
             repos: vec![r0.clone(), r1.clone()],
             owners: Some(OwnerCatalog::new([(
-                heiko_ui_plugin::OwnerId::Personal,
+                heiko_ui_plugin::sample::CEO,
                 "proj",
             )])),
             ..Catalog::default()

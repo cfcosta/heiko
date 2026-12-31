@@ -13,7 +13,7 @@ local ENVRC_SITE = "export SITE_KEY=inert-site-secret\n"
 
 local function make_catalog()
 	return fixtures.catalog({
-		owners = fixtures.owners({ { id = "personal", name = "Personal" } }),
+		owners = fixtures.owners({ { id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "ceo" } }),
 		plugin_data = {
 			["heiko-direnv"] = {
 				direnv = true,
@@ -34,7 +34,7 @@ local function make_live_run(id, direnv_record)
 	return {
 		Run = fixtures.run({
 			id = id,
-			owner = "personal",
+			owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 			title = id,
 			model = "gpt-6-luna",
 			status = "Running",

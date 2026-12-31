@@ -1,6 +1,6 @@
 //! What heiko-skills keeps of the app, as the host draws it (ADR 0050, gap
-//! K): the commands it lists, the page `nav` opens, and the folders
-//! `reveal` may show.
+//! K): the page `nav` opens and the folders `reveal` may show; and the
+//! commands it lists for an agent.
 
 use heiko_luau_plugins::{
     agent::Active,
@@ -12,7 +12,7 @@ use heiko_testing::block_on_io;
 use serde_json::json;
 
 #[test]
-fn the_host_draws_its_commands_page_and_folders() {
+fn the_host_draws_its_page_and_folders_and_lists_commands() {
     let home = tempfile::tempdir().unwrap();
     let person = home.path().join("person");
     std::fs::create_dir_all(person.join("release-notes")).unwrap();
@@ -47,12 +47,10 @@ fn the_host_draws_its_commands_page_and_folders() {
     ))
     .view;
     assert_eq!(view.error, None);
-    let names: Vec<&str> = view
-        .commands
-        .iter()
-        .map(|command| command.name.as_str())
-        .collect();
-    assert_eq!(names, ["release-notes"]);
+    assert_eq!(
+        super::commands(&person),
+        json!({"release-notes": "Writes release notes"})
+    );
     // The folder that is no skill is on the page, not on the row.
     assert!(view.value["nav"]["detail"].is_string());
     assert!(view.value["nav"]["badge"].is_null());
@@ -84,7 +82,7 @@ fn app_view_succeeds_with_more_than_64_skills() {
     let loaded = super::loaded();
     let files = Files::new(&loaded.declaration.uses.files, None, None)
         .with_data(home.path().join("data"))
-        .with_skills(Some(person));
+        .with_skills(Some(person.clone()));
     let active = Active {
         settings: loaded.declaration.default_settings(),
         loaded,
@@ -107,11 +105,7 @@ fn app_view_succeeds_with_more_than_64_skills() {
     .view;
     assert_eq!(view.error, None);
     assert!(view.page.is_some(), "skills library page must render");
-    assert!(
-        view.commands.len() >= 70,
-        "expected >=70 commands, got {}",
-        view.commands.len()
-    );
+    assert_eq!(super::commands(&person).as_object().unwrap().len(), 70);
     assert!(
         view.value["nav"]["detail"]
             .as_str()

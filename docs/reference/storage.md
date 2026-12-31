@@ -11,8 +11,8 @@ is the source of truth for both the application and the query checker.
 1. `create_run` reserves an ID, agent and model. An unclaimed reservation
    stays out of the session list.
 2. `Append::Open` commits a `SessionOrigin`, a unique launch request ID and
-   the first batch together. Personal sessions can have one checkout.
-   An agent session is an Inbox or an assigned checkout. Only the
+   the first batch together. A session
+   is an Inbox or an assigned checkout. Only the
    Inbox accepts event deliveries. A checkout started by the Inbox keeps
    its local issue and original grant together. A retry after a restart can
    find the accepted session by request ID. A failed write leaves the ID

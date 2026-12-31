@@ -1191,7 +1191,11 @@ mod route_type_tests {
         let lua = Lua::new();
         let nav = navigation(&lua, &Arc::new(()), None).unwrap();
         let select = nav.get::<mlua::Function>("owner").unwrap();
-        assert!(select.call::<Value>("personal").is_ok());
+        assert!(
+            select
+                .call::<Value>("agent-0199b283-f06a-722b-8c75-476700ee1000")
+                .is_ok()
+        );
         assert!(
             select
                 .call::<Value>("agent-0199b283-f06a-722b-8c75-476700ee1002")

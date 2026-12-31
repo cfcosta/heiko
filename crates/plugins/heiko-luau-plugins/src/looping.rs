@@ -16,12 +16,12 @@
 //!   or `fatal`) or `{ stop = "length" }`; `name`: the run's model, `m`
 //!   unless given.
 //! - `settings` overrides the plugin defaults. `agent` selects a named
-//!   identity. Omit it for a personal session. `reasoning`, `clock` and
+//!   identity. Without one it is the sample agent. `reasoning`, `clock` and
 //!   `retry = { max_attempts }` configure the model and agent.
 //! - `plugins`: others of heiko's own after this one, each
 //!   `{ name, settings }`.
 //! - `files`: the workspace, a path to its text, `{ base64 }` or
-//!   `{ png = { width, height } }`; `skills`: the person's skills folder,
+//!   `{ png = { width, height } }`; `skills`: the agent's skills folder,
 //!   as the host has it, written the same way.
 //! - `tools`: fake tools beside the plugin's, a name to what it answers:
 //!   a text, or a list taken in order, the last kept; `{ error }` fails.
@@ -79,6 +79,20 @@ use crate::{
 
 mod spec;
 use spec::{Commit, Reply, Script, Sequence, Step};
+
+/// Who a loop runs as when its test names no agent.
+fn default_agent() -> heiko_ui_plugin::agents::SessionOwner {
+    heiko_ui_plugin::agents::Identity {
+        id: heiko_ui_plugin::sample::CEO_AGENT,
+        name: "ceo".to_owned().try_into().expect("a valid name"),
+        purpose: "Run a plugin's test"
+            .to_owned()
+            .try_into()
+            .expect("a purpose"),
+        servers: Default::default(),
+    }
+    .into()
+}
 
 /// The most a loop runs: real time, model turns and every hook.
 pub const LOOP_LIMIT: Duration = Duration::from_secs(60);
@@ -286,7 +300,11 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
             let mut written = BTreeMap::new();
             seed(&work, std::mem::take(&mut spec.files), Some(&mut written))?;
             if let Some(skills) = &mut spec.skills {
-                seed(&dir.path().join("skills"), std::mem::take(skills), None)?;
+                seed(
+                    &dir.path().join("agent/skills"),
+                    std::mem::take(skills),
+                    None,
+                )?;
             }
             seed(
                 &dir.path().join("data"),
@@ -312,10 +330,7 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
     let llm = spec.take_model();
     let stores = Arc::new(crate::store::Stores::at(dir.path().join("stores")));
     let searches = Arc::new(crate::search::SearchIndexes::in_memory());
-    let owner = spec
-        .agent
-        .take()
-        .map_or(heiko_ui_plugin::agents::SessionOwner::Personal, Into::into);
+    let owner = spec.agent.take().map_or_else(default_agent, Into::into);
     let owner_id = owner.id();
     let mut run = heiko_ui_plugin::RunCtx::new(
         owner,
@@ -489,11 +504,11 @@ impl Looped {
                 folders: crate::files::Folders {
                     workspace: Some(self.dir.join("work")),
                     blobs_root: Some(self.dir.join("blobs")),
-                    skills: self
+                    agent: self
                         .spec
                         .skills
                         .is_some()
-                        .then(|| self.dir.join("skills")),
+                        .then(|| self.dir.join("agent")),
                     repository: self
                         .run
                         .checkout

@@ -158,7 +158,6 @@ record!(PageAddress {
 tagged!(Route, "route" {
     0 => Home = "home",
     1 => Run = "run" { 0 => run: String },
-    2 => NewRun = "new_run",
     3 => Conversations = "conversations",
     4 => More = "more",
     7 => Plugins = "plugins",

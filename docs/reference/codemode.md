@@ -257,10 +257,10 @@ returns a copy. Entries can hold inline JSON or an artifact reference.
   request is reported while it runs (see "Events").
 - A failed request raises a Lua error with the error's text.
 
-### HTTP (an agent's runs only)
+### HTTP
 
-- Heiko supplies `http` to named agent sessions. Personal sessions
-  and app views have no HTTP capability.
+- Heiko supplies `http` to agents’ sessions. App views have no HTTP
+  capability.
 - `http.request { method?, url, headers?, body?, timeout? }` calls the
   tool and returns `{ status, headers, body, json, artifact, truncated }`
   ([tools.md](tools.md), "http"). `method` is `GET` when left out;

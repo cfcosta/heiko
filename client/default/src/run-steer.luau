@@ -70,7 +70,7 @@ end
 
 local function render_ended(reason: string): heiko.Piece
 	local start = ui.style(
-		ui.button("New run", { kind = "run_steer_start_new_run" }, "run-ended-new-run-btn"),
+		ui.button("Message the agent", { kind = "run_steer_ask_agent" }, "run-ended-ask-agent"),
 		{ variant = "primary", selected = true }
 	)
 

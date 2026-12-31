@@ -21,7 +21,7 @@ function ScriptedHost.new(app, viewport, spec)
 		default_model = spec.default_model or "gpt-6.2-sol",
 		signed_in = spec.signed_in or false,
 		pull_requests = spec.pull_requests or false,
-		owners = spec.owners or { { id = "personal", name = "Personal" } },
+		owners = spec.owners or { { id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "ceo" } },
 		repos = spec.repos or {},
 		available_repos = spec.available_repos or (mobile and {
 			{ name = "acme/mobile", description = "Mobile app", branch = "main" },
@@ -51,6 +51,26 @@ function ScriptedHost:push_catalog()
 	})
 end
 
+-- A session the agent starts, with its first words.
+function ScriptedHost:start(prompt)
+	local id = self.id_prefix .. tostring(self.next_run)
+	self.next_run = self.next_run + 1
+	self.app:seed_run({
+		id = id,
+		title = prompt,
+		owner = self.owners[1].id,
+		model = self.default_model,
+		prompt = prompt,
+	})
+	self.app:run_event({
+		TextDelta = {
+			run = id,
+			parent = json.null,
+			delta = self.reply_prefix .. prompt,
+		},
+	})
+end
+
 function ScriptedHost:step()
 	local events = self.app:take_events()
 	for _, ev in ipairs(events) do
@@ -70,30 +90,6 @@ function ScriptedHost:step()
 				self:push_catalog()
 			end
 			require("checkout").complete(self.app, req.request, if failed then "Failed" else "Added")
-		elseif type(ev) == "table" and ev.SetDefaultModel ~= nil then
-			self.default_model = ev.SetDefaultModel.choice.model
-			self:push_catalog()
-		elseif type(ev) == "table" and ev.NewRun ~= nil then
-			local req = ev.NewRun
-			local id = self.id_prefix .. tostring(self.next_run)
-			self.next_run = self.next_run + 1
-			self.app:seed_run({
-				id = id,
-				title = req.prompt,
-				owner = "personal",
-				checkout = req.checkout,
-				model = req.model.model ~= "" and req.model.model or self.default_model,
-				prompt = req.prompt,
-				-- Echoed so the interface opens the run it asked for.
-				request = req.request,
-			})
-			self.app:run_event({
-				TextDelta = {
-					run = id,
-					parent = json.null,
-					delta = self.reply_prefix .. req.prompt,
-				},
-			})
 		elseif type(ev) == "table" and ev.Say ~= nil then
 			local req = ev.Say
 			self.app:run_event({
@@ -136,7 +132,7 @@ t.screen("desktop onboarding recovers from repository and clone failures and ope
 	host:step()
 	app:assert_visible("Continue")
 	app:click("Continue")
-	app:assert_route("Issues { view: Board, column: None, filters: {} }")
+	app:assert_route("Home")
 	for _, event in app:take_events() do assert(event ~= "RefreshRepos") end
 	app:click("Repositories")
 	app:click("Add a repository")
@@ -171,47 +167,28 @@ t.screen("desktop onboarding recovers from repository and clone failures and ope
 	app:assert_layout_clean()
 end)
 
-t.screen("desktop chat journey creates, switches, steers, and cancels runs", function(app)
+t.screen("desktop chat journey opens, switches, steers, and cancels runs", function(app)
 	app:fresh()
 
 	local host = ScriptedHost.new(app, "desktop", {
 		signed_in = true,
 		pull_requests = true,
 		owners = {
-			{ id = "personal", name = "acme-app" },
+			{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "acme-app" },
 			{ id = fixtures.scope("docbert"), name = "docs" },
 		},
 		repos = { { name = "acme/api" }, { name = "acme/docs" } },
 	})
 	host:push_catalog()
 
-	-- Exit setup into NewRun.
+	-- Setup ends in the agent's chat.
 	app:click("Get started")
 	app:click("Continue")
-	app:assert_route("Issues { view: Board, column: None, filters: {} }")
-	ui.click_button(app, "New run")
-	app:assert_route("NewRun")
-
-	-- Pick GPT-5.4 from the inline composer model picker.
-	app:click("composer-model-picker")
-	app:assert_visible("model-picker-popover")
-	app:click("pick-model-gpt-5.4")
-	host:step()
-	app:assert_text("gpt-5.4")
-
-	-- Start two scripted runs (submitting run 1 auto-navigates to scripted-1).
-	app:click("composer-input")
-	app:type("Add rate limiting to API")
-	app:click("composer-submit")
-	host:step()
-	app:assert_route('Run(RunId("scripted-1"))')
-
-	ui.click_button(app, "New run")
-	app:click("composer-input")
-	app:type("Update API changelog")
-	app:click("composer-submit")
-	host:step()
-	app:assert_route('Run(RunId("scripted-2"))')
+	app:assert_route("Home")
+	-- The agent starts two changes. Neither takes you away from its chat.
+	host:start("Add rate limiting to API")
+	host:start("Update API changelog")
+	app:assert_route("Home")
 
 	-- Both runs appear in the sidebar and clicking switches between them.
 	assert(ui.find_button(app, "Add rate limiting to API") ~= nil, "expected scripted-1 in sidebar")
@@ -260,7 +237,7 @@ t.screen("phone onboarding clones a selected repository and opens the workspace"
 	app:assert_visible("Continue")
 	app:assert_layout_clean()
 	app:click("Continue")
-	app:assert_route("Issues { view: Board, column: None, filters: {} }")
+	app:assert_route("Home")
 	for _, event in app:take_events() do assert(event ~= "RefreshRepos") end
 	app:click("More")
 	app:click("Repositories")
@@ -283,7 +260,7 @@ t.screen("phone onboarding clones a selected repository and opens the workspace"
 	app:assert_layout_clean()
 end)
 
-t.screen("phone chat journey creates, switches, steers, and cancels runs", function(app)
+t.screen("phone chat journey opens, switches, steers, and cancels runs", function(app)
 	app:fresh()
 	app:phone()
 
@@ -291,42 +268,20 @@ t.screen("phone chat journey creates, switches, steers, and cancels runs", funct
 		signed_in = true,
 		pull_requests = true,
 		owners = {
-			{ id = "personal", name = "mobile-ws" },
+			{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "mobile-ws" },
 		},
 		repos = { { name = "acme/mobile" } },
 	})
 	host:push_catalog()
 
-	-- Exit setup into NewRun.
+	-- Setup ends in the agent's chat.
 	app:click("Get started")
 	app:click("Continue")
-	app:assert_route("Issues { view: Board, column: None, filters: {} }")
-	ui.click_button(app, "New run")
-	app:assert_route("NewRun")
-	app:assert_layout_clean()
-
-	-- Pick model on phone composer.
-	app:click("composer-model-picker")
-	app:assert_visible("model-picker-popover")
-	app:assert_layout_clean()
-	app:click("pick-model-gpt-5.4")
-	host:step()
-	app:assert_text("gpt-5.4")
-
-	-- Start two runs from phone composer (run 1 auto-navigates to mrun-1).
-	app:click("composer-input")
-	app:type("Fix safe area inset")
-	app:click("composer-submit")
-	host:step()
-	app:assert_route('Run(RunId("mrun-1"))')
-	app:assert_layout_clean()
-
-	ui.click_button(app, "New run")
-	app:click("composer-input")
-	app:type("Polish touch targets")
-	app:click("composer-submit")
-	host:step()
-	app:assert_route('Run(RunId("mrun-2"))')
+	app:assert_route("Home")
+	-- The agent starts two changes. Neither takes you away from its chat.
+	host:start("Fix safe area inset")
+	host:start("Polish touch targets")
+	app:assert_route("Home")
 	app:assert_layout_clean()
 
 	-- Open phone drawer via bottom More tab and select run 1.

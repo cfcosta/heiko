@@ -4,10 +4,10 @@ mod active_work;
 mod common;
 mod draft_sync;
 mod issue_triage;
-mod launch;
 mod live_text_selection;
 mod outbox;
 mod pull_request;
+mod repository_import;
 mod search;
 mod shell_observation;
 mod slash_submission;
@@ -37,16 +37,7 @@ fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
         let mut state = RuneShellState::new(width);
         assert!(state.with_workspace(|ws| ws.synced.catalog.owners.is_none()));
         assert!(state.with_workspace(|ws| ws.synced.runs.is_empty()));
-        assert_eq!(state.active_owner(), heiko_ui_plugin::OwnerId::Personal);
-        assert!(state.active_model_choice().model.is_empty());
-
-        state.navigate_workspace(Route::NewRun);
-        state.set_composer_text("before the catalog arrives");
-        state.take_workspace_events();
-        state.apply(ShellAction::SubmitPrompt);
-        assert!(state.take_workspace_events().is_empty());
-        assert_eq!(state.composer_text(), "before the catalog arrives");
-        assert!(state.with_workspace(|ws| ws.synced.runs.is_empty()));
+        assert_eq!(state.active_owner(), heiko_ui_plugin::OwnerId::Nobody);
 
         let missing = RunId("missing-run".into());
         state.navigate_workspace(Route::Run(missing));
@@ -66,20 +57,13 @@ fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
             &HostUpdate::Snapshot(Box::new(snapshot.clone())),
             1,
         );
-        assert_eq!(state.route(), Route::board());
+        assert_eq!(state.active_owner(), heiko_ui_plugin::sample::CEO);
+        assert_eq!(state.route(), Route::Home);
         assert!(state.active_run_id().is_none());
         let own = RunId("run-2".into());
         state.navigate_workspace(Route::Run(own.clone()));
         state.set_composer_text("send to the restored run");
         state.take_workspace_events();
-        state.apply_host_update(
-            &HostUpdate::LaunchFailed {
-                request: heiko_ui_state::RequestId::fresh(),
-                error: "stale refusal".into(),
-            },
-            2,
-        );
-        assert_eq!(state.composer_text(), "send to the restored run");
         state.apply(ShellAction::SubmitPrompt);
         let events = state.take_workspace_events();
         let sends = events
@@ -141,7 +125,6 @@ impl ShellStateMachine {
                 Route::board(),
                 Route::Conversations,
                 Route::More,
-                Route::NewRun,
                 Route::run_id("run-1"),
                 Route::Conversations,
                 Route::Models,

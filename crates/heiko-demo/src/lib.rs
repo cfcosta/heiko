@@ -85,7 +85,7 @@ pub const GOAL: &str = "All tests in heiko-ai pass and cargo clippy is clean";
 
 pub fn retry_after() -> RunView {
     let mut view = RunView::new(run_id(), "retry-after", "coder", MODEL)
-        .with_checkout(heiko_ui_plugin::RepoId("heiko-agent".into()))
+        .in_owner(heiko_ui_plugin::sample::CEO, "heiko-agent")
         .started("today 04:31");
     view.limits = Limits {
         max_turns: Some(20),
@@ -106,10 +106,10 @@ pub fn retry_after() -> RunView {
 const HISTORY_STUBS: &str = "\
 agent-0199b283-f06a-722b-8c75-476700ee1001|docbert|docbert-main|Sep 20 10:00|0|3|41000|0.031|Set up the hybrid BM25 + ColBERT search pipeline and index fixtures.
 agent-0199b283-f06a-722b-8c75-476700ee1002|homelab.nix|homelab-main|Sep 20 10:05|0|2|22000|0.018|Audit NixOS host modules for deprecated options before the 25.05 bump.
-personal|heiko-agent|plugin-docs|yesterday 22:10|0|14|388000|0.42|Document the Luau plugin hooks and manifest schema in docs/reference/.
-personal|heiko-agent|mutants-triage|Sep 26 19:02|0|20|497000|1.07|Run cargo-mutants on heiko-ai and add tests for every surviving mutant.
-personal|heiko-agent|lane-audit|Sep 26 11:47|0|17|462000|2.0|Audit every WebSocket lane state transition for leaked continuations.
-personal|heiko-agent|grep-all-cores|Sep 25 16:20|0|5|96000|0.112|Parallelize grep across worker threads without breaking line order.
+agent-0199b283-f06a-722b-8c75-476700ee1000|heiko-agent|plugin-docs|yesterday 22:10|0|14|388000|0.42|Document the Luau plugin hooks and manifest schema in docs/reference/.
+agent-0199b283-f06a-722b-8c75-476700ee1000|heiko-agent|mutants-triage|Sep 26 19:02|0|20|497000|1.07|Run cargo-mutants on heiko-ai and add tests for every surviving mutant.
+agent-0199b283-f06a-722b-8c75-476700ee1000|heiko-agent|lane-audit|Sep 26 11:47|0|17|462000|2.0|Audit every WebSocket lane state transition for leaked continuations.
+agent-0199b283-f06a-722b-8c75-476700ee1000|heiko-agent|grep-all-cores|Sep 25 16:20|0|5|96000|0.112|Parallelize grep across worker threads without breaking line order.
 agent-0199b283-f06a-722b-8c75-476700ee1001|docbert|pdf-ingest|today 04:02|1|5|131000|0.094|Stream PDF page extraction so large papers do not spike memory.
 agent-0199b283-f06a-722b-8c75-476700ee1001|docbert|rerank-latency|yesterday 18:40|0|9|204000|0.118|Profile the ColBERT reranker and cut p99 latency under 40 ms.
 agent-0199b283-f06a-722b-8c75-476700ee1001|docbert|bm25-tokenizer|Sep 26 09:15|0|6|88000|0.064|Handle CJK and hyphenated identifiers cleanly in the BM25 tokenizer.
@@ -165,18 +165,7 @@ pub fn history() -> Vec<RunView> {
             ] {
                 s.read(0, cid, path, lines(n));
             }
-            let docs = luau_fixture(heiko_luau_plugins::names::ASK, "docs");
-            let call = &docs["state"]["calls"][0];
-            s.start_tool(
-                call["call"].as_str().unwrap_or_default(),
-                "ask",
-                call["ask"].clone(),
-            );
             view = play(view, s);
-            apply_luau_reports(
-                &mut view,
-                luau(heiko_luau_plugins::names::ASK, "docs"),
-            );
             view.status = RunStatus::Running;
             return view;
         }
@@ -195,19 +184,6 @@ pub fn history() -> Vec<RunView> {
         view
     }));
     runs
-}
-
-fn apply_luau_reports(
-    view: &mut RunView,
-    records: impl IntoIterator<Item = Value>,
-) {
-    for body in records {
-        view.apply(&RunEvent::PluginReport {
-            run: view.id.clone(),
-            plugin: heiko_luau_plugins::NAME.into(),
-            body,
-        });
-    }
 }
 
 fn play(mut view: RunView, script: Script) -> RunView {
@@ -285,7 +261,7 @@ fn rotation_jitter() -> RunView {
     s.end_run(0, StopReason::Stop, 0.231);
     let mut view = play(
         RunView::new(id, "rotation-jitter", "coder", MODEL)
-            .with_checkout(heiko_ui_plugin::RepoId("heiko-agent".into()))
+            .in_owner(heiko_ui_plugin::sample::CEO, "heiko-agent")
             .on_issue("is-7a20")
             .started("today 02:10"),
         s,
@@ -678,7 +654,7 @@ pub fn catalog() -> Catalog {
     };
     Catalog {
         owners: Some(OwnerCatalog::new([
-            (heiko_ui_plugin::OwnerId::Personal, "Personal"),
+            (heiko_ui_plugin::sample::CEO, "ceo"),
             (
                 "agent-0199b283-f06a-722b-8c75-476700ee1001"
                     .parse()

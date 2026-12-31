@@ -51,8 +51,7 @@ impl UiCommand {
             || kind.starts_with("plugin_directory_")
         {
             serde_json::from_value(value).ok().map(Self::Nav)
-        } else if kind.starts_with("new_run_")
-            || kind.starts_with("run_")
+        } else if kind.starts_with("run_")
             || kind.starts_with("transcript_")
             || kind.starts_with("inspector_")
         {
@@ -169,7 +168,7 @@ pub enum IssuesCommand {
     IssuesBoardOpenIssue {
         target: IssueTarget,
     },
-    IssuesBoardStartRun {
+    IssuesBoardAskAgent {
         target: IssueTarget,
     },
     IssuesBoardNewIssue {
@@ -182,7 +181,7 @@ pub enum IssuesCommand {
         id: crate::operation::OperationId,
     },
     IssueDetailBack,
-    IssueDetailStartRun {
+    IssueDetailAskAgent {
         target: IssueTarget,
     },
     IssueDetailOpenDep {
@@ -249,6 +248,7 @@ pub enum SetupCommand {
 #[serde(rename_all = "snake_case")]
 pub enum PhoneAction {
     Search,
+    Chat,
     Details,
     Outbox,
 }
@@ -308,18 +308,6 @@ pub enum NavCommand {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RunCommand {
-    NewRunRetryLaunch {
-        request: heiko_identity::RequestId,
-    },
-    NewRunEditLaunch {
-        request: heiko_identity::RequestId,
-    },
-    NewRunDismissLaunch {
-        request: heiko_identity::RequestId,
-    },
-    NewRunOpenRecentRun {
-        run: String,
-    },
     RunHeaderCancel {
         run: String,
     },
@@ -332,7 +320,7 @@ pub enum RunCommand {
         run: String,
         request: heiko_identity::RequestId,
     },
-    RunSteerStartNewRun,
+    RunSteerAskAgent,
     TranscriptSelect {
         item: String,
     },
@@ -487,10 +475,10 @@ mod tests {
         );
         assert_eq!(
             UiCommand::from_value(
-                json!({ "kind": "issues_board_new_issue", "owner":"personal" })
+                json!({ "kind": "issues_board_new_issue", "owner":"agent-0199b283-f06a-722b-8c75-476700ee1000" })
             ),
             Some(UiCommand::Issues(IssuesCommand::IssuesBoardNewIssue {
-                owner: heiko_identity::OwnerId::Personal
+                owner: heiko_identity::sample::CEO
             }))
         );
         assert_eq!(

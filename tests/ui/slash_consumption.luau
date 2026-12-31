@@ -1,12 +1,12 @@
 local t = require("heiko").test
 local ui = require("ui")
+local fixtures = require("fixtures")
 local draft = ui.composer_text
 local g = t.gen
 
 local function inspect_commands(app)
 	for _, event in ipairs(app:take_events()) do
 		if type(event) == "table" then
-			t.equal(event.NewRun, nil)
 			t.equal(event.Say, nil)
 		end
 	end
@@ -14,7 +14,9 @@ end
 
 local function consume(app, phone, command, token, keyboard)
 	if phone then app:phone() else app:desktop() end
-	app:open("new-run")
+	fixtures.seed_alpha(app)
+	fixtures.seed_waiting(app, "run-a", "Alpha run", "Initial prompt")
+	ui.open_conversation(app, "Alpha run")
 	app:click("composer-input")
 	app:type(token)
 	app:take_events()
@@ -23,15 +25,14 @@ local function consume(app, phone, command, token, keyboard)
 	if command == "models" then
 		app:assert_route("Models")
 	else
-		app:assert_route("NewRun")
+		app:assert_route('Run(RunId("run-a"))')
 		t.equal(draft(app), "")
 		ui.click_button(app, "Issues")
 	end
-	ui.click_button(app, "New run")
-	app:assert_route("NewRun")
+	ui.open_conversation(app, "Alpha run")
 	t.equal(draft(app), "")
 	-- A later host update reprojects workspace state into the editor.
-	app:seed_run({ id = "other", title = "Other run", owner = "personal" })
+	app:seed_run({ id = "other", title = "Other run", owner = "agent-0199b283-f06a-722b-8c75-476700ee1000" })
 	t.equal(draft(app), "")
 end
 
@@ -62,14 +63,9 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app:click("composer-input")
 		app:type(prompt)
 		app:take_events()
-		if false then
-			ui.click_button(app, "Send", 244)
-		else
-			app:key("enter")
-		end
+		app:key("enter")
 		local sends = {}
 		for _, event in ipairs(app:take_events()) do
-			t.equal(event.NewRun, nil)
 			if event.Say then table.insert(sends, event.Say) end
 		end
 		t.equal(#sends, 1)

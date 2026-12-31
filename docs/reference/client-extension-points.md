@@ -1,6 +1,6 @@
 # Client extension point inventory
 
-See the [Rust point declarations](../../crates/heiko-ui-plugin/src/points.rs) and [Luau client SDK](../../crates/heiko-ui-client/src/heiko.d.luau). An `OwnerId` selects the personal workspace or a named agent, independently of any checkout.
+See the [Rust point declarations](../../crates/heiko-ui-plugin/src/points.rs) and [Luau client SDK](../../crates/heiko-ui-client/src/heiko.d.luau). An `OwnerId` selects an agent, independently of any checkout.
 
 Legacy contributions retain their registered provider as action owner. Rune orders collected contributions by declared order, registry order and declaration order within a provider. A reserved point has no mounted placement.
 

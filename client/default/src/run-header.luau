@@ -25,7 +25,7 @@ local function render(
 			key = "run-header",
 			children = {
 				kit.heading("Run not found"),
-				kit.body("Select a run from the sidebar or start a new run."),
+				kit.body("Select a run from the sidebar."),
 				ui.button("Back", { kind = "back" }, "run-missing-back"),
 			},
 		}
@@ -44,7 +44,7 @@ local function render(
 	local agent_parts = if agents and agents.page == "panel" then agent_panel.header_parts(agents.panel, window) else {}
 	local own_line = compact or tabs.narrow(window)
 	if phone_chrome then
-		if mcp_status then table.insert(items, mcp_status) end
+		if mcp_status then table.insert(agent_parts, 1, mcp_status) end
 	else
 		-- The tab says which run this is.
 		local title_parts = { kit.heading(chrome.owner) }

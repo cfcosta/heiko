@@ -218,17 +218,6 @@ impl RunView {
             RunEvent::Steered { source, text, .. } => {
                 self.push_input(source, text.clone())
             }
-            // The run's issue, once it has one (ADR 0075): one its agent
-            // opened as it works shows as soon as the run says it.
-            RunEvent::PluginReport { plugin, body, .. }
-                if &**plugin == heiko_ui_plugin::HOST_RECORD =>
-            {
-                if let Ok(heiko_ui_plugin::HostEntry::Assigned { issue }) =
-                    serde_json::from_value(body.clone())
-                {
-                    self.issue = Some(issue.into());
-                }
-            }
             RunEvent::PluginReport { plugin, body, .. } => {
                 if fold_plugins {
                     return self.fold_collecting(plugin, body).map(

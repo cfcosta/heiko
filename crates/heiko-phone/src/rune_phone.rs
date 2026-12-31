@@ -627,8 +627,8 @@ pub fn phone_app_spec() -> AppSpec<RuneShellState> {
             ("pairing", |s| {
                 s.apply(ShellAction::Navigate(Route::Pair(PairStep::Welcome)));
             }),
-            ("new_run", |s| {
-                s.apply(ShellAction::Navigate(Route::NewRun));
+            ("chat", |s| {
+                s.apply(ShellAction::Navigate(Route::Home));
             }),
             ("drawer", |s| {
                 s.apply(ShellAction::TogglePhoneDrawer);
@@ -765,18 +765,12 @@ mod tests {
             phone
                 .shell
                 .navigate_workspace(Route::Run(AgentRunId("a".into())));
-            phone
-                .shell
-                .apply(ShellAction::ActivateModel("before".into()));
             phone.shell.set_composer_text(prompt);
             phone.shell.take_workspace_events();
             phone.shell.apply(ShellAction::SubmitPrompt);
             phone
                 .shell
                 .navigate_workspace(Route::Run(AgentRunId("b".into())));
-            phone
-                .shell
-                .apply(ShellAction::ActivateModel("after".into()));
             let (sender, receiver) = std::sync::mpsc::channel();
             phone.poll_to(|remote, event| {
                 sender.send(event.clone()).unwrap();
@@ -788,16 +782,13 @@ mod tests {
                     matches!(
                         event,
                         WorkspaceEvent::Command(HostCommand::Say { .. })
-                            | WorkspaceEvent::Command(
-                                HostCommand::NewRun { .. }
-                            )
                     )
                 })
                 .collect();
             assert!(
                 matches!(observed.as_slice(),
-                    [WorkspaceEvent::Command(HostCommand::Say { run, text, model,  .. })]
-                        if run.0.as_ref() == "a" && text == prompt && model.model == "before"
+                    [WorkspaceEvent::Command(HostCommand::Say { run, text, .. })]
+                        if run.0.as_ref() == "a" && text == prompt
                 ),
                 "{observed:?}"
             );
@@ -1213,36 +1204,18 @@ mod tests {
         connect(&mut phone, 1);
         phone.shell.set_composer_text("old host private input");
         phone.shell.apply(ShellAction::SubmitPrompt);
-        phone.shell.update_workspace(|ws| {
-            let events = ws.launch_new_run(
-                "private change".into(),
-                Vec::new(),
-                Default::default(),
-                1,
-            );
-            ws.select_new_run_issue(Some("secret".into()));
-            ((), events)
-        });
         phone.apply_remote_out(RemoteOut::ClientScopeChanged(Some(scope(1))));
         let outstanding = |phone: &PhoneRuneState| {
-            let (launches, has_issue) = phone.shell.with_workspace(|ws| {
-                (ws.launches.all().len(), ws.new_run_issue().is_some())
-            });
-            (
-                phone.shell.pending_steers_for("chat").len(),
-                launches,
-                has_issue,
-            )
+            phone.shell.pending_steers_for("chat").len()
         };
-        assert_eq!(outstanding(&phone), (1, 1, true));
+        assert_eq!(outstanding(&phone), 1);
         phone.apply_remote_out(RemoteOut::ResetWorkspace);
         connect(&mut phone, 2);
-        assert_eq!(outstanding(&phone), (0, 0, false));
+        assert_eq!(outstanding(&phone), 0);
         assert!(!phone.shell.take_workspace_events().iter().any(
             |event| matches!(
                 event,
                 WorkspaceEvent::Command(HostCommand::Say { .. })
-                    | WorkspaceEvent::Command(HostCommand::NewRun { .. })
             )
         ));
         assert!(phone.shell.phone_client_root_ready());
@@ -1253,20 +1226,28 @@ mod tests {
         let mut phone = PhoneRuneState::new_with_embedded_client("phone");
         phone.apply_remote_out(RemoteOut::ClientScopeChanged(Some(scope(1))));
         let submit = |shell: &mut RuneShellState| {
-            shell.navigate_workspace(Route::NewRun);
+            shell.apply_host_update(
+                &HostUpdate::Run(Box::new(test_run("chat", "Chat", "ready"))),
+                1,
+            );
+            shell.navigate_workspace(Route::run_id("chat"));
             shell.set_composer_text("/agent review private changes");
             shell.take_workspace_events();
             shell.apply(ShellAction::SubmitPrompt);
-            assert!(!shell.take_workspace_events().iter().any(
-                |event| matches!(
-                    event,
-                    WorkspaceEvent::Command(HostCommand::NewRun { .. })
-                        | WorkspaceEvent::Command(
-                            HostCommand::PluginAct { .. }
+            let opened = matches!(shell.route(), Route::Plugin { page, .. } if page == "new-agent");
+            let events = shell.take_workspace_events();
+            assert!(
+                !opened
+                    || !events.iter().any(|event| matches!(
+                        event,
+                        WorkspaceEvent::Command(
+                            HostCommand::Say { .. }
+                                | HostCommand::PluginAct { .. }
                         )
-                )
-            ));
-            matches!(shell.route(), Route::Plugin { page, .. } if page == "new-agent")
+                    )),
+                "{events:?}"
+            );
+            opened
         };
         assert!(submit(&mut phone.shell));
         assert!(
@@ -1426,7 +1407,7 @@ mod tests {
         let mut phone = PhoneRuneState::new("Pixel 9");
         let mut catalog = Catalog::default();
         catalog.owners = Some(heiko_ui_state::catalog::OwnerCatalog::new([(
-            heiko_ui_plugin::OwnerId::Personal,
+            heiko_ui_plugin::sample::CEO,
             "heiko",
         )]));
         assert!(phone.apply_remote_out(RemoteOut::Host(HostUpdate::Catalog(
@@ -1438,10 +1419,7 @@ mod tests {
                 .with_workspace(|ws| ws.synced.catalog.owners().count()),
             1
         );
-        assert_eq!(
-            phone.shell.active_owner(),
-            heiko_ui_plugin::OwnerId::Personal
-        );
+        assert_eq!(phone.shell.active_owner(), heiko_ui_plugin::sample::CEO);
 
         assert!(phone.apply_remote_out(RemoteOut::Alert {
             title: "Sync".to_owned(),
@@ -1504,7 +1482,7 @@ mod tests {
 
         let mut catalog = Catalog::default();
         catalog.owners = Some(heiko_ui_state::catalog::OwnerCatalog::new([
-            (heiko_ui_plugin::OwnerId::Personal, "alpha"),
+            (heiko_ui_plugin::sample::CEO, "alpha"),
             (
                 "agent-0199b283-f06a-722b-8c75-476700ee0004"
                     .parse()
@@ -1900,7 +1878,11 @@ mod tests {
         };
 
         let mut phone = PhoneRuneState::new("Pixel 9");
-        phone.shell.navigate_workspace(Route::NewRun);
+        phone.shell.apply_host_update(
+            &HostUpdate::Run(Box::new(test_run("r-restored", "Old", "old"))),
+            1,
+        );
+        phone.shell.navigate_workspace(Route::run_id("r-restored"));
         phone.shell.set_composer_text("draft before restore");
 
         let id_b = test_replica_id(22);
@@ -1912,7 +1894,7 @@ mod tests {
             .push(test_run("r-restored", "Restored", "offline body"));
         synced.crdt.set_ui(
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.personal",
+            "draft.run.r-restored",
             Some(serde_json::json!("Draft from Replica")),
             id_b,
             stamp_b,
@@ -1962,7 +1944,7 @@ mod tests {
             .push(test_run("r-offline", "Offline Run", "hello offline"));
         synced.crdt.set_ui(
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.personal",
+            "draft.run.r-offline",
             Some(serde_json::json!("Persisted offline draft")),
             host_replica,
             stamp,
@@ -1986,7 +1968,7 @@ mod tests {
             on_disk
                 .synced
                 .crdt
-                .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new.personal"),
+                .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.run.r-offline"),
             Some(Some("Persisted offline draft"))
         );
         assert_eq!(on_disk.synced.catalog.person, "Saved account");
@@ -1999,14 +1981,16 @@ mod tests {
         // clock + replica identity are restored from `replica.cbor`.
         let mut reopened =
             PhoneRuneState::connect(make_platform()).expect("connect 2");
-        reopened.shell.navigate_workspace(Route::NewRun);
+        reopened
+            .shell
+            .navigate_workspace(Route::run_id("r-offline"));
         reopened.shell.with_workspace(|ws| {
             assert_eq!(ws.synced.runs.len(), 1);
             assert_eq!(ws.synced.runs[0].id, AgentRunId("r-offline".into()));
             assert_eq!(
                 ws.synced
                     .crdt
-                    .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new.personal"),
+                    .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.run.r-offline"),
                 Some(Some("Persisted offline draft"))
             );
             assert_eq!(ws.synced.catalog.person, "Saved account");
@@ -2030,7 +2014,6 @@ mod tests {
         };
 
         let mut phone = PhoneRuneState::new("Pixel 9");
-        phone.shell.navigate_workspace(Route::NewRun);
 
         // Pair with Host A and populate distinctive draft, UI state, run, view,
         // and a high causal timestamp.
@@ -2046,7 +2029,7 @@ mod tests {
             .push(test_run("run-A", "Host A Run", "from host A"));
         synced_a.crdt.set_ui(
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.personal",
+            "draft.run.run-A",
             Some(serde_json::json!("Host A secret draft")),
             id_a,
             stamp_a,
@@ -2063,6 +2046,7 @@ mod tests {
         phone.apply_remote_out(RemoteOut::Host(HostUpdate::Snapshot(
             Box::new(synced_a.clone()),
         )));
+        phone.shell.navigate_workspace(Route::run_id("run-A"));
         assert_eq!(phone.shell.composer_text(), "Host A secret draft");
         assert_eq!(phone.shell.with_workspace(|ws| ws.synced.runs.len()), 1);
 
@@ -2122,7 +2106,7 @@ mod tests {
             .push(test_run("run-B", "Host B Run", "from host B"));
         synced_b.crdt.set_ui(
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.personal",
+            "draft.run.run-B",
             Some(serde_json::json!("Host B clean draft")),
             id_b,
             stamp_b,
@@ -2138,6 +2122,7 @@ mod tests {
         phone.apply_remote_out(RemoteOut::Host(HostUpdate::Snapshot(
             Box::new(synced_b.clone()),
         )));
+        phone.shell.navigate_workspace(Route::run_id("run-B"));
 
         // Phone UI shows ONLY B's state; A is completely absent.
         assert_eq!(phone.shell.composer_text(), "Host B clean draft");
@@ -2172,7 +2157,7 @@ mod tests {
             })
             .expect("heartbeat mismatch must emit SyncClassA");
         assert_eq!(
-            sync_crdt.draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new.personal"),
+            sync_crdt.draft_value(COMPOSER_DRAFT_PLUGIN, "draft.run.run-B"),
             Some(Some("Host B clean draft"))
         );
         assert!(
@@ -2210,7 +2195,7 @@ mod tests {
             .push(test_run("run-forget", "Before Forget", "secret"));
         synced.crdt.set_ui(
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.personal",
+            "draft.run.run-forget",
             Some(serde_json::json!("Secret draft before forget")),
             id_a,
             stamp,
@@ -2235,7 +2220,9 @@ mod tests {
         // Reopening offline must NOT resurrect any of Host A's state.
         let mut reopened =
             PhoneRuneState::connect(make_platform()).expect("connect 2");
-        reopened.shell.navigate_workspace(Route::NewRun);
+        reopened
+            .shell
+            .navigate_workspace(Route::run_id("run-forget"));
         reopened.shell.with_workspace(|ws| {
             assert!(ws.synced.runs.is_empty());
             assert!(ws.synced.crdt.is_empty());
@@ -2254,7 +2241,6 @@ mod tests {
         };
 
         let mut phone = PhoneRuneState::new("Pixel 9");
-        phone.shell.navigate_workspace(Route::NewRun);
 
         // Start in sync with Host on an initial snapshot.
         let host_id = test_replica_id(1);
@@ -2262,19 +2248,26 @@ mod tests {
         let mut host_synced = Synced::default();
         host_synced.catalog.owners =
             Some(heiko_ui_state::catalog::OwnerCatalog::new([(
-                heiko_ui_plugin::OwnerId::Personal,
-                "Personal",
+                heiko_ui_plugin::sample::CEO,
+                "ceo",
             )]));
-        host_synced
-            .runs
-            .push(test_run("r-keep", "Original Title", "v1"));
-        host_synced
-            .runs
-            .push(test_run("r-stale", "Will Be Deleted", "old"));
+        for mut run in [
+            test_run("r-keep", "Original Title", "v1"),
+            test_run("r-stale", "Will Be Deleted", "old"),
+        ] {
+            run.owner = heiko_ui_plugin::sample::CEO;
+            host_synced.runs.push(run);
+        }
 
         phone.apply_remote_out(RemoteOut::Host(HostUpdate::Snapshot(
             Box::new(host_synced.clone()),
         )));
+        phone.shell.navigate_workspace(Route::run_id("r-keep"));
+        phone.shell.take_workspace_events();
+        // The host has the tab this opened.
+        host_synced.crdt =
+            phone.shell.with_workspace(|ws| ws.synced.crdt.clone());
+        host_synced.crdt.project_ui(&mut host_synced.ui_state);
 
         // Confirm matching heartbeat emits ZERO anti-entropy requests.
         let initial_root = ClassBMerkle::from_synced(&host_synced)
@@ -2283,14 +2276,15 @@ mod tests {
             generation: 1,
             root: initial_root,
         });
-        assert!(phone.take_pending_ups().is_empty());
+        let ups = phone.take_pending_ups();
+        assert!(ups.is_empty(), "{ups:?}");
 
         // Inject drift across ALL 4 domains without sending live updates or reconnecting:
         // 1. Class A: host sets draft + plugin UI; phone ALSO makes a local Class A edit.
         let s1 = host_hlc.tick(WallNanos::from_nanos(10_000));
         host_synced.crdt.set_ui(
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.personal",
+            "draft.run.r-keep",
             Some(serde_json::json!("Host drifted draft")),
             host_id,
             s1,
@@ -2406,7 +2400,6 @@ mod tests {
         let mut hosts = [HostModel::new(1, "A"), HostModel::new(2, "B")];
         let mut active_host: usize = 0;
         let mut phone = PhoneRuneState::new("Pixel 9");
-        phone.shell.navigate_workspace(Route::NewRun);
 
         let steps = tc.draw(gs::integers::<usize>().min_value(3).max_value(18));
         let mut clock_ns = 1_000u64;
@@ -2444,7 +2437,7 @@ mod tests {
                     let draft = format!("draft-{}-{step_idx}", host.tag);
                     host.synced.crdt.set_ui(
                         COMPOSER_DRAFT_PLUGIN,
-                        "draft.new.personal",
+                        "draft.run.r0",
                         Some(serde_json::json!(draft)),
                         host.id,
                         stamp,
@@ -2501,7 +2494,6 @@ mod tests {
                         .expect("load replica.cbor");
                     let expected_replica_id = loaded.hlc.replica();
                     let mut reopened = PhoneRuneState::new("Pixel 9");
-                    reopened.shell.navigate_workspace(Route::NewRun);
                     reopened.apply_remote_out(RemoteOut::RestoreReplica(
                         Box::new(loaded),
                     ));

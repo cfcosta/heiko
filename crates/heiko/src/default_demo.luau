@@ -3,6 +3,7 @@
 -- Custom scripts passed via `heiko --demo-script <path>` follow this exact
 -- contract: return a table with `init(demo)` and `on_event(demo, event)`.
 
+local CEO = "0199b283-f06a-722b-8c75-476700ee1000"
 local DOCS = "0199b283-f06a-722b-8c75-476700ee1001"
 local state = {
 	signed_in = true,
@@ -13,8 +14,10 @@ local state = {
 		{ id = "gpt-5.4", name = "GPT-5.4", provider = "ChatGPT", context = 256000 },
 	},
 	owners = {
-		personal = { name = "Personal", data = {} },
-		agents = { [DOCS] = { name = "Docs", data = {} } },
+		agents = {
+			[CEO] = { name = "ceo", data = {} },
+			[DOCS] = { name = "docs", data = {} },
+		},
 	},
 	repos = {
 		{ name = "acme/api" },
@@ -26,7 +29,6 @@ local state = {
 		{ name = "acme/web", description = "Web dashboard", branch = "main", selected = false },
 		{ name = "acme/docs", description = "Product docs", branch = "main", selected = false },
 	},
-	next_run = 3,
 }
 
 local function push_catalog(demo)
@@ -49,7 +51,7 @@ function M.init(demo)
 	demo.seed_run({
 		id = "demo-1",
 		title = "Add rate limiting to HTTP gateway",
-		owner = "personal",
+		owner = "agent-" .. CEO,
 		checkout = "acme/api",
 		model = state.default_model,
 		prompt = "Add per-token rate limiting to the HTTP gateway with a 100 req/min default.",
@@ -97,29 +99,6 @@ function M.on_event(demo, ev)
 	elseif type(ev) == "table" and ev.SetDefaultModel ~= nil then
 		state.default_model = ev.SetDefaultModel.choice.model
 		push_catalog(demo)
-	elseif type(ev) == "table" and ev.NewRun ~= nil then
-		local req = ev.NewRun
-		local id = "demo-" .. tostring(state.next_run)
-		state.next_run = state.next_run + 1
-		local model = (req.model ~= nil and req.model.model ~= "") and req.model.model or state.default_model
-		demo.seed_run({
-			id = id,
-			title = req.prompt,
-			owner = "personal",
-			checkout = req.checkout,
-			model = model,
-			prompt = req.prompt,
-			-- Echoed so the interface opens the run it asked for.
-			request = req.request,
-		})
-		demo.run_event({
-			TextDelta = {
-				run = id,
-				parent = nil,
-				delta = "Working on: " .. req.prompt,
-			},
-		})
-		demo.navigate("run:" .. id)
 	elseif type(ev) == "table" and ev.Say ~= nil then
 		demo.run_event({
 			TextDelta = {

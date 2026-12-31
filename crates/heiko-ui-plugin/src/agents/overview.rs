@@ -258,7 +258,7 @@ impl Overview {
         self.agents.iter().find(|agent| agent.id.scope() == scope)
     }
 
-    /// The personal Inbox gathers the whole team. A named Inbox sees its own cards.
+    /// The agents with cards to answer: one, or all of them for `Nobody`.
     pub fn notice_agents(
         &self,
         scope: crate::OwnerId,

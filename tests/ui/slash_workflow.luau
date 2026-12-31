@@ -1,36 +1,26 @@
+local fixtures = require("fixtures")
 local t = require("heiko").test
 local ui = require("ui")
 local g = t.gen
-local element = require("ui").find_by_id
-local click_search_result = ui.click_search_result
+local element = ui.find_by_id
 
-local function choose_owner(model, owner)
-	local label = if owner == "personal" then "Personal" else owner
-	local app = model.app
-	if model.phone then
-		ui.click_button(app, "Search")
-		app:type(label)
-		click_search_result(app, label)
-	else
-		ui.click_button(app, label)
-	end
-	if owner ~= "personal" and not model.phone then
-		ui.click_button(app, "Personal")
-	end
-	ui.click_button(app, "New run")
-	model.owner = owner
-	model.open = false
+local function start(app, phone)
+	if phone then app:phone() else app:desktop() end
+	fixtures.seed_alpha_beta(app)
+	fixtures.seed_waiting(app, "run-a", "Alpha run", "Initial prompt")
+	fixtures.seed_waiting(app, "run-b", "Beta run", "Initial prompt")
+	ui.open_conversation(app, "Alpha run")
 end
 
 for _, viewport in ipairs({ "desktop", "phone" }) do
 	t.screen(viewport .. " slash toolbar dismissal preserves a Unicode draft", function(app)
-		app[viewport](app)
-		app:open("new-run")
+		start(app, viewport == "phone")
 		app:click("composer-input")
-		app:type("keep café")
+		app:type("keep café 並行")
 		app:take_events()
 		app:click("composer-slash-btn")
 		app:assert_visible("slash-popover")
+		app:assert_layout_clean()
 		t.equal(#app:take_events(), 0)
 		app:key("escape")
 		t.equal(element(app, "slash-popover"), nil)
@@ -39,13 +29,13 @@ for _, viewport in ipairs({ "desktop", "phone" }) do
 		t.equal(element(app, "slash-popover"), nil)
 		t.equal(#app:take_events(), 0)
 		ui.click_button(app, "Issues")
-		ui.click_button(app, "New run")
-		t.equal(element(app, "composer-input").text, "keep café")
+		ui.open_conversation(app, "Alpha run")
+		t.equal(element(app, "composer-input").text, "keep café 並行")
 	end)
 end
 
 t.screen("typing a slash filters suggestions and Escape keeps the input", function(app)
-	app:open("new-run")
+	start(app, false)
 	app:click("composer-input")
 	app:type("/mo")
 	app:assert_hittable("slash-models")
@@ -57,26 +47,32 @@ t.screen("typing a slash filters suggestions and Escape keeps the input", functi
 	app:assert_hittable("slash-models")
 end)
 
-t.screen_machine("slash toolbar preserves drafts across dismissal, resize and owners", {
+t.screen("a command nobody offers opens no menu and stays in the draft", function(app)
+	start(app, false)
+	app:click("composer-input")
+	app:type("/revoked")
+	t.equal(element(app, "slash-popover"), nil)
+	t.equal(element(app, "composer-input").text, "/revoked")
+end)
+
+t.screen_machine("slash toolbar preserves drafts across dismissal, resize and sessions", {
 	init = function(draw, app)
 		local phone = draw(g.booleans())
-		if phone then app:phone() else app:desktop() end
-		app:open("new-run")
-		return { app = app, phone = phone, owner = "personal", open = false }
+		start(app, phone)
+		return { app = app, phone = phone, run = "Alpha run", drafts = {}, open = false }
 	end,
 	steps = 12,
 	invariant = function(m)
-		m.app:assert_route("NewRun")
-		t.equal(element(m.app, "composer-input").text, m.draft or "")
+		t.equal(element(m.app, "composer-input").text, m.drafts[m.run] or "")
 		t.equal(element(m.app, "slash-popover") ~= nil, m.open)
 	end,
 	rules = {
 		edit = function(m, draw)
-			t.assume(not m.open and m.draft == nil)
+			t.assume(not m.open and m.drafts[m.run] == nil)
 			local value = draw(g.sampled_from({ "work", "café", "ação" }))
 			m.app:click("composer-input")
 			m.app:type(value)
-			m.draft = value
+			m.drafts[m.run] = value
 		end,
 		toggle = function(m)
 			m.app:take_events()
@@ -94,17 +90,19 @@ t.screen_machine("slash toolbar preserves drafts across dismissal, resize and ow
 			m.phone = not m.phone
 		end,
 		switch = function(m)
-			choose_owner(m, m.owner == "personal" and "docbert" or "personal")
+			m.run = if m.run == "Alpha run" then "Beta run" else "Alpha run"
+			ui.open_conversation(m.app, m.run)
+			m.open = false
 		end,
 		submit = function(m)
-			t.assume(not m.open and m.draft ~= nil)
+			t.assume(not m.open and m.drafts[m.run] ~= nil)
 			m.app:take_events()
 			m.app:click("composer-submit")
-			local launches = ui.events(m.app, "NewRun")
-			t.equal(#launches, 1)
-			t.equal(launches[1].prompt, m.draft)
-			t.equal(launches[1].owner, nil, "a personal request cannot supply an agent identity")
-			m.draft = nil
+			local sent = ui.events(m.app, "Say")
+			t.equal(#sent, 1)
+			t.equal(sent[1].text, m.drafts[m.run])
+			t.equal(sent[1].run, if m.run == "Alpha run" then "run-a" else "run-b")
+			m.drafts[m.run] = nil
 		end,
 	},
 }, { cases = 12 })

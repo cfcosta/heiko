@@ -292,7 +292,7 @@ mod sidebar_parity_tests {
         };
 
         let conversations = button_rect("Conversations");
-        for action in ["Search", "New run"] {
+        for action in ["Search", "Message your agent"] {
             let [x, y, w, h] = button_rect(action);
             assert!(
                 y + h <= conversations[1] && x + w <= rail_left + rail_width,

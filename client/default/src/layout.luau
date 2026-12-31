@@ -85,8 +85,6 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 		return require("./plugin-details").render(state.plugin_details, window, navigation, children)
 	elseif state.settings then
 		return require("./settings").render(state.settings, children)
-	elseif state.new_run then
-		return require("./new-run").render(state.new_run, window, navigation, children)
 	elseif state.run_chrome then
 		local shown = require("./tabs").size(window)
 		if shown == "thing" then

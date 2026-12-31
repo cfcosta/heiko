@@ -29,7 +29,7 @@ local fixtures = require("fixtures")
 
 local function offer_agents(app)
 	app:host_update(fixtures.catalog({
-		owners = fixtures.owners({ { id = "personal", name = "Personal" } }),
+		owners = fixtures.owners({ { id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "ceo" } }),
 		plugins = { { name = "heiko-agents", description = "Agents", ui = true } },
 		plugin_data = {
 			["heiko-agents"] = {
@@ -141,7 +141,10 @@ end
 
 local function team_catalog(app)
 	app:host_update(fixtures.catalog({
-		owners = fixtures.owners({ { id = fixtures.scope("beta"), name = "milo" } }),
+		owners = fixtures.owners({
+			{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "ceo" },
+			{ id = fixtures.scope("beta"), name = "milo" },
+		}),
 		plugins = { { name = "heiko-agents", description = "Agents", ui = true } },
 		plugin_data = { ["heiko-agents"] = { agents = { {
 			id = fixtures.actor("beta"), name = "milo", purpose = "Plan the week",
@@ -187,7 +190,7 @@ t.screen("client_agent_first_request ignores late roster updates after leaving",
 	finish(app, request)
 	ui.click_button(app, "Issues")
 	team_catalog(app)
-	t.equal(app:active_owner(), "personal")
+	t.equal(app:active_owner(), "agent-0199b283-f06a-722b-8c75-476700ee1000")
 	ui.assert_button_absent(app, "Build an app")
 end)
 
@@ -208,7 +211,7 @@ end)
 
 t.screen("the agent command only prefills the local form", function(app)
 	app:desktop()
-	app:open("new-run")
+	app:open("run")
 	offer_agents(app)
 	app:click("composer-input")
 	app:type("/ag")
@@ -233,7 +236,7 @@ t.screen("the agent command only prefills the local form", function(app)
 end)
 
 t.screen("clicking the agent suggestion opens the same form without a run", function(app)
-	app:open("new-run")
+	app:open("run")
 	offer_agents(app)
 	app:click("composer-input")
 	app:type("/ag")

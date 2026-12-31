@@ -84,7 +84,7 @@ fn workspace(width: f32) -> RuneShellState {
     state.apply_host_update(
         &HostUpdate::Catalog(Box::new(Catalog {
             owners: Some(OwnerCatalog::new([
-                (heiko_ui_plugin::OwnerId::Personal, "Work layout"),
+                (heiko_ui_plugin::sample::CEO, "Work layout"),
                 (
                     "agent-0199b283-f06a-722b-8c75-476700ee1002"
                         .parse()
@@ -97,12 +97,7 @@ fn workspace(width: f32) -> RuneShellState {
         0,
     );
     for (id, title, owner, checkout) in [
-        (
-            "run-a",
-            "Open alpha",
-            heiko_ui_plugin::OwnerId::Personal,
-            "work",
-        ),
+        ("run-a", "Open alpha", heiko_ui_plugin::sample::CEO, "work"),
         (
             "run-b",
             "Open beta",
@@ -120,7 +115,7 @@ fn workspace(width: f32) -> RuneShellState {
             0,
         );
     }
-    state.select_owner(heiko_ui_plugin::OwnerId::Personal);
+    state.select_owner(heiko_ui_plugin::sample::CEO);
     state.navigate_workspace(Route::board());
     state.take_workspace_events();
     state
@@ -210,7 +205,7 @@ end }
                 "coder",
                 "model",
             )
-            .in_owner(heiko_ui_plugin::OwnerId::Personal, "work"),
+            .in_owner(heiko_ui_plugin::sample::CEO, "work"),
         )),
         0,
     );
@@ -356,7 +351,7 @@ fn unfocused_paste_needs_a_visible_editor_even_on_a_writable_route() {
             &choice(name),
         )
         .unwrap();
-        runner.open(Route::NewRun);
+        runner.open(Route::run_id("run-a"));
         assert!(
             runner
                 .state()
@@ -475,12 +470,18 @@ end }
             |element| element.text.as_deref() == Some("PRIVATE TRANSCRIPT")
         ));
     };
-    shown(&runner, "connected:personal:Open alpha");
+    shown(
+        &runner,
+        &format!("connected:{}:Open alpha", heiko_ui_plugin::sample::CEO),
+    );
     runner.state_mut().use_remote_shell();
     runner.state_mut().set_remote_connection(false);
     runner.invalidate();
     runner.settle();
-    shown(&runner, "offline:personal:Open alpha");
+    shown(
+        &runner,
+        &format!("offline:{}:Open alpha", heiko_ui_plugin::sample::CEO),
+    );
     assert!(runner.state_mut().take_workspace_events().is_empty());
     runner.state_mut().navigate_workspace(Route::board());
     runner.invalidate();

@@ -1,8 +1,8 @@
 # heiko-memory
 
-Heiko keeps a chronological log for each named agent and another for
-the personal workspace. Ending a chat or changing checkouts leaves that
-log in place. Shared user preferences have a separate app-wide log.
+Heiko keeps a chronological log for each agent. Ending a chat or changing checkouts leaves that
+log in place. Shared user preferences have a separate app-wide log,
+which only `ceo` writes.
 
 - `memory_note` appends to the current workspace by default. Use
   `scope = "user"` only for preferences that should apply everywhere.
@@ -31,8 +31,8 @@ Call `memory_context({})` to read the current text. To replace it, pass
 An empty replacement clears the file. Heiko checks the saved text again
 before replacing the file. If it changed, read it again and reconcile
 your edit. If the display hides a secret or unsafe text, remove that
-content in the local file first. The personal workspace and shared notes
-have no access to this file.
+content in the local file first. The shared notes have no access to
+this file.
 
 ## How notes reach the next run
 

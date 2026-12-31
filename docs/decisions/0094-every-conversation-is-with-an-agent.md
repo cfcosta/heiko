@@ -38,7 +38,10 @@ with either the CEO or an employee directly."
   you are on.
 - Coding work starts by asking an agent. It files the issue and starts a
   change on a repository it may use. On an issue the button is **Ask agent**.
-- You can still write to a change while it works, in its own session.
+- You can still write to a change while it works, in its own session. It
+  goes on with the model in its agent's settings, whichever device writes.
+- `heiko-ask` is removed. Only Personal could load it. Agents ask with their
+  own `ask`, which reaches the person away from the chat too.
 
 ### A change has a shell
 
@@ -60,6 +63,9 @@ anything.
   full shell.
 - Turning **Local changes** off stops new changes. Sessions already started
   keep their checkout and shell.
+- A plugin's `audience = "interactive"` is gone with the sessions it named.
+- `~/.agents/skills/`, which Personal read, is read by no session. An agent
+  has its own `skills/`.
 - MCP servers set up for a repository, with a relative working directory,
   run for an agent in its private home, as all its servers do.
 

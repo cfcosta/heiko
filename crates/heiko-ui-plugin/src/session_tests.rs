@@ -3,7 +3,6 @@
 use crate::{
     HostEntry,
     HostRecord,
-    IssueLink,
     OwnerId,
     RepoId,
     SessionOrigin,
@@ -95,36 +94,29 @@ fn a_receipt_activates_exactly_one_turn_of_an_inbox() {
         None
     );
 
-    for other in [SessionOrigin::Personal { checkout: None }, change(agent)] {
-        assert!(
-            replay(other.clone(), &[])
-                .unwrap()
-                .received(agent, request)
-                .is_err()
-        );
-        assert_eq!(replay(other, std::slice::from_ref(&delivered)), None);
+    let another = SessionOrigin::Inbox {
+        agent: crate::sample::CEO_AGENT,
+    };
+    for other in [another, change(agent)] {
+        let record = replay(other, &[]).unwrap();
+        assert!(record.received(agent, request).is_err());
     }
+    // Only an Inbox takes deliveries.
+    assert_eq!(
+        replay(change(agent), std::slice::from_ref(&delivered)),
+        None
+    );
 }
 
 #[test]
-fn peer_depth_is_kept_and_checkout_assignments_cannot_be_replayed() {
+fn peer_depth_is_kept() {
     let via = Hop::try_from(Hop::LIMIT).unwrap();
-    let entries = [
-        HostEntry::Peer {
-            plan: plan("work"),
-            via,
-        },
-        HostEntry::Assigned {
-            issue: "task".to_owned().try_into().unwrap(),
-        },
-    ];
+    let entry = HostEntry::Peer {
+        plan: plan("work"),
+        via,
+    };
     let agent = crate::agents::AgentId::allocate();
-    assert_eq!(replay(change(agent), &entries[..1]).unwrap().via, Some(via));
-    assert!(replay(change(agent), &entries).is_none());
-    assert_eq!(
-        replay(SessionOrigin::Personal { checkout: None }, &entries),
-        None
-    );
+    assert_eq!(replay(change(agent), &[entry]).unwrap().via, Some(via));
 }
 
 #[test]
@@ -147,54 +139,17 @@ fn the_delegated_issue_and_grant_survive_later_direct_turns() {
         Some((&checkout, grant))
     );
     assert_eq!(
-        SessionOrigin::Personal {
-            checkout: Some(checkout)
-        }
-        .delegated_checkout(agent, &issue),
+        SessionOrigin::Inbox { agent }.delegated_checkout(agent, &issue),
         None
-    );
-    assert!(
-        replay(
-            origin,
-            &[HostEntry::Assigned {
-                issue: "other".to_owned().try_into().unwrap(),
-            }]
-        )
-        .is_none()
     );
 }
 
 #[test]
-fn a_session_has_at_most_one_issue() {
-    let bare = SessionOrigin::Personal {
-        checkout: Some(RepoId("repo".into())),
-    };
-    let named = |issue: &str| HostEntry::Assigned {
-        issue: issue.to_owned().try_into().unwrap(),
-    };
-    let assigned = named("is-1");
-    let empty = replay(bare.clone(), &[]).unwrap();
-    assert_eq!(empty.plan, None);
-    assert_eq!(empty.issue, None);
-    assert_eq!(
-        replay(bare.clone(), &[assigned.clone(), named("is-2")]),
-        None
-    );
-    assert_eq!(
-        replay(bare, &[assigned.clone(), assigned])
-            .unwrap()
-            .issue
-            .as_ref()
-            .map(|issue| issue.as_str()),
-        Some("is-1")
-    );
+fn a_stored_entry_is_read_strictly() {
     for invalid in [
-        r#"{"kind":"assigned","issue":" "}"#,
-        r#"{"kind":"assigned","issue":" a"}"#,
-        r#"{"kind":"assigned","issue":"a "}"#,
+        r#"{"kind":"assigned","issue":"is-1"}"#,
         r#"{"kind":"session","issue":"is-1"}"#,
         r#"{"kind":"activated","workspace":"dir"}"#,
-        r#"{"kind":"assigned","owner":null,"issue":"is-1"}"#,
     ] {
         assert!(serde_json::from_str::<HostEntry>(invalid).is_err());
     }
@@ -202,44 +157,25 @@ fn a_session_has_at_most_one_issue() {
 
 #[test]
 fn activations_cannot_move_a_session_or_reassign_the_issue() {
-    let origin = SessionOrigin::Personal {
-        checkout: Some(RepoId("repo".into())),
-    };
+    let origin = change(crate::sample::CEO_AGENT);
     let second = HostEntry::Activated(plan("new"));
     let mut changed = serde_json::to_value(&second).unwrap();
     changed["checkout"] = "other".into();
     assert!(serde_json::from_value::<HostEntry>(changed).is_err());
     let history = replay(
         origin.clone(),
-        &[
-            HostEntry::Activated(plan("first")),
-            HostEntry::Assigned {
-                issue: "one".to_string().try_into().unwrap(),
-            },
-            second,
-        ],
+        &[HostEntry::Activated(plan("first")), second],
     )
     .unwrap();
     assert_eq!(history.origin, origin);
     assert_eq!(history.plan, Some(plan("new")));
-    assert_eq!(history.issue, Some("one".to_string().try_into().unwrap()));
+    assert_eq!(history.issue, Some("task".to_string().try_into().unwrap()));
 }
 
 #[test]
-fn the_same_tracker_link_can_only_announce_the_same_id() {
-    let link = IssueLink::default();
-    let id = |s: &str| s.to_owned().try_into().unwrap();
-    let copy = link.clone();
-    link.attach(id("a")).unwrap();
-    copy.attach(id("a")).unwrap();
-    assert!(copy.attach(id("b")).is_err());
-    assert_eq!(link.assignment(), Some(&id("a")));
-}
-
-#[test]
-fn only_personal_and_canonical_agent_ids_can_own_a_session() {
+fn only_canonical_agent_ids_name_an_owner() {
     let agent = crate::agents::AgentId::allocate();
-    for id in [OwnerId::Personal, OwnerId::Agent(agent)] {
+    for id in [OwnerId::Nobody, OwnerId::Agent(agent)] {
         let key = id.to_string();
         assert_eq!(key.parse(), Ok(id));
         let json = serde_json::to_value(id).unwrap();
@@ -252,8 +188,9 @@ fn only_personal_and_canonical_agent_ids_can_own_a_session() {
     for wrong in [
         "",
         "work",
-        "personal/",
-        "Personal",
+        "personal",
+        "nobody/",
+        "Nobody",
         "agent-",
         "agent-00000000-0000-0000-0000-000000000000",
         "agent-0199B283-F06A-722B-8C75-476700EE0000",

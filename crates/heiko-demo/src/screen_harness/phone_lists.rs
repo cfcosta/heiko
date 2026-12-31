@@ -39,7 +39,7 @@ impl Scenario {
         replace_catalog_owners(
             state,
             OwnerCatalog::new([
-                (heiko_ui_plugin::OwnerId::Personal, "Lists work"),
+                (heiko_ui_plugin::sample::CEO, "Lists work"),
                 (
                     "agent-0199b283-f06a-722b-8c75-476700ee0004"
                         .parse()
@@ -54,7 +54,7 @@ impl Scenario {
                     demo_run_view(
                         format!("phone-list-run-{index}"),
                         format!("Cached run {index}"),
-                        heiko_ui_plugin::OwnerId::Personal,
+                        heiko_ui_plugin::sample::CEO,
                     )
                 })
                 .chain(std::iter::once(demo_run_view(
@@ -67,7 +67,7 @@ impl Scenario {
                 .collect();
             state.apply_host_update(&HostUpdate::History(history), 0);
         }
-        state.select_owner(heiko_ui_plugin::OwnerId::Personal);
+        state.select_owner(heiko_ui_plugin::sample::CEO);
         state.switch_workspace_tab(if matches!(self, Self::Runs) {
             Tab::Chats
         } else {

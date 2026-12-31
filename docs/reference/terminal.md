@@ -1,6 +1,6 @@
 # Command streaming
 
-Personal work with a checkout can use `exec_command` and `write_stdin`.
+A session with a checkout can use `exec_command` and `write_stdin`.
 The [PTY reader](../../crates/heiko-terminal-pty/src/run.rs) starts one
 Unix process group with a 120 × 40 terminal. It streams the bytes in
 order and drains trailing output after the parent exits. An idle timeout

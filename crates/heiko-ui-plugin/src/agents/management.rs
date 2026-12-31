@@ -101,8 +101,7 @@ impl AgentPage {
                         section,
                     },
                     Params::Overview { agent } => Self::Overview {
-                        notices: agent
-                            .map_or(OwnerId::Personal, OwnerId::Agent),
+                        notices: agent.map_or(OwnerId::Nobody, OwnerId::Agent),
                     },
                     _ => return None,
                 }

@@ -37,11 +37,10 @@ For in-process sessions on Unix, `heiko_tools::ToolsHost` provides
 `read`, `edit`, `write`, `grep`, `find` and `ls`. The session determines
 the root for these tools and whether shell commands are available.
 
-| Session                                    | Working directory                 | File access                | `exec_command` and `write_stdin` |
-| ------------------------------------------ | --------------------------------- | -------------------------- | -------------------------------- |
-| Personal checkout                          | Run's checkout workspace          | Local filesystem           | Yes                              |
-| Named agent with a checkout                | Run's checkout workspace          | Confined to that workspace | No                               |
-| Personal or named agent without a checkout | Run's own directory under `runs/` | Confined to that directory | No                               |
+| Session                       | Working directory                 | File access                | `exec_command` and `write_stdin` |
+| ----------------------------- | --------------------------------- | -------------------------- | -------------------------------- |
+| With a checkout               | Run's checkout workspace          | Confined to that workspace | Yes, as the person               |
+| Without one, such as an Inbox | Run's own directory under `runs/` | Confined to that directory | No                               |
 
 A named agent's [private workspace](../decisions/0091-agent-workspaces.md)
 persists across sessions. Use `workspace_list`, `workspace_read` and
@@ -63,8 +62,7 @@ a change or commit ID.
 - The resolver normalizes Unicode spaces and strips one leading `@`
   from file mentions. For example, `@docs/guide.md` means `docs/guide.md`
   in the same working directory. It also accepts a `file://` prefix.
-- In a personal checkout, `~` and `~/` expand to `$HOME` when set.
-  A confined root rejects both forms and checks that paths stay inside
+- A confined root rejects `~` and `~/`, and checks that paths stay inside
   the root, including absolute paths, `..` components and symlink targets.
   A name such as `~draft.md` is literal in either case.
 

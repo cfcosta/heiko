@@ -218,7 +218,6 @@ fn list_forge_repos(host: &Arc<Host>, out: &OutTx) {
 /// A submission and its one completion path travel together in the FIFO.
 pub(super) struct Say {
     prompt: Prompt,
-    model: ModelChoice,
     reply: Reply,
 }
 
@@ -228,11 +227,10 @@ enum Reply {
 }
 
 impl Say {
-    pub(super) fn client(prompt: Prompt, model: ModelChoice) -> Self {
+    pub(super) fn client(prompt: Prompt) -> Self {
         Self {
             reply: Reply::Interface(prompt.request),
             prompt,
-            model,
         }
     }
 }
@@ -296,7 +294,9 @@ fn submit(host: &Arc<Host>, run: RunId, say: Say, out: &OutTx) {
             say.reply.finish(
                 &run,
                 out,
-                Err(anyhow::anyhow!("This change is closed. Start a new run.")),
+                Err(anyhow::anyhow!(
+                    "This change is closed. Ask its agent for a new one."
+                )),
             );
             return;
         }
@@ -319,15 +319,11 @@ fn submit(host: &Arc<Host>, run: RunId, say: Say, out: &OutTx) {
 }
 
 fn deliver(host: &Arc<Host>, run: RunId, say: Say, out: &OutTx) {
-    let Say {
-        prompt,
-        model,
-        reply,
-    } = say;
+    let Say { prompt, reply } = say;
     let job_run = run.clone();
     let job = host.job();
-    let delivery = host
-        .spawn(async move |host| host.resume(&job_run, prompt, &model).await);
+    let delivery =
+        host.spawn(async move |host| host.resume(&job_run, prompt).await);
     let receiver = host.clone();
     let out = out.clone();
     host.runtime.spawn(async move {
@@ -372,10 +368,7 @@ fn wake(
                         },
                     );
                     if let Some(text) = text {
-                        let message = Say::client(
-                            Prompt::background(text),
-                            host.choice_of(&run),
-                        );
+                        let message = Say::client(Prompt::background(text));
                         submit(&host, run.clone(), message, &out);
                     }
                 }
@@ -478,25 +471,12 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
         conversations::Ask::Start { opening, done } => {
             start_for_plugin(host, opening, Answer::new(done), out);
         }
-        conversations::Ask::Steer {
-            owner,
-            run,
-            prompt,
-            done,
-        } => {
-            let model = match host.conversation_choice(owner, Some(&run)) {
-                Ok(model) => model,
-                Err(error) => {
-                    let _ = done.send(Err(error));
-                    return;
-                }
-            };
+        conversations::Ask::Steer { run, prompt, done } => {
             submit(
                 host,
                 run,
                 Say {
                     prompt,
-                    model,
                     reply: Reply::Plugin(done),
                 },
                 out,
@@ -702,54 +682,6 @@ fn flush_unshown(host: &Host, run: &RunId, out: &OutTx) {
                 );
             }
         }
-    }
-}
-
-/// Concurrent copies share a write. Once it finishes, the store owns
-/// the receipt and the host can forget every waiting connection.
-#[derive(Default)]
-pub(super) struct Launching(
-    Mutex<std::collections::HashMap<heiko_ui_state::RequestId, Waiting>>,
-);
-
-struct Waiting {
-    origin: SessionOrigin,
-    commits: Vec<Commit>,
-}
-
-impl Launching {
-    fn begin(
-        &self,
-        request: heiko_ui_state::RequestId,
-        origin: &SessionOrigin,
-        commit: Option<Commit>,
-    ) -> bool {
-        use std::collections::hash_map::Entry;
-        let mut pending = self.0.lock().expect("not poisoned");
-        match pending.entry(request) {
-            Entry::Vacant(slot) => {
-                slot.insert(Waiting {
-                    origin: origin.clone(),
-                    commits: commit.into_iter().collect(),
-                });
-                true
-            }
-            Entry::Occupied(mut slot) => {
-                if &slot.get().origin == origin {
-                    slot.get_mut().commits.extend(commit);
-                }
-                false
-            }
-        }
-    }
-
-    fn finish(&self, request: heiko_ui_state::RequestId) -> Vec<Commit> {
-        self.0
-            .lock()
-            .expect("not poisoned")
-            .remove(&request)
-            .expect("one result per launch")
-            .commits
     }
 }
 
@@ -1074,121 +1006,6 @@ mod tests {
         })
     }
 
-    #[test]
-    fn personal_launch_requires_a_registered_checkout() {
-        use crate::host::config::RepoSource;
-        let (_dir, host) = test_host();
-        let repo = host
-            .catalog_state()
-            .list
-            .register(Path::new("ordinary"), RepoSource::Existing)
-            .unwrap()
-            .id;
-        let registration = host.acquire(&repo).unwrap().registration().unwrap();
-        host.catalog_state().list.hide(&repo, registration).unwrap();
-        assert!(host.acquire(&repo).is_err());
-    }
-
-    fn interface_launch(request: heiko_ui_state::RequestId) -> WorkspaceEvent {
-        WorkspaceEvent::Command(HostCommand::NewRun {
-            request,
-            checkout: None,
-            prompt: "start a chat".into(),
-            images: Vec::new(),
-            issue: None,
-            model: ModelChoice::default(),
-        })
-    }
-
-    #[test]
-    fn a_phone_launch_cannot_claim_an_issue_receipt() {
-        let (_dir, host) = test_host();
-        let (out, mut rx) = out_channel(&host);
-        let request =
-            uuid::Builder::from_custom_bytes([1; 16]).into_uuid().into();
-        let event = interface_launch(request);
-        let (commit, mut ack) = commit_oneshot();
-        handle_workspace_event(&host, event, &out, Some(commit));
-        assert_eq!(ack.try_recv(), Ok(false));
-        assert!(matches!(
-            recv_out(&host, &mut rx),
-            HostOut::Update(HostUpdate::LaunchFailed { request: id, .. }) if id == request
-        ));
-        assert!(
-            block_on(&host, host.store.launched(request))
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn copies_of_a_launch_share_acceptance_and_its_durable_run() {
-        let (_dir, host) = test_host();
-        let (out, mut rx) = out_channel(&host);
-        let request = heiko_ui_state::RequestId::fresh();
-        let event = interface_launch(request);
-        let deliver = || {
-            let (commit, rx) = commit_oneshot();
-            handle_workspace_event(&host, event.clone(), &out, Some(commit));
-            rx
-        };
-        // Nothing can run on the current-thread runtime before block_on.
-        let mut first = deliver();
-        let mut next = deliver();
-        for ack in [&mut first, &mut next] {
-            assert_eq!(
-                ack.try_recv(),
-                Err(oneshot::error::TryRecvError::Empty)
-            );
-        }
-        // Retry on a second connection at the first possible instant:
-        // the first channel wakes its reader inside send().
-        struct Retry {
-            host: Arc<Host>,
-            event: WorkspaceEvent,
-            out: OutTx,
-        }
-        impl std::task::Wake for Retry {
-            fn wake(self: Arc<Self>) {
-                handle_workspace_event(
-                    &self.host,
-                    self.event.clone(),
-                    &self.out,
-                    None,
-                );
-            }
-        }
-        let (out, mut retried) = out_channel(&host);
-        let waker = std::task::Waker::from(Arc::new(Retry {
-            host: host.clone(),
-            event: event.clone(),
-            out,
-        }));
-        let mut cx = std::task::Context::from_waker(&waker);
-        assert!(rx.poll_recv(&mut cx).is_pending());
-        let HostOut::Update(HostUpdate::Launched { view: replay, .. }) =
-            recv_out(&host, &mut retried)
-        else {
-            panic!("expected a reply to the retry")
-        };
-        let HostOut::Update(HostUpdate::Launched { view, .. }) =
-            recv_out(&host, &mut rx)
-        else {
-            panic!("expected an accepted launch")
-        };
-        assert!(first.try_recv().unwrap());
-        assert!(next.try_recv().unwrap());
-        let record = block_on(&host, host.store.launched(request))
-            .unwrap()
-            .unwrap();
-        assert_eq!(record.id, view.id.0.as_ref());
-        assert!(host.launching.0.lock().unwrap().is_empty());
-        assert_eq!(replay.id, view.id);
-        assert_eq!(block_on(&host, host.history()).unwrap().len(), 1);
-        host.cancel_all();
-        host.detach();
-    }
-
     fn commit_oneshot() -> (Commit, tokio::sync::oneshot::Receiver<bool>) {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let commit = Commit::new(move |ok| {
@@ -1422,7 +1239,7 @@ mod tests {
         for command in [
             HostCommand::SetDefaultModel {
                 choice: ModelChoice::new("retired-model", Effort::default()),
-                catalog_provider: Some("disconnected-provider".into()),
+                provider: "disconnected-provider".into(),
                 class_a: None,
             },
             HostCommand::SetInference {
@@ -1468,12 +1285,7 @@ mod tests {
             for request in expected {
                 let mut prompt = Prompt::new("same words");
                 prompt.request = Some(request);
-                submit(
-                    &host,
-                    run.clone(),
-                    Say::client(prompt, ModelChoice::default()),
-                    &out,
-                );
+                submit(&host, run.clone(), Say::client(prompt), &out);
             }
             // End the turn before letting any background job run. Neither
             // message may jump ahead of its peer or escape cancellation.
@@ -1591,7 +1403,6 @@ mod tests {
             run: run.clone(),
             text: "same text".into(),
             request: sent,
-            model: ModelChoice::default(),
             images: Vec::new(),
             class_a: None,
         });

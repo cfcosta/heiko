@@ -47,11 +47,10 @@ fn interrupted_peer_work_keeps_its_limit_until_a_new_human_request() {
     };
     host.block_on(host.resume_cut_off(&run)).unwrap();
     assert_eq!(depth(), via);
-    let choice = ModelChoice::default();
-    host.block_on(host.resume(&run, Prompt::background("Result"), &choice))
+    host.block_on(host.resume(&run, Prompt::background("Result")))
         .unwrap();
     assert_eq!(depth(), via);
-    host.block_on(host.resume(&run, "Start a new task", &choice))
+    host.block_on(host.resume(&run, "Start a new task"))
         .unwrap();
     assert_eq!(depth(), None);
     model.assert_exhausted();

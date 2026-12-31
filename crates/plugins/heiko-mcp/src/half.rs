@@ -1,7 +1,6 @@
 //! MCP connections outlive a turn. Heiko's configuration supplies all
-//! definitions. Personal sessions share servers with an absolute working
-//! directory. A relative directory requires one explicitly opened checkout.
-//! Agents draw from a separate pool with their own grants and launcher.
+//! definitions. A relative working directory requires one explicitly opened
+//! checkout. Each agent has its own grants and launcher.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -50,16 +49,12 @@ use crate::{
 #[derive(Default)]
 struct Pools {
     shared: Option<Pool>,
-    checkouts: BTreeMap<PathBuf, Pool>,
     agents: BTreeMap<AgentId, Pool>,
 }
 
 impl Pools {
     fn all(&self) -> impl Iterator<Item = &Pool> {
-        self.shared
-            .iter()
-            .chain(self.checkouts.values())
-            .chain(self.agents.values())
+        self.shared.iter().chain(self.agents.values())
     }
 
     fn connections(&self) -> Vec<Arc<Connection>> {
@@ -79,7 +74,7 @@ pub struct Host {
     refresh: Option<Refresh>,
 }
 
-/// One lifetime for personal connections and all private agent pools.
+/// One lifetime for the pages' connections and all private agent pools.
 struct State {
     runtime: tokio::runtime::Handle,
     /// `~/.config/heiko`, whose `mcp.json` is the user's file.
@@ -192,8 +187,7 @@ impl Host {
     }
 
     /// Every agent on the team uses all enabled user MCP servers. Repository
-    /// files, the shared personal pool, and personal launchers never enter this
-    /// path.
+    /// files and the pages' own connections never enter this path.
     pub async fn for_agent(
         &self,
         access: &ServerAccess,
@@ -236,54 +230,31 @@ impl Host {
         McpPlugin::from_connections(connections, errors)
     }
 
-    /// Connect to the user's shared servers, with no working directory.
+    /// Connects to the user's servers for the pages that show and sign in
+    /// to them. One with a relative working directory stays out: it runs
+    /// only in an agent's own folder.
     pub async fn plugin(&self, settings: &Settings) -> McpPlugin {
-        self.personal(None, settings).await
-    }
-
-    /// An explicit checkout enables relative working directories. Never
-    /// pick one from the catalog when looking up a server.
-    pub async fn personal(
-        &self,
-        checkout: Option<(&Path, &heiko_ui_plugin::RunCommands)>,
-        settings: &Settings,
-    ) -> McpPlugin {
         let sources = self.load(settings).await;
-        let (local, shared) = sources
+        let shared = sources
             .servers
             .into_iter()
-            .filter(|(_, s)| s.enabled)
-            .partition::<Vec<_>, _>(|(_, s)| s.per_repo());
+            .filter(|(_, s)| s.enabled && !s.per_repo())
+            .collect();
         let _runtime = self.state.runtime.enter();
-        let mut pools = self.state.pools.lock().expect("not poisoned");
-        let pool = pools.shared.get_or_insert_with(|| self.shared_pool());
-        pool.update(shared);
-        let mut connections = pool.connections();
-        if let Some((path, commands)) = checkout {
-            let grant = match commands {
-                heiko_ui_plugin::RunCommands::Direct => Stdio::Direct,
-                heiko_ui_plugin::RunCommands::Through(launcher) => {
-                    Stdio::Through(launcher.clone())
-                }
-            };
-            let pool = self.pool(
-                &mut pools.checkouts,
-                path.to_owned(),
-                Some(path.to_owned()),
-                grant,
-            );
-            pool.update(local);
-            connections.extend(pool.connections());
-        }
-        drop(pools);
+        let connections = {
+            let mut pools = self.state.pools.lock().expect("not poisoned");
+            let pool = pools.shared.get_or_insert_with(|| self.shared_pool());
+            pool.update(shared);
+            pool.connections()
+        };
         self.start(connections, sources.errors)
     }
 
     /// A key locates a pool. Only an equivalent grant can reuse it.
-    fn pool<'a, K: Ord>(
+    fn pool<'a>(
         &self,
-        pools: &'a mut BTreeMap<K, Pool>,
-        key: K,
+        pools: &'a mut BTreeMap<AgentId, Pool>,
+        key: AgentId,
         dir: Option<PathBuf>,
         grant: Stdio,
     ) -> &'a Pool {
@@ -1004,31 +975,15 @@ impl HostHalf for McpHost {
         run: &RunCtx,
         settings: &Settings,
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        let plugin = if let Some(access) = run.services.get::<ServerAccess>() {
-            let plugin = host.for_agent(access, settings).await;
-            if plugin.connections().is_empty() {
-                return Ok(Vec::new());
-            }
-            Some(plugin)
-        } else {
-            let Some(commands) =
-                run.services.get::<heiko_ui_plugin::RunCommands>()
-            else {
-                return Ok(Vec::new());
-            };
-            let Some(repo) = run.checkout.as_ref() else {
-                return Ok(Vec::new());
-            };
-            let plugin = host
-                .personal(Some((&repo.checkout, commands)), settings)
-                .await;
-            if plugin.connections().is_empty() {
-                return Ok(Vec::new());
-            }
-            Some(plugin)
+        let Some(access) = run.services.get::<ServerAccess>() else {
+            return Ok(Vec::new());
         };
+        let plugin = host.for_agent(access, settings).await;
+        if plugin.connections().is_empty() {
+            return Ok(Vec::new());
+        }
         Ok(vec![Box::new(RunServers {
-            plugin,
+            plugin: Some(plugin),
             runtime: host.state.runtime.clone(),
         })])
     }

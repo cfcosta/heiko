@@ -135,7 +135,7 @@ mod tests {
             surface: "page".to_owned(),
             package: PackageId::new("client"),
             contribution: ContributionId::new("checklist"),
-            workspace: Some(heiko_identity::OwnerId::Personal),
+            workspace: Some(heiko_identity::sample::CEO),
         }
     }
 
@@ -226,15 +226,13 @@ mod tests {
                 |_| true,
                 |event| {
                     assert_eq!(event.name, "finish");
-                    Ok(Some(Effect::SelectOwner(
-                        heiko_identity::OwnerId::Personal,
-                    )))
+                    Ok(Some(Effect::SelectOwner(heiko_identity::sample::CEO)))
                 },
             )
             .unwrap();
         assert_eq!(
             separate.effect,
-            Effect::SelectOwner(heiko_identity::OwnerId::Personal)
+            Effect::SelectOwner(heiko_identity::sample::CEO)
         );
 
         assert!(

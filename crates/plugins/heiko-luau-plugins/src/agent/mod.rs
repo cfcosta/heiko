@@ -92,7 +92,6 @@ struct Inner {
     /// The versions as last taken, in the order they are active.
     active: Arc<Mutex<Arc<Vec<Active>>>>,
     chat: crate::place::Chat,
-    issue_link: Option<heiko_ui_plugin::IssueLink>,
     config: Option<std::path::PathBuf>,
     bindings: Bindings,
     /// The commit the turn ending left, as the run's workspace told it,
@@ -198,10 +197,6 @@ impl LuauPlugins {
             active: Arc::new(Mutex::new(Arc::new(active))),
             versions,
             chat: run.into(),
-            issue_link: run
-                .services
-                .get::<heiko_ui_plugin::IssueLink>()
-                .cloned(),
             config: run
                 .services
                 .get::<heiko_ui_plugin::ConfigDir>()

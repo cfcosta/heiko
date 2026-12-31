@@ -31,7 +31,7 @@ fn close_after(plugin: &Plugin, steps: &[Step], writes: i64) -> bool {
     let stores = Stores::at(dir.path().to_owned()).with_fuse(fuse.clone());
     let store = block_on_io(stores.of(
         heiko_luau_plugins::names::ISSUES,
-        heiko_ui_plugin::OwnerId::Personal,
+        heiko_ui_plugin::sample::CEO,
     ))
     .unwrap();
     let mut model = Store::default();
@@ -62,7 +62,7 @@ fn close_after(plugin: &Plugin, steps: &[Step], writes: i64) -> bool {
         let stores = Stores::at(dir.path().to_owned());
         let store = block_on_io(stores.of(
             heiko_luau_plugins::names::ISSUES,
-            heiko_ui_plugin::OwnerId::Personal,
+            heiko_ui_plugin::sample::CEO,
         ))
         .unwrap();
         let found = block_on_io(kept(&store));
@@ -99,7 +99,7 @@ fn steps(tc: &TestCase, n: usize) -> Vec<Step> {
     let store = Arc::new(
         block_on_io(Stores::at(dir.path().to_owned()).of(
             heiko_luau_plugins::names::ISSUES,
-            heiko_ui_plugin::OwnerId::Personal,
+            heiko_ui_plugin::sample::CEO,
         ))
         .unwrap(),
     );
@@ -147,7 +147,7 @@ fn every_write_is_a_place_to_close() {
     let dir = tempfile::tempdir().unwrap();
     let store = block_on_io(Stores::at(dir.path().to_owned()).of(
         heiko_luau_plugins::names::ISSUES,
-        heiko_ui_plugin::OwnerId::Personal,
+        heiko_ui_plugin::sample::CEO,
     ))
     .unwrap();
     let create = |now: i64, title: &str, kind: &str| {

@@ -77,7 +77,6 @@ pub(super) enum Ask {
         done: oneshot::Sender<anyhow::Result<RunId>>,
     },
     Steer {
-        owner: OwnerId,
         run: RunId,
         prompt: heiko_agent::agent::Prompt,
         done: oneshot::Sender<anyhow::Result<()>>,
@@ -337,13 +336,7 @@ impl Conversations for HostConversations {
                 session.origin.owner() == owner,
                 "This session belongs to another owner"
             );
-            self.ask(move |done| Ask::Steer {
-                owner: session.origin.owner(),
-                run,
-                prompt,
-                done,
-            })
-            .await
+            self.ask(move |done| Ask::Steer { run, prompt, done }).await
         })
     }
 }

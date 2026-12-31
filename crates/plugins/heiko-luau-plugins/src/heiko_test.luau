@@ -840,7 +840,7 @@ function test.run(spec)
 		local name = spec.checkout.name
 		checkout = { id = spec.checkout.id or name, name = name }
 	end
-	local inbox = spec.inbox == true and owner ~= "personal" and checkout == nil
+	local inbox = spec.inbox == true and checkout == nil
 	local stores = spec.stores or {}
 	local kept, app_kept = spec.store or stores[owner] or {}, spec.app_store or {}
 	stores[owner] = kept

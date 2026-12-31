@@ -53,9 +53,9 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 			icon = "search",
 			variant = "ghost",
 		}),
-		ui.style(ui.button("", kit.dispatch({ kind = "navigate_route", route = { route = "new_run" } }), "phone-new-run"), {
-			accessible_name = "New run",
-			icon = "plus",
+		ui.style(ui.button("", kit.dispatch({ kind = "phone_nav", action = "chat" }), "phone-chat"), {
+			accessible_name = "Message your agent",
+			icon = "pencil",
 			variant = "ghost",
 		}),
 	}, "small")

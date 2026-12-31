@@ -155,10 +155,6 @@ impl HostHalf for LuauPluginsHost {
         };
         let mut folders = host.folders(checkout);
         folders.workspace = workspace;
-        folders.skills = run
-            .services
-            .get::<heiko_ui_plugin::SkillsDir>()
-            .map(|dir| dir.0.clone());
         if let Some(home) = run.services.get::<heiko_ui_plugin::HomeDir>() {
             folders.home = Some(home.0.clone());
         }

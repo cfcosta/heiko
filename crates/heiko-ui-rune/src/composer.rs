@@ -1,4 +1,4 @@
-//! Native composer and run footer mounted by Luau new-run, inbox, and transcript slices.
+//! Native composer and run footer of an open session.
 
 pub(crate) mod media;
 pub(crate) mod parts;
@@ -10,10 +10,6 @@ use heiko_ui_kit_rune::{
     theme::{Theme, Type, control, radius, size, sp, text_style},
 };
 use heiko_ui_plugin::points::{self, AtRun};
-use heiko_ui_state::{
-    route::Route,
-    workspace::headless::{ComposerTarget, HeadlessWorkspace},
-};
 use rune::{El, col, edit_access, row, text, text_input};
 
 use crate::{
@@ -24,28 +20,13 @@ use crate::{
     state::{RuneShellState, ShellAction, ShellLayout, commands::Command},
 };
 
-fn composer_model_name(s: &RuneShellState) -> String {
-    s.with_workspace(|ws| {
-        ws.synced.catalog.models.composer_option().map_or_else(
-            || "Choose model".to_owned(),
-            |option| option.id.clone(),
-        )
-    })
-}
-
 pub(crate) const SLOT: &str = "composer";
-
-#[derive(PartialEq)]
-enum Placement {
-    NewRun,
-    Run(Box<AtRun>),
-}
 
 /// A frame offers a composer only with a concrete submission target.
 /// The root can place that editor once, or omit it.
 #[derive(PartialEq)]
 pub(crate) struct Slot {
-    placement: Placement,
+    at: Box<AtRun>,
     screen: ScreenScope,
     draft: String,
 }
@@ -53,17 +34,9 @@ pub(crate) struct Slot {
 impl Slot {
     pub(crate) fn capture(state: &RuneShellState) -> Option<Self> {
         state.with_workspace(|ws| {
-            let placement = match ws.composer_target()? {
-                ComposerTarget::NewRun => Placement::NewRun,
-                ComposerTarget::Reply(run)
-                    if matches!(ws.route(), Route::Run(_)) =>
-                {
-                    Placement::Run(Box::new(AtRun { run: run.info() }))
-                }
-                ComposerTarget::Reply(_) => return None,
-            };
+            let run = ws.composer_target()?.info();
             Some(Self {
-                placement,
+                at: Box::new(AtRun { run }),
                 screen: ScreenScope::new(state, ws.route().clone(), ws.owner),
                 draft: ws.composer_draft_key()?,
             })
@@ -86,14 +59,7 @@ impl Slot {
         installation: u64,
     ) -> El {
         let editor = self.editor(installation);
-        match &self.placement {
-            Placement::NewRun => {
-                draw_composer(state, layout, theme, Composer::NewRun, &editor)
-            }
-            Placement::Run(run) => {
-                run_footer(state, run, &editor, layout, theme)
-            }
-        }
+        run_footer(state, &self.at, &editor, layout, theme)
     }
 
     /// Rune delivers an unfocused paste to the window instead of the input.
@@ -146,11 +112,6 @@ impl Editor {
     }
 }
 
-enum Composer<'a> {
-    NewRun,
-    Chat(&'a str),
-}
-
 /// Fits eight full slash rows (border + padding + 8 rows + 7 gaps) without
 /// clipping the eighth row mid-line.
 const SLASH_POPOVER_MAX_H: f32 = 268.0;
@@ -175,163 +136,23 @@ fn slash_option_row(
     )
 }
 
-fn work_option(
-    editor: &Rc<Editor>,
-    key: impl Into<String>,
-    label: &str,
-    active: bool,
-    action: ShellAction,
-    t: &Theme,
-) -> El {
-    parts::popover_option(
-        key,
-        label.to_owned(),
-        active,
-        t,
-        editor.press(move |state| {
-            state.apply(action.clone());
-        }),
-    )
-    .child(
-        text(label)
-            .font(text_style(Type::CONTROL))
-            .color(if active { t.accent_text } else { t.text })
-            .truncate()
-            .grow(1.0)
-            .min_w(0.0),
-    )
-}
-
-// A missing repository still binds its draft until the person chooses again.
-struct UnavailableCheckout;
-
-fn checkout_label(
-    ws: &HeadlessWorkspace,
-) -> Result<Option<&str>, UnavailableCheckout> {
-    let mut listed = ws.synced.catalog.listed();
-    match ws.new_run_checkout() {
-        Some(id) => listed
-            .find(|repo| &repo.id == id)
-            .map(|repo| Some(repo.name.as_str()))
-            .ok_or(UnavailableCheckout),
-        None => Ok(listed.next().map(|_| "no checkout")),
-    }
-}
-
-pub(crate) fn checkout_unavailable(ws: &HeadlessWorkspace) -> bool {
-    ws.route() == &Route::NewRun && checkout_label(ws).is_err()
-}
-
-fn new_work_picker(
-    editor: &Rc<Editor>,
-    s: &RuneShellState,
-    t: &Theme,
-) -> Option<El> {
-    match s.composer_popover {
-        ComposerPopover::Checkout => Some(s.with_workspace(|ws| {
-            let picked = ws.new_run_checkout();
-            let mut picker =
-                parts::popover_box("checkout-picker-popover", Some(240.0), t)
-                    .child(work_option(
-                        editor,
-                        "pick-checkout-none",
-                        "No checkout",
-                        picked.is_none(),
-                        ShellAction::SelectCheckout(None),
-                        t,
-                    ));
-            for repo in ws.synced.catalog.listed() {
-                picker = picker.child(work_option(
-                    editor,
-                    format!("pick-checkout-{}", repo.id.0),
-                    &repo.name,
-                    picked == Some(&repo.id),
-                    ShellAction::SelectCheckout(Some(repo.id.clone())),
-                    t,
-                ));
-            }
-            picker
-        })),
-        ComposerPopover::Issue => {
-            let (picked, owner) = s.with_workspace(|ws| {
-                (ws.new_run_issue().map(str::to_owned), ws.owner)
-            });
-            let mut picker =
-                parts::popover_box("issue-picker-popover", Some(240.0), t)
-                    .child(work_option(
-                        editor,
-                        "pick-issue-none",
-                        "No issue",
-                        picked.is_none(),
-                        ShellAction::SelectIssue(None),
-                        t,
-                    ));
-            for (_, book) in contributions_by(s, points::ISSUES, &owner) {
-                for issue in &book.issues {
-                    picker = picker.child(
-                        work_option(
-                            editor,
-                            format!("pick-issue-{}", issue.id),
-                            &issue.title,
-                            picked.as_ref() == Some(&issue.id),
-                            ShellAction::SelectIssue(Some(issue.id.clone())),
-                            t,
-                        )
-                        .child(pieces::mono_pill(&issue.id, t)),
-                    );
-                }
-            }
-            Some(picker)
-        }
-        _ => None,
-    }
-}
-
-fn picker_word_btn(
-    editor: &Rc<Editor>,
-    key: &'static str,
-    text_label: &str,
-    aria_label: impl Into<String>,
-    popover: ComposerPopover,
-    t: &Theme,
-) -> El {
-    parts::picker_word_button(
-        key,
-        text_label,
-        aria_label,
-        t,
-        editor.press(move |state| {
-            state.apply(ShellAction::ToggleComposerPopover(popover))
-        }),
-    )
-}
-
 fn draw_composer_field(
     s: &RuneShellState,
-    is_new: bool,
     placeholder: &str,
     t: &Theme,
     editor: &Rc<Editor>,
 ) -> El {
-    let field_style = text_style(if is_new {
-        Type::COMPOSER_LARGE
-    } else {
-        Type::COMPOSER
-    });
+    let field_style = text_style(Type::COMPOSER);
     let may_edit = editor.clone();
     let may_notify = editor.clone();
     let may_paste = editor.clone();
     let may_enter = editor.clone();
-    let mut field = text_input(&s.composer, field_style)
+    text_input(&s.composer, field_style)
         .key("composer-input")
         .label("Prompt")
         .w_full()
         .min_w(0.0)
-        .min_h(if is_new {
-            size::COMPOSER_NEW
-        } else {
-            control::MEDIUM
-        })
+        .min_h(control::MEDIUM)
         .color(t.text)
         .placeholder(placeholder, t.dim)
         .on_edit(edit_access(move |state: &mut RuneShellState| {
@@ -364,50 +185,23 @@ fn draw_composer_field(
             } else {
                 state.apply(ShellAction::SubmitPrompt);
             }
-        });
-
-    if is_new {
-        field = field.autofocus();
-    }
-
-    if s.focus_plugin_composer {
-        let editor = editor.clone();
-        field.on_mount(move |state: &mut RuneShellState, tx| {
-            if editor.active(state)
-                && std::mem::take(&mut state.focus_plugin_composer)
-            {
-                tx.focus_when_shown("composer-input", false);
-            }
         })
-    } else {
-        field
-    }
 }
 
 fn draw_composer(
     s: &RuneShellState,
     layout: ShellLayout,
     t: &Theme,
-    composer: Composer<'_>,
+    placeholder: &str,
     editor: &Rc<Editor>,
 ) -> El {
     let narrow = layout.is_phone() || crate::shell::session_beside(s);
-    let (placeholder, look) = match composer {
-        Composer::NewRun => ("Describe the task", ComposerLook::New),
-        Composer::Chat(placeholder) => (
-            placeholder,
-            if narrow {
-                ComposerLook::Phone
-            } else {
-                ComposerLook::Run
-            },
-        ),
+    let look = if narrow {
+        ComposerLook::Phone
+    } else {
+        ComposerLook::Run
     };
     let suggestions = s.slash_suggestions();
-    let is_new = look == ComposerLook::New;
-    let assigned = s.inbox_choice();
-    let has_speed_picker =
-        assigned.is_none() && s.composer_speeds().count() > 1;
 
     let mut container = parts::composer_container();
 
@@ -459,107 +253,6 @@ fn draw_composer(
         container = container.child(popover);
     }
 
-    if assigned.is_none() && s.composer_popover == ComposerPopover::Model {
-        let models: Vec<parts::ModelChoice> = s.with_workspace(|ws| {
-            let catalog = &ws.synced.catalog;
-            let active_model = catalog.models.composer_option();
-            catalog
-                .models
-                .choices()
-                .map(|option| {
-                    let provider =
-                        catalog.models.provider_label_for(&option.id);
-                    let provider = if provider.is_empty() {
-                        option.provider.clone()
-                    } else {
-                        provider.to_owned()
-                    };
-                    parts::ModelChoice {
-                        id: option.id.clone(),
-                        provider: Some(provider),
-                        active: Some(option) == active_model,
-                    }
-                })
-                .collect()
-        });
-        let editor_select = Rc::clone(editor);
-        if let Some(picker) = parts::model_picker_popover(
-            "model-picker-popover",
-            "pick-model-",
-            260.0,
-            models,
-            t,
-            move |state, model_id| {
-                if editor_select.active(state) {
-                    state
-                        .apply(ShellAction::ActivateModel(model_id.to_owned()));
-                }
-            },
-        ) {
-            container = container.child(picker);
-        }
-    }
-
-    if assigned.is_none() && s.composer_popover == ComposerPopover::Effort {
-        let efforts = s.with_workspace(|ws| {
-            let catalog = &ws.synced.catalog;
-            let choice = catalog.models.composer_choice();
-            catalog.models.efforts(&choice.model)
-        });
-        let editor_select = Rc::clone(editor);
-        container = container.child(parts::effort_picker_popover(
-            "effort-picker-popover",
-            "pick-effort-",
-            efforts.into_iter().map(|effort| {
-                (effort.label(), s.selected_effort == effort, effort)
-            }),
-            t,
-            move |state, effort| {
-                if editor_select.active(state) {
-                    state.apply(ShellAction::SetEffort(effort));
-                }
-            },
-        ));
-    }
-
-    if has_speed_picker && s.composer_popover == ComposerPopover::Speed {
-        let mut picker = parts::popover_box("speed-picker-popover", None, t);
-        for speed in s.composer_speeds() {
-            let active = s.selected_speed == speed;
-            let label = speed.label();
-            picker = picker.child(
-                parts::popover_option(
-                    format!("pick-speed-{}", label.to_ascii_lowercase()),
-                    label,
-                    active,
-                    t,
-                    editor.press(move |state| {
-                        state.apply(ShellAction::SetSpeed(speed));
-                    }),
-                )
-                .child(
-                    text(label)
-                        .font(text_style(Type::CONTROL))
-                        .color(if active { t.accent_text } else { t.text }),
-                )
-                .child(
-                    text(if speed.is_standard() {
-                        "Default speed"
-                    } else {
-                        "Increased usage"
-                    })
-                    .font(text_style(Type::CAPTION))
-                    .color(t.muted),
-                ),
-            );
-        }
-        container = container.child(picker);
-    }
-
-    if is_new && let Some(picker) = new_work_picker(editor, s, t) {
-        container = container.child(picker);
-    }
-
     if s.composer_popover == ComposerPopover::Mention {
         let repo_names = parts::listed_repo_names(s);
         let editor_select = Rc::clone(editor);
@@ -583,7 +276,7 @@ fn draw_composer(
         }
     }
 
-    let field = draw_composer_field(s, is_new, placeholder, t, editor);
+    let field = draw_composer_field(s, placeholder, t, editor);
     let draft_attachments = s.draft_media.attachments_for(&editor.draft);
     let input_area = if draft_attachments.is_empty() {
         field
@@ -633,81 +326,17 @@ fn draw_composer(
         col().w_full().min_w(0.0).child(chips).child(field)
     };
 
-    let mut sentence = Vec::new();
-    let unavailable = if is_new {
-        let (issue, checkout) = s.with_workspace(|ws| {
-            (
-                ws.new_run_issue().unwrap_or("no issue").to_owned(),
-                checkout_label(ws).map(|label| label.map(str::to_owned)),
-            )
-        });
-        let unavailable = checkout.is_err();
-        if let Some(label) =
-            checkout.unwrap_or_else(|_| Some("unavailable checkout".to_owned()))
-        {
-            sentence.push(Phrase::Said("in".to_owned()));
-            sentence.push(Phrase::Word(picker_word_btn(
-                editor,
-                "composer-checkout-picker",
-                &crate::shell::luau_root::display_capped(&label, 28),
-                label,
-                ComposerPopover::Checkout,
-                t,
-            )));
-        } else if s.active_owner().agent().is_some() {
-            sentence.push(Phrase::Said("No checkout".to_owned()));
-        }
-        sentence.push(Phrase::Said("for".to_owned()));
-        sentence.push(Phrase::Word(picker_word_btn(
-            editor,
-            "composer-issue-picker",
-            &issue,
-            issue.clone(),
-            ComposerPopover::Issue,
-            t,
-        )));
-        unavailable
-    } else {
-        false
-    };
-    if let Some(choice) = assigned {
-        sentence.push(Phrase::Said(format!(
-            "{} · {}",
-            choice.model,
-            choice.effort.label()
-        )));
-    } else {
-        let model = composer_model_name(s);
-        let model_btn = picker_word_btn(
-            editor,
-            "composer-model-picker",
-            &model,
-            model.clone(),
-            ComposerPopover::Model,
-            t,
-        );
-        let effort_label = s.selected_effort.label();
-        let effort_btn = picker_word_btn(
-            editor,
-            "composer-effort-picker",
-            effort_label,
-            effort_label,
-            ComposerPopover::Effort,
-            t,
-        );
-        sentence.extend([Phrase::Word(model_btn), Phrase::Word(effort_btn)]);
-    }
-    if has_speed_picker {
-        let speed_label = s.selected_speed.label();
-        sentence.push(Phrase::Word(picker_word_btn(
-            editor,
-            "composer-speed-picker",
-            speed_label,
-            format!("Speed: {speed_label}"),
-            ComposerPopover::Speed,
-            t,
-        )));
-    }
+    let sentence = s
+        .run_choice()
+        .map(|choice| {
+            Phrase::Said(format!(
+                "{} · {}",
+                choice.model,
+                choice.effort.label()
+            ))
+        })
+        .into_iter()
+        .collect();
     let editor_toggle = Rc::clone(editor);
     let hints = parts::composer_hints(
         true,
@@ -728,48 +357,13 @@ fn draw_composer(
     } else {
         BtnSize::Base
     };
-    let mut actions = Vec::new();
-    if is_new {
-        let save = s.composer_save();
-        let pending = save.is_some_and(|save| save.pending());
-        let label = if pending {
-            "Saving…"
-        } else if save.is_some() {
-            "Retry save"
-        } else {
-            "Save for later"
-        };
-        let (save_kind, save_size) = if layout.is_phone() {
-            (BtnKind::Ghost, BtnSize::Small)
-        } else {
-            (BtnKind::Secondary, BtnSize::Base)
-        };
-        let save_button = if pending {
-            pieces::btn_disabled(label, save_kind, save_size, t)
-        } else {
-            pieces::btn(label, save_kind, save_size, t)
-                .focusable(true)
-                .on_press(
-                    editor
-                        .press(|state| state.apply(ShellAction::SaveForLater)),
-                )
-        };
-        actions.push(save_button.key("composer-save-later"));
-    }
-    let verb = if unavailable {
-        "Choose"
-    } else if is_new {
-        "Start"
-    } else {
-        "Send"
-    };
-    actions.push(parts::submit_button(
+    let actions = vec![parts::submit_button(
         "composer-submit",
-        verb,
+        "Send",
         btn_sz,
         t,
         editor.press(|state| state.apply(ShellAction::SubmitPrompt)),
-    ));
+    )];
 
     let shell = parts::composer_shell(
         parts::ComposerShellParts {
@@ -782,47 +376,6 @@ fn draw_composer(
         t,
     );
 
-    if is_new
-        && let Some(save) = s.composer_save()
-        && let Some(error) = save.error()
-    {
-        let mut recovery = row()
-            .center_y()
-            .flex_wrap()
-            .gap(sp(1.0))
-            .child(text(error).color(t.red).wrap());
-        if s.composer_text() != save.draft.as_str().unwrap_or_default() {
-            recovery = recovery.child(
-                pieces::btn(
-                    "Restore submitted draft",
-                    BtnKind::Ghost,
-                    BtnSize::Small,
-                    t,
-                )
-                .key("composer-save-restore")
-                .on_press(
-                    editor.press(|state| state.dismiss_composer_save(true)),
-                ),
-            );
-        }
-        container = container.child(
-            recovery.child(
-                pieces::btn("Dismiss", BtnKind::Ghost, BtnSize::Small, t)
-                    .key("composer-save-dismiss")
-                    .on_press(
-                        editor
-                            .press(|state| state.dismiss_composer_save(false)),
-                    ),
-            ),
-        );
-    }
-    if unavailable {
-        container = container.child(
-            text("Checkout unavailable. Choose another repository or select No checkout.")
-                .color(t.red)
-                .wrap(),
-        );
-    }
     if let Some(error) = s.slash_error {
         container = container.child(text(error).color(t.red).wrap());
     }
@@ -868,7 +421,7 @@ fn run_footer(
             at_run.run.live,
             answer_placeholder.as_deref(),
         );
-        draw_composer(s, layout, t, Composer::Chat(placeholder), editor)
+        draw_composer(s, layout, t, placeholder, editor)
     };
 
     let mut composer_stack =
@@ -892,7 +445,6 @@ mod tests {
     use std::rc::Rc;
 
     use heiko_ui_kit_rune::theme::Theme;
-    use heiko_ui_plugin::OwnerId;
     use heiko_ui_state::route::Route;
     use rune::{Cx, El, Env, Runtime, col};
 
@@ -919,11 +471,11 @@ mod tests {
             let editor = Rc::new(Editor {
                 screen: ScreenScope::new(
                     state,
-                    Route::NewRun,
-                    OwnerId::Personal,
+                    Route::run_id("run-1"),
+                    heiko_ui_plugin::sample::CEO,
                 ),
                 installation: 1,
-                draft: "new-run".to_owned(),
+                draft: "run-1".to_owned(),
             });
             col()
                 .w_full()

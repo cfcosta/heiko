@@ -331,7 +331,7 @@ return heiko.plugin({
 		},
 	},
 
-	-- What the folders hold, for the sidebar, the page and the commands:
+	-- What the folders hold, for the sidebar and the page:
 	-- how many skills, and the folders that are not one.
 	app = function()
 		local skills = skills_of()
@@ -348,8 +348,7 @@ return heiko.plugin({
 
 	-- Named workspaces send only the picker labels and sidebar metadata.
 	-- The full list is drawn on demand, never with a host folder action.
-	owner_data = function(_, _, env)
-		if env.owner.id == "personal" then return {} end
+	owner_data = function()
 		local skills = skills_of()
 		return {
 			commands = commands(skills),
@@ -360,20 +359,6 @@ return heiko.plugin({
 	pages = {
 		library = function()
 			return page(skills_of(), true)
-		end,
-	},
-
-	-- A slash command requests the matching skill in this owner's session.
-	commands = {
-		list = function(app)
-			local listed = {}
-			for name, description in commands(app.skills) do
-				listed[name] = { description = description, args = "what to do", icon = "skill" }
-			end
-			return listed
-		end,
-		run = function(name, text)
-			heiko.give(heiko.cmd.interface("send", { text = text == "" and ("/" .. name) or ("/" .. name .. " " .. text) }))
 		end,
 	},
 })

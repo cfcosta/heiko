@@ -30,7 +30,7 @@ local function click_inspector_events(app, min_x)
 	error("missing inspector Events toggle")
 end
 
-t.screen("client_run_ownership_inbox_item_b_run_inspector_draft_layout_new_run_back", function(app)
+t.screen("client_run_ownership_inbox_item_b_run_inspector_draft_layout_back", function(app)
 	app:desktop()
 	app:open("issues")
 	fixtures.seed_alpha_beta(app)
@@ -38,14 +38,14 @@ t.screen("client_run_ownership_inbox_item_b_run_inspector_draft_layout_new_run_b
 	app:seed_run({
 		id = "run-a",
 		title = "Inbox item A",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = "Initial prompt A",
 	})
 	app:seed_run({
 		id = "run-b",
 		title = "Inbox item B",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = "Initial prompt B",
 	})
@@ -91,37 +91,7 @@ t.screen("client_run_ownership_inbox_item_b_run_inspector_draft_layout_new_run_b
 	t.equal(say_events[1].text, "Draft for run B", "Say carries exact draft text")
 	ui.assert_default_root(app)
 
-	-- 5. Navigate to New run, verify isolated draft, submit once, and observe pending state.
-	app:click("New run")
-	app:assert_route("NewRun")
-	ui.assert_default_root(app)
-	app:assert_layout_clean()
-	t.equal(composer_text(app), "", "New run draft scope is isolated from run-b")
-
-	write_composer(app, "New run from shared composer")
-	app:take_events()
-	app:click("composer-submit")
-	local new_runs = ui.events(app, "NewRun")
-	t.equal(#new_runs, 1, "1 submit on NewRun emits exactly 1 NewRun event")
-	t.equal(new_runs[1].prompt, "New run from shared composer", "NewRun carries exact prompt")
-	app:assert_text("New run from shared composer")
-
-	-- Pending launch failure surfaces cleanly without losing ownership.
-	app:host_update({
-		LaunchFailed = {
-			request = new_runs[1].request,
-			error = "offline",
-		},
-	})
-	app:assert_text("Not started")
-	app:assert_text("offline")
-	ui.assert_default_root(app)
-	app:assert_layout_clean()
-
-	-- 6. Back history returns from NewRun -> Run(run-b) -> Conversations.
-	app:key("alt+left")
-	app:assert_route('Run(RunId("run-b"))')
-	ui.assert_default_root(app)
+	-- 5. Back returns to Conversations.
 	app:key("alt+left")
 	app:assert_route("Conversations")
 	ui.assert_default_root(app)
@@ -146,7 +116,7 @@ t.screen("client_run_ownership_offline_prior_output", function(app)
 		version = 2,
 		state = "handed",
 	}
-	app:host_update({ Run = fixtures.outputs_run(output.run, "personal", { output }) })
+	app:host_update({ Run = fixtures.outputs_run(output.run, "agent-0199b283-f06a-722b-8c75-476700ee1000", { output }) })
 	ui.assert_default_root(app)
 	app:take_events()
 	for _, width in ipairs({ 1440, 390 }) do

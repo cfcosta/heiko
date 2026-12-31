@@ -76,7 +76,7 @@ local function icon(name: string, glyph: string, row: string): heiko.Piece
 end
 
 local function render(sidebar: View, children: heiko.RootChildren): heiko.Piece
-	local buttons = kit.row({ icon("Search", "search", "btn-search"), icon("New run", "plus", "nav-new-run") }, "none")
+	local buttons = kit.row({ icon("Search", "search", "btn-search"), icon("Message your agent", "pencil", "btn-chat") }, "none")
 	local brand = children["native/sidebar-brand"]
 	local footer: { heiko.Piece } = {}
 	for _, entry in sidebar.footer do

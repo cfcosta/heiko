@@ -1,8 +1,10 @@
 # 0019: The agent asks the person, in the composer's place
 
-- Status: accepted. Built: `heiko-ask` (`crates/plugins/heiko-ask`) and the
+- Status: superseded by
+  [0094](0094-every-conversation-is-with-an-agent.md), which removed
+  `heiko-ask`. Agents ask with their own `ask`. Was built: `heiko-ask` (`crates/plugins/heiko-ask`) and the
   `COMPOSER` point in `heiko-ui-plugin`, which `heiko-ui` draws in place of
-  the composer. Reference: [ask.md](../reference/ask.md).
+  the composer.
 - Date: 2026-10-01
 
 ## Context

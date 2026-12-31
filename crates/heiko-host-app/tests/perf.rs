@@ -18,7 +18,13 @@ use heiko_testing::scripted::ScriptedModel;
 use heiko_ui_state::models::ModelChoice;
 use serde_json::json;
 
-use crate::common::host::{REPO, fresh_checkout, host_in_dir, own_dir};
+use crate::common::host::{
+    REPO,
+    StartWork as _,
+    fresh_checkout,
+    host_in_dir,
+    own_dir,
+};
 
 const WAIT: Duration = Duration::from_secs(300);
 

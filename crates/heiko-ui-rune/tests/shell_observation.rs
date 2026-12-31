@@ -41,7 +41,7 @@ fn shell_observation_lifetime_is_scoped_to_one_runner() {
     let copy = observed.state().clone();
     assert!(copy.observed_events().is_empty());
     observed.state_mut().set_event_observation(false);
-    observed.open(Route::NewRun);
+    observed.open(Route::Models);
     observed.state_mut().set_event_observation(true);
     assert!(observed.state_mut().take_events().is_empty());
 }

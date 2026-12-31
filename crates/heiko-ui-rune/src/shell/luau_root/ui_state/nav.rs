@@ -249,8 +249,7 @@ fn capture_conversations(
                 title: display(&run.title, 120),
                 subtitle: match &run.checkout {
                     Some(id) => display(catalog.checkout_name(id), 160),
-                    None if run.owner.agent().is_some() => "Chat".into(),
-                    None => "Personal".into(),
+                    None => "Chat".into(),
                 },
                 status: RunDisplay::of(run).word(),
                 model: (!model.is_empty()).then(|| display(model, 64)),
@@ -431,6 +430,8 @@ pub(crate) fn session_beside(state: &RuneShellState) -> bool {
 pub(in crate::shell::luau_root) enum SidebarTarget {
     Route(Route),
     Search,
+    /// The chat of the agent on show.
+    Chat,
     Owner(OwnerId),
 }
 
@@ -466,6 +467,7 @@ impl Menu<'_> {
                 self.owner == *id && self.route == Route::Home
             }
             SidebarTarget::Search => self.state.overlay.is_search(),
+            SidebarTarget::Chat => false,
             SidebarTarget::Route(route) => match route {
                 Route::Issues { .. } => matches!(
                     self.route,
@@ -646,7 +648,7 @@ fn menu(state: &RuneShellState, owner: OwnerId, compact: bool) -> Menu<'_> {
     };
     // Their buttons are at the top of the window.
     m.actions.insert("btn-search".into(), SidebarTarget::Search);
-    m.actions.insert("nav-new-run".into(), Go(Route::NewRun));
+    m.actions.insert("btn-chat".into(), SidebarTarget::Chat);
     let working = state.with_workspace(working_owners);
     let apps = apps(state);
     for app in apps {
@@ -666,7 +668,7 @@ fn menu(state: &RuneShellState, owner: OwnerId, compact: bool) -> Menu<'_> {
         let overview = super::super::plugin_helpers::read_overview(ws);
         let mut notices: BTreeMap<_, _> = overview
             .into_iter()
-            .flat_map(|overview| overview.notice_agents(OwnerId::Personal))
+            .flat_map(|overview| overview.notice_agents(OwnerId::Nobody))
             .map(|agent| (agent.id.scope(), agent.notices.len().to_string()))
             .collect();
         // An agent's conversation is the agent itself, further down.
@@ -688,7 +690,7 @@ fn menu(state: &RuneShellState, owner: OwnerId, compact: bool) -> Menu<'_> {
                 None,
             );
         }
-        for (id, entry) in ws.synced.catalog.team_owners() {
+        for (id, entry) in ws.synced.catalog.owners() {
             m.row(
                 Team,
                 address_id("nav-owner", id),
@@ -961,8 +963,7 @@ impl DirectoryPackage<'_> {
     }
 }
 
-/// Built-ins with both a personal app page and an owner library must
-/// open the same page from Plugins as from the workspace's sidebar.
+/// Built-ins with both an app page and an owner library must open the same page from Plugins as from the workspace's sidebar.
 pub(in crate::shell::luau_root) fn package_params(
     entry: &Entry,
     owner: OwnerId,
@@ -1204,7 +1205,6 @@ fn address_id(namespace: &str, value: impl serde::Serialize) -> String {
 #[cfg(test)]
 mod tests {
     use heiko_agent::tool::RunId;
-    use heiko_ui_plugin::OwnerId;
     use heiko_ui_state::{
         catalog::{Catalog, OwnerCatalog},
         view::RunStatus,
@@ -1218,7 +1218,7 @@ mod tests {
         state.set_phone_preview(true);
         let catalog = Catalog {
             owners: Some(OwnerCatalog::new([(
-                OwnerId::Personal,
+                heiko_ui_plugin::sample::CEO,
                 "heiko-agent",
             )])),
             ..Catalog::default()
@@ -1227,7 +1227,7 @@ mod tests {
             &heiko_ui_state::update::HostUpdate::Catalog(Box::new(catalog)),
             0,
         );
-        state.select_owner(OwnerId::Personal);
+        state.select_owner(heiko_ui_plugin::sample::CEO);
         state
     }
 
@@ -1256,13 +1256,10 @@ mod tests {
             tests: vec![],
         };
         let agent = heiko_ui_plugin::agents::AgentId::allocate().scope();
-        let personal =
+        let app =
             BTreeMap::from([(ENTRY.to_owned(), "heiko-skills".to_owned())]);
-        assert_eq!(
-            package_params(&package(false), OwnerId::Personal),
-            personal
-        );
-        assert_eq!(package_params(&package(true), agent), personal);
+        assert_eq!(package_params(&package(false), OwnerId::Nobody), app);
+        assert_eq!(package_params(&package(true), agent), app);
         let library = package_params(&package(false), agent);
         assert_eq!(library["owner"], agent.to_string());
         assert_eq!(library["page"], "library");
@@ -1321,7 +1318,7 @@ mod tests {
             page: "servers".to_owned(),
             params: BTreeMap::from([(
                 "owner".to_owned(),
-                "personal".to_owned(),
+                "agent-0199b283-f06a-722b-8c75-476700ee1000".to_owned(),
             )]),
         });
         let nav = capture_phone_navigation(&state, 0);
@@ -1338,7 +1335,7 @@ mod tests {
             "coder",
             "m",
         )
-        .in_owner(OwnerId::Personal, "heiko-agent");
+        .in_owner(heiko_ui_plugin::sample::CEO, "heiko-agent");
         run.status = RunStatus::Running;
         state.apply_host_update(
             &heiko_ui_state::update::HostUpdate::History(vec![run]),
@@ -1490,7 +1487,7 @@ mod tests {
         let mut state = RuneShellState::default();
         let mut catalog = Catalog {
             owners: Some(OwnerCatalog::new([
-                (OwnerId::Personal, "Personal"),
+                (heiko_ui_plugin::sample::CEO, "ceo"),
                 (ceo_owner, "CEO"),
                 (peer_owner, "Analyst"),
             ])),
@@ -1553,7 +1550,7 @@ mod tests {
         // eyes open and the sidebar revision updates.
         let mut working_catalog = Catalog {
             owners: Some(OwnerCatalog::new([
-                (OwnerId::Personal, "Personal"),
+                (heiko_ui_plugin::sample::CEO, "ceo"),
                 (ceo_owner, "CEO"),
                 (peer_owner, "Analyst"),
             ])),

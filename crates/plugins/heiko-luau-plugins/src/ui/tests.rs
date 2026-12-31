@@ -3,7 +3,6 @@ use heiko_ui_plugin::{
     CardMark,
     Fold,
     NavEntry,
-    OwnerId,
     RunInfo,
     Scope,
     points::{
@@ -48,7 +47,7 @@ fn an_ask_draws_its_buttons_while_it_waits() {
     let at = |live: bool| AtCard {
         run: RunInfo {
             id: RunId("r1".into()),
-            owner: heiko_ui_plugin::OwnerId::Personal,
+            owner: heiko_ui_plugin::sample::CEO,
             checkout: Some(heiko_ui_plugin::RepoId("home".into())),
             issue: None,
             live,
@@ -355,12 +354,12 @@ fn a_runs_places_hold_what_its_plugins_drew() {
 }
 
 /// What a plugin's `app` keeps (ADR 0050, gap K): its listed commands
-/// join the menu and are found by name to run, and its `nav` gives
-/// the sidebar entry's detail and badge.
+/// join the menu and are found by name to run. What it keeps of an owner
+/// gives the sidebar entry's detail there, and an owner's skills are
+/// prompts of that owner's alone.
 #[test]
-fn what_app_keeps_lists_commands_and_marks_the_sidebar() {
+fn what_a_plugin_keeps_lists_commands_and_marks_the_sidebar() {
     let app = crate::AppView {
-        value: json!({ "nav": { "detail": "2 skills", "badge": "1", "tone": "bad" } }),
         commands: vec![crate::CommandSpec {
             name: "release-notes".into(),
             description: "Writes release notes".into(),
@@ -396,32 +395,24 @@ fn what_app_keeps_lists_commands_and_marks_the_sidebar() {
         }],
         ..Overview::default()
     };
-    let listed = commands(&overview, OwnerId::Personal, None);
+    let agent = heiko_ui_plugin::sample::CEO;
+    let listed = commands(&overview, agent, None);
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].name, "release-notes");
     assert_eq!(listed[0].hint, "Writes release notes");
     assert_eq!(
-        command_of(&overview, OwnerId::Personal, "release-notes")
-            .map(|(plugin, _)| plugin.name),
+        command_of(&overview, "release-notes").map(|(plugin, _)| plugin.name),
         Some("heiko-skills")
     );
-    let nav: Vec<NavEntry> =
-        owner_nav_entries(&overview, None, OwnerId::Personal).collect();
-    assert_eq!(nav.len(), 1);
-    assert_eq!(nav[0].detail.as_deref(), Some("2 skills"));
-
-    let agent = heiko_ui_plugin::agents::AgentId::allocate().scope();
-    assert!(commands(&overview, agent, None).is_empty());
-    assert!(command_of(&overview, agent, "release-notes").is_none());
     let mut info = heiko_ui_plugin::OwnerInfo::new("Milo");
     std::sync::Arc::make_mut(&mut info.data).0.insert(
         "heiko-skills".into(),
         json!({"commands":{"receipts":"Read receipts"}, "nav":{"detail":"1 skill"}}),
     );
     let listed = commands(&overview, agent, Some(&info));
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].name, "receipts");
-    assert_eq!(listed[0].target, heiko_ui_plugin::CommandTarget::Prompt);
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[1].name, "receipts");
+    assert_eq!(listed[1].target, heiko_ui_plugin::CommandTarget::Prompt);
     let nav = owner_nav_entries(&overview, Some(&info.data), agent)
         .next()
         .unwrap();
@@ -663,7 +654,7 @@ fn a_views_composer_answer_is_what_the_composer_answers() {
     );
     state.apply(
         view(
-            "heiko-ask",
+            "asker",
             json!({ "composer_answer": {
                 "placeholder": " Or answer in your own words ",
                 "action": "own",
@@ -676,7 +667,7 @@ fn a_views_composer_answer_is_what_the_composer_answers() {
         run::composer_answer(&state),
         Some(heiko_ui_plugin::points::ComposerAnswer {
             placeholder: "Or answer in your own words".into(),
-            action: "luau/heiko-ask/own".into(),
+            action: "luau/asker/own".into(),
             args: json!({ "call": "c1" }),
         })
     );
@@ -875,20 +866,20 @@ fn a_views_link_to_its_page_of_a_owner_opens_it() {
     let bound = embed_page(
         &link(json!({"owner":other}), Value::Null),
         "rules-plugin",
-        OwnerId::Personal.into(),
+        heiko_ui_plugin::sample::CEO.into(),
     );
     let (_, bindings) = bound.plan_parts().unwrap();
     assert!(
         matches!(bindings.values().next(),Some(heiko_ui_plugin::tree::Act::Navigate(link))
-        if *link == page_link("rules-plugin","rules",OwnerId::Personal.into()))
+        if *link == page_link("rules-plugin","rules",heiko_ui_plugin::sample::CEO.into()))
     );
     let opened = to(link(
-        json!({ "owner": "personal", "entry":"another", "page":"other", "scope":"personal", "rule": "R2" }),
+        json!({ "owner": "agent-0199b283-f06a-722b-8c75-476700ee1000", "entry":"another", "page":"other", "scope":"agent-0199b283-f06a-722b-8c75-476700ee1000", "rule": "R2" }),
         Value::Null,
     ));
     assert_eq!(
         opened,
-        page_link("rules-plugin", "rules", OwnerId::Personal.into())
+        page_link("rules-plugin", "rules", heiko_ui_plugin::sample::CEO.into())
             .param("rule", "R2")
     );
     // One that names no workspace opens its page of the app (ADR 0050,
@@ -898,7 +889,11 @@ fn a_views_link_to_its_page_of_a_owner_opens_it() {
         page_link("rules-plugin", "rules", Scope::App).param("note", "a")
     );
     assert_eq!(
-        to(link(json!({ "owner": "personal" }), json!("heiko-decide"))).plugin,
+        to(link(
+            json!({ "owner": "agent-0199b283-f06a-722b-8c75-476700ee1000" }),
+            json!("heiko-decide")
+        ))
+        .plugin,
         Some("heiko-decide".into())
     );
 }
@@ -1280,7 +1275,7 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
                             }]
                         },
                         "run_status": {
-                            "personal": { "name": "agents", "state": "waiting", "tone": "good" }
+                            "agent-0199b283-f06a-722b-8c75-476700ee1000": { "name": "agents", "state": "waiting", "tone": "good" }
                         }
                     }),
                     ..crate::AppView::default()
@@ -1313,7 +1308,8 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
         0
     );
     let statuses: Vec<_> =
-        chrome::app_run_status(&overview, OwnerId::Personal).collect();
+        chrome::app_run_status(&overview, heiko_ui_plugin::sample::CEO)
+            .collect();
     assert_eq!(statuses.len(), 1);
     assert_eq!(statuses[0].name, "agents");
     assert_eq!(statuses[0].state, "waiting");
@@ -1355,7 +1351,7 @@ fn navigation_cannot_launch_a_chat_for_an_arbitrary_owner() {
     }
     assert!(kernel_action(
         "heiko.open",
-        &json!({ "page": "board", "owner": "personal", "params": { "entry":"another", "page":"other", "scope":"personal", "owner":"personal", "id": 7 } }),
+        &json!({ "page": "board", "owner": "agent-0199b283-f06a-722b-8c75-476700ee1000", "params": { "entry":"another", "page":"other", "scope":"agent-0199b283-f06a-722b-8c75-476700ee1000", "owner":"agent-0199b283-f06a-722b-8c75-476700ee1000", "id": 7 } }),
         None,
         caps,
         &handle
@@ -1372,7 +1368,7 @@ fn navigation_cannot_launch_a_chat_for_an_arbitrary_owner() {
         asked.borrow().as_slice(),
         [
             Request::Navigate(
-                page_link("todo", "board", OwnerId::Personal.into())
+                page_link("todo", "board", heiko_ui_plugin::sample::CEO.into())
                     .param("id", "7")
                     .from(NAME)
             ),

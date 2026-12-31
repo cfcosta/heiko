@@ -62,7 +62,7 @@ local function choose_second(app)
 	local changes = ui.events(app, "SetDefaultModel")
 	t.equal(#changes, 1)
 	t.equal(changes[1].choice.model, "model-second")
-	t.equal(changes[1].catalog_provider, "Beta")
+	t.equal(changes[1].provider, "Beta")
 end
 
 for _, layout in ipairs({"desktop", "phone"}) do

@@ -7,7 +7,7 @@ t.screen("client_nav_ownership_active_owner_search_resize_more", function(app)
 	app:open("active")
 	app:seed_catalog({
 		owners = fixtures.owners({
-			{ id = "personal", name = "Alpha" },
+			{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "Alpha" },
 			{ id = fixtures.scope("beta"), name = "Beta" },
 		}),
 	})
@@ -15,7 +15,7 @@ t.screen("client_nav_ownership_active_owner_search_resize_more", function(app)
 	app:seed_run({
 		id = "hist-run-a",
 		title = "Alpha active run",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		checkout = "alpha-repo",
 		status = "running",
 	})

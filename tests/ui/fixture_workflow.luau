@@ -5,7 +5,7 @@ local ui = require("ui")
 local families = {
 	Home = "home agents-home",
 	More = "more",
-	Run = "run agent background-commands ask ask-note ask-review outputs outputs-saved "
+	Run = "run agent background-commands outputs outputs-saved "
 		.. "run-investigating "
 		.. "status log show diff commit push pushed uploads codemode "
 		.. "skill",
@@ -18,7 +18,6 @@ local families = {
 	Plugins = "plugins",
 	Models = "models",
 	Accounts = "accounts",
-	NewRun = "new new-run",
 	Setup = "welcome setup github repo-sign-in token model github-signed-in plan-signing-in model-signed-in plan-declined not-eligible ready repos",
 	PullRequest = "pr ship-review ship-local pr-opened ship-draft ship-outdated ship-stale ship-ready ship-checks",
 	Issues = "issues issues-board issues-list issues-proposed",
@@ -55,10 +54,10 @@ local function setup(app, name)
 		t.equal(#app:take_events(), 0)
 	elseif name == "repo-sign-in" then
 		click(app, "Cancel")
-		app:assert_route("Issues { view: Board, column: None, filters: {} }")
+		app:assert_route("Home")
 	elseif name == "github" or name == "github-signed-in" or name == "token" then
 		click(app, "Skip for now")
-		app:assert_route("Issues { view: Board, column: None, filters: {} }")
+		app:assert_route("Home")
 	else
 		click(app, "OpenRouter")
 		app:assert_route('Setup(Plugin(SetupPage { plugin: "heiko-openrouter", step: "sign-in", at: Model }))')
@@ -79,7 +78,7 @@ local function pair_step(app, name)
 		app:assert_route("Pair(Welcome)")
 	elseif name == "pair-paired" then
 		click(app, "Done")
-		app:assert_route("Issues { view: Board, column: None, filters: {} }")
+		app:assert_route("Home")
 	elseif name == "pair-unreachable" or name == "outbox" then
 		click(app, "Enter address")
 		app:assert_route("Pair(Address)")

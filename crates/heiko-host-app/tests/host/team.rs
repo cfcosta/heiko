@@ -4,12 +4,11 @@ use heiko_ui::host::Host;
 use serde_json::json;
 
 use super::{
-    Effort,
-    ModelChoice,
     REPO,
     fresh_checkout,
     instructions_of,
     jj_repo,
+    open_change,
     register,
     reopen,
     wait_until_done,
@@ -71,10 +70,7 @@ fn team_messages_use_the_current_agent_choice_even_after_restart() {
     let (host, channels) = host.drive(events);
     say(&host, agent, "And Wednesday");
     wait_until_done(&host, &run);
-    // A paired client's global composer may still hold a personal model.
-    let personal = ModelChoice::new("personal-only", Effort::Auto);
-    host.block_on(host.resume(&run, "And Thursday", &personal))
-        .unwrap();
+    host.block_on(host.resume(&run, "And Thursday")).unwrap();
     wait_until_done(&host, &run);
     let history = host.block_on(host.history()).unwrap();
     assert_eq!(history.len(), 1);
@@ -112,7 +108,7 @@ fn an_older_team_chat_remains_available_after_a_cold_start() {
             .unwrap();
         let chat = reply["run"].as_str().unwrap().to_owned();
         for _ in 0..51 {
-            host.block_on(host.new_conversation(REPO)).unwrap();
+            host.block_on(open_change(&host, milo, REPO)).unwrap();
         }
         crate::common::host::close(host, channels);
         (milo, chat)

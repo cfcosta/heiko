@@ -54,7 +54,7 @@ local function open_run(app, id, title)
 	app:seed_run({
 		id = id,
 		title = title,
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = title,
 	})

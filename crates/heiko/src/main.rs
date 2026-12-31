@@ -42,8 +42,6 @@ use heiko_ui::{
     notify::Notifier,
 };
 use heiko_ui_kit_rune::assets::{register_fonts, with_heiko_fonts};
-#[cfg(test)]
-use heiko_ui_plugin::OwnerId;
 use heiko_ui_plugin::points::{self, AtApp};
 use heiko_ui_rune::{
     ComposerImage,
@@ -147,7 +145,7 @@ struct Args {
     #[arg(long, value_name = "SECONDS", requires = "snap")]
     at: Option<f64>,
 
-    /// Select a named Rune scene (inbox, new_run, run, search, slash)
+    /// Select a named Rune scene (issues, chat, run, search, slash)
     #[arg(long, value_name = "NAME")]
     scene: Option<String>,
 
@@ -155,7 +153,7 @@ struct Args {
     #[arg(long, value_name = "ID")]
     model: Option<String>,
 
-    /// Queue an initial prompt on launch
+    /// Write a message in the agent's chat on launch, ready to send
     #[arg(long, value_name = "TEXT")]
     prompt: Option<String>,
 
@@ -372,12 +370,11 @@ impl LiveBridge {
 /// `--finished` / `--steps`), backed by [`heiko_demo::DemoHost`].
 struct RichDemoBridge {
     host: Arc<heiko_demo::DemoHost>,
-    next_run: usize,
 }
 
 impl RichDemoBridge {
     fn new(host: Arc<heiko_demo::DemoHost>) -> Self {
-        Self { host, next_run: 1 }
+        Self { host }
     }
 
     fn poll(&mut self, state: &mut RuneShellState, now_nanos: u64) -> bool {
@@ -498,36 +495,6 @@ impl RichDemoBridge {
                         heiko_demo::change_update(ws, &run)
                     });
                     state.apply_host_update(&update, now_nanos);
-                    changed = true;
-                }
-                WorkspaceEvent::Command(HostCommand::NewRun {
-                    prompt,
-                    model,
-                    checkout,
-                    issue,
-                    request,
-                    ..
-                }) => {
-                    let id = AgentRunId(
-                        format!("demo-new-{}", self.next_run).into(),
-                    );
-                    self.next_run += 1;
-                    let title = heiko_ui_state::titles::from_text(&prompt);
-                    let mut view = heiko_ui_state::view::RunView::new(
-                        id,
-                        title,
-                        "coder",
-                        &model.model,
-                    )
-                    .started("just now");
-                    view.checkout = checkout;
-                    view.issue = issue;
-                    view.push_user(&prompt);
-                    view.status = heiko_ui_state::view::RunStatus::Running;
-                    state.apply_host_update(
-                        &HostUpdate::started(view, request),
-                        now_nanos,
-                    );
                     changed = true;
                 }
                 WorkspaceEvent::Command(HostCommand::Cancel { run }) => {
@@ -914,46 +881,6 @@ fn apply_shell_open(state: &mut RuneShellState, screen: &str) -> bool {
             state.set_composer_text("/");
             true
         }
-        // New run with one launch starting and one the host could not
-        // start (issues #101, #102).
-        "new_run_launches" => {
-            state.navigate_workspace(heiko_ui_state::route::Route::NewRun);
-            let now = now_nanos();
-            let model = state.active_model_choice();
-            let mut requests = Vec::new();
-            for prompt in [
-                "Honor Retry-After on 429s and add tests",
-                "Split the sync seam into its own crate",
-            ] {
-                let events = state.update_workspace(|ws| {
-                    let events = ws.launch_new_run(
-                        prompt.to_owned(),
-                        Vec::new(),
-                        model.clone(),
-                        now,
-                    );
-                    (events.clone(), events)
-                });
-                requests.extend(events.into_iter().filter_map(|e| match e {
-                    WorkspaceEvent::Command(HostCommand::NewRun {
-                        request,
-                        ..
-                    }) => Some(request),
-                    _ => None,
-                }));
-            }
-            if let Some(request) = requests.pop() {
-                state.apply_host_update(
-                    &HostUpdate::LaunchFailed {
-                        request,
-                        error: "The selected agent was removed while the run was starting."
-                            .into(),
-                    },
-                    now,
-                );
-            }
-            true
-        }
         _ => {
             if let Some(route) = parse_plugin_page_route(screen) {
                 state.navigate_workspace(route);
@@ -1077,9 +1004,7 @@ fn build_rich_demo_state(
 
     let mut bridge = RichDemoBridge::new(demo_host);
     if let Some(prompt) = args.prompt.clone() {
-        state.set_composer_text(prompt);
-        state.apply(ShellAction::SubmitPrompt);
-        bridge.poll(&mut state, now);
+        state.put_agent_chat_text(prompt);
     }
 
     bridge.poll(&mut state, now);
@@ -1198,10 +1123,7 @@ fn build_demo_state(
         anyhow::bail!("unknown screen '{screen}' for scripted demo");
     }
     if let Some(prompt) = args.prompt.clone() {
-        state.navigate_workspace(Route::NewRun);
-        state.set_composer_text(prompt);
-        state.apply(ShellAction::SubmitPrompt);
-        host.poll(&mut state, now_nanos());
+        state.put_agent_chat_text(prompt);
     }
 
     state.take_workspace_events();
@@ -1240,9 +1162,7 @@ fn build_live_state(
 
     state.take_workspace_events();
     if let Some(prompt) = args.prompt.clone() {
-        state.navigate_workspace(Route::NewRun);
-        state.set_composer_text(prompt);
-        state.apply(ShellAction::SubmitPrompt);
+        state.put_agent_chat_text(prompt);
     }
     state
 }
@@ -1254,8 +1174,8 @@ fn desktop_app_spec(viewport: (f32, f32)) -> AppSpec<RuneShellState> {
             ("issues", |s| {
                 s.apply(ShellAction::Navigate(Route::board()));
             }),
-            ("new_run", |s| {
-                s.apply(ShellAction::Navigate(Route::NewRun));
+            ("chat", |s| {
+                s.apply(ShellAction::Navigate(Route::Home));
             }),
             ("run", |s| {
                 s.apply(ShellAction::Navigate(Route::run_id("run-1")));
@@ -1264,7 +1184,7 @@ fn desktop_app_spec(viewport: (f32, f32)) -> AppSpec<RuneShellState> {
                 s.apply(ShellAction::OpenSearch);
             }),
             ("slash", |s| {
-                s.apply(ShellAction::Navigate(Route::NewRun));
+                s.apply(ShellAction::Navigate(Route::run_id("run-1")));
                 s.set_composer_text("/g");
             }),
         ],
@@ -1566,14 +1486,18 @@ mod tests {
     {
         use heiko_ui_state::{catalog::OwnerCatalog, view::RunView};
         let catalog = Catalog {
-            owners: Some(OwnerCatalog::new([(OwnerId::Personal, "Workspace")])),
+            owners: Some(OwnerCatalog::new([(
+                heiko_ui_plugin::sample::CEO,
+                "Workspace",
+            )])),
             ..Catalog::default()
         };
         let mut state = build_live_state(&Args::default(), Some(catalog), true);
         install_default_root(&mut state);
         for id in ["a", "b"] {
-            let run =
+            let mut run =
                 RunView::new(AgentRunId(id.into()), id, "coder", "fixture");
+            run.owner = heiko_ui_plugin::sample::CEO;
             state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
         }
         state.take_workspace_events();
@@ -1618,7 +1542,10 @@ mod tests {
             view::{Item, RunView},
         };
         let mut catalog = Catalog {
-            owners: Some(OwnerCatalog::new([(OwnerId::Personal, "Personal")])),
+            owners: Some(OwnerCatalog::new([(
+                heiko_ui_plugin::sample::CEO,
+                "ceo",
+            )])),
             ..Catalog::default()
         };
         catalog.models.settings.composer =
@@ -1628,22 +1555,20 @@ mod tests {
         for id in ["a", "b"] {
             let mut run =
                 RunView::new(AgentRunId(id.into()), id, "coder", "before");
-            run.owner = OwnerId::Personal;
+            run.owner = heiko_ui_plugin::sample::CEO;
             run.items.push(Item::Text("Waiting for an answer.".into()));
             state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
         }
-        state.select_owner(OwnerId::Personal);
-        assert_eq!(state.active_owner(), OwnerId::Personal);
+        state.select_owner(heiko_ui_plugin::sample::CEO);
+        assert_eq!(state.active_owner(), heiko_ui_plugin::sample::CEO);
         for (route, prompt, via_key) in [
             (Route::Run(AgentRunId("a".into())), "/plan  switch", true),
             (Route::Run(AgentRunId("a".into())), "ordinary", false),
         ] {
             state.navigate_workspace(route);
-            state.apply(ShellAction::ActivateModel("before".into()));
             assert_eq!(
                 state.with_workspace(|ws| ws
                     .composer_target()
-                    .and_then(|t| t.run())
                     .map(|r| r.id.clone())),
                 Some(AgentRunId("a".into()))
             );
@@ -1682,7 +1607,6 @@ mod tests {
             }
             let state_ref = runner.state_mut();
             state_ref.navigate_workspace(Route::Run(AgentRunId("b".into())));
-            state_ref.apply(ShellAction::ActivateModel("after".into()));
             let (sender, receiver) = std::sync::mpsc::channel();
             forward_desktop_events(state_ref, |event| {
                 sender.send(event).unwrap()
@@ -1693,16 +1617,13 @@ mod tests {
                     matches!(
                         event,
                         WorkspaceEvent::Command(HostCommand::Say { .. })
-                            | WorkspaceEvent::Command(
-                                HostCommand::NewRun { .. }
-                            )
                     )
                 })
                 .collect();
             assert!(
                 matches!(observed.as_slice(),
-                [WorkspaceEvent::Command(HostCommand::Say { run, text, model,  images, .. })]
-                    if run.0.as_ref() == "a" && text == prompt && model.model == "before"
+                [WorkspaceEvent::Command(HostCommand::Say { run, text, images, .. })]
+                    if run.0.as_ref() == "a" && text == prompt
                         && images.len() == usize::from(via_key)
                         && images.iter().all(|sent| sent.data == image.data && sent.mime_type == image.mime_type)),
                 "{observed:?}"
@@ -1716,29 +1637,19 @@ mod tests {
     }
 
     #[test]
-    fn single_workspace_delivery_desktop_keeps_launch_cancel_and_owner_selection()
-     {
+    fn single_workspace_delivery_desktop_keeps_a_stop_and_the_owner_selection()
+    {
         let mut runner = RuneScreenRunner::sample((1440.0, 900.0));
         install_default_root(runner.state_mut());
         runner.invalidate();
         runner.settle();
-        runner.open(Route::NewRun);
-        runner.set_composer("start from heiko");
-        runner.click("composer-submit").unwrap();
         let state = runner.state_mut();
-        state.select_owner(
-            "agent-0199b283-f06a-722b-8c75-476700ee1001"
-                .parse()
-                .unwrap(),
-        );
-        assert_eq!(
-            state.active_owner().to_string(),
-            "agent-0199b283-f06a-722b-8c75-476700ee1001"
-        );
         state.apply(ShellAction::Navigate(Route::run_id("run-1")));
         state.apply(ShellAction::StopActiveRun);
         state.apply(ShellAction::StopActiveRun);
-        state.apply(ShellAction::GoBack);
+        let other = "agent-0199b283-f06a-722b-8c75-476700ee1001";
+        state.select_owner(other.parse().unwrap());
+        assert_eq!(state.active_owner().to_string(), other);
 
         let mut sent = Vec::new();
         assert!(forward_desktop_events(state, |event| sent.push(event)));
@@ -1757,12 +1668,8 @@ mod tests {
             matches!(
                 effects.as_slice(),
                 [
-                    WorkspaceEvent::Command(HostCommand::NewRun { checkout: None, model, prompt, .. }),
                     WorkspaceEvent::Command(HostCommand::Cancel { run }),
-                ] if model.model == "claude-sonnet-4"
-
-                    && prompt == "start from heiko"
-                    && run.0.as_ref() == "run-1"
+                ] if run.0.as_ref() == "run-1"
             ),
             "{sent:?}"
         );
@@ -2067,9 +1974,10 @@ mod tests {
         let catalog = |agents: &[(AgentId, &str)]| {
             let mut catalog = Catalog {
                 owners: Some(OwnerCatalog::new(
-                    std::iter::once((OwnerId::Personal, "Personal")).chain(
-                        agents.iter().map(|(id, name)| (id.scope(), *name)),
-                    ),
+                    std::iter::once((heiko_ui_plugin::sample::CEO, "ceo"))
+                        .chain(
+                            agents.iter().map(|(id, name)| (id.scope(), *name)),
+                        ),
                 )),
                 ..Catalog::default()
             };
@@ -2089,8 +1997,21 @@ mod tests {
         let first = catalog(&[(milo, "milo"), (bea, "bea")]);
         let mut state = build_live_state(&Args::default(), Some(first), true);
         install_default_root(&mut state);
+        for (id, owner) in [
+            ("theirs", milo.scope()),
+            ("own", heiko_ui_plugin::sample::CEO),
+        ] {
+            let mut run = heiko_ui_state::view::RunView::new(
+                AgentRunId(id.into()),
+                id,
+                "coder",
+                "model",
+            );
+            run.owner = owner;
+            state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
+        }
         state.select_owner(milo.scope());
-        state.navigate_workspace(Route::NewRun);
+        state.navigate_workspace(Route::run_id("theirs"));
         let mut runner = RuneScreenRunner::new(state, DESKTOP_SIZE);
         let submit = |runner: &mut RuneScreenRunner, text: &str| {
             runner.set_composer(text);
@@ -2100,28 +2021,32 @@ mod tests {
             state.take_workspace_events().into_iter().filter_map(|event| match event {
                 WorkspaceEvent::Command(HostCommand::PluginAct {plugin, action, ..}) if plugin == NAME =>
                     Some(serde_json::from_value::<Act>(action).unwrap()),
-                WorkspaceEvent::Command(HostCommand::Say {..} | HostCommand::NewRun {..}) =>
+                WorkspaceEvent::Command(HostCommand::Say {..}) =>
                     panic!("an agent command must never fall through to the active conversation"),
                 _ => None,
             }).collect::<Vec<_>>()
         };
-        let expected = |agent| {
+        // An agent hears which session the command was written in.
+        let expected = |agent, from: &str| {
             AgentAction::Command {
                 command: "followup".into(),
                 args: "Acme".into(),
-                from: None,
+                from: Some(from.into()),
             }
             .for_agent(agent)
         };
 
         assert!(submit(&mut runner, "/followup Acme").is_empty());
-        assert_eq!(submit(&mut runner, "/followup:bea Acme"), [expected(bea)]);
+        assert_eq!(
+            submit(&mut runner, "/followup:bea Acme"),
+            [expected(bea, "theirs")]
+        );
         runner.set_composer("/followup");
         runner.click("slash-followup:milo").unwrap();
         assert_eq!(runner.state().composer_text(), "/followup:milo ");
         assert_eq!(
             submit(&mut runner, "/followup:milo Acme"),
-            [expected(milo)]
+            [expected(milo, "theirs")]
         );
 
         runner.set_composer("/followup");
@@ -2142,11 +2067,16 @@ mod tests {
         runner.set_composer("");
         assert_eq!(
             submit(&mut runner, "/followup:bea Acme"),
-            [expected(reused)]
+            [expected(reused, "theirs")]
         );
-        runner.state_mut().select_owner(OwnerId::Personal);
-        runner.state_mut().navigate_workspace(Route::NewRun);
-        assert_eq!(submit(&mut runner, "/followup:lucy Acme"), [expected(bea)]);
+        runner
+            .state_mut()
+            .select_owner(heiko_ui_plugin::sample::CEO);
+        runner.state_mut().navigate_workspace(Route::run_id("own"));
+        assert_eq!(
+            submit(&mut runner, "/followup:lucy Acme"),
+            [expected(bea, "own")]
+        );
         runner.state_mut().apply_host_update(
             &HostUpdate::catalog(catalog(&[(milo, "milo")])),
             3,
@@ -2334,7 +2264,7 @@ mod tests {
         let mut state = RuneShellState::new_workspace(DESKTOP_SIZE.0);
         let mut catalog = Catalog::default();
         catalog.owners = Some(heiko_ui_state::catalog::OwnerCatalog::new([(
-            OwnerId::Personal,
+            heiko_ui_plugin::sample::CEO,
             "Heiko",
         )]));
         assert!(apply_host_out(
@@ -2355,9 +2285,9 @@ mod tests {
                 .next()
                 .unwrap()
                 .0),
-            OwnerId::Personal
+            heiko_ui_plugin::sample::CEO
         );
-        assert_eq!(state.active_owner(), OwnerId::Personal);
+        assert_eq!(state.active_owner(), heiko_ui_plugin::sample::CEO);
 
         let view = heiko_ui_state::view::RunView::new(
             AgentRunId("run-live".into()),
@@ -2415,11 +2345,15 @@ mod tests {
     }
 
     #[test]
-    fn live_prompt_navigates_to_new_run_and_queues_new_run() {
+    fn live_prompt_is_written_in_the_agents_chat_and_not_sent() {
+        use heiko_ui_plugin::client_surface::ClientSurfaceHost as _;
         use heiko_ui_state::catalog::OwnerCatalog;
 
         let catalog = Catalog {
-            owners: Some(OwnerCatalog::new([(OwnerId::Personal, "Workspace")])),
+            owners: Some(OwnerCatalog::new([(
+                heiko_ui_plugin::sample::CEO,
+                "Workspace",
+            )])),
             ..Catalog::default()
         };
         let args = Args {
@@ -2427,15 +2361,20 @@ mod tests {
             ..Args::default()
         };
         let mut state = build_live_state(&args, Some(catalog), true);
-        assert_eq!(state.route(), Route::NewRun);
+        assert_eq!(state.route(), Route::Home);
+        let key = heiko_ui_plugin::agents::inbox_draft_key(
+            heiko_ui_plugin::sample::CEO_AGENT,
+        );
+        assert_eq!(state.plugin_input_draft(&key), Some("Check status"));
         let events = state.take_workspace_events();
         assert!(
-            events.iter().any(|event| matches!(
+            !events.iter().any(|event| matches!(
                 event,
-                WorkspaceEvent::Command(HostCommand::NewRun { prompt, .. })
-                    if prompt == "Check status"
+                WorkspaceEvent::Command(
+                    HostCommand::Say { .. } | HostCommand::PluginAct { .. }
+                )
             )),
-            "expected NewRun command for --prompt in live mode: {events:?}"
+            "the person sends it: {events:?}"
         );
     }
 }

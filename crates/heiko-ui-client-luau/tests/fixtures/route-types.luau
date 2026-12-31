@@ -14,7 +14,7 @@ return ui.root {
 			ui.button("Inbox", nav.go({route = "inbox", done = false}), "inbox"),
 			ui.button("Done", nav.go({route = "inbox", done = true, item = "entry"}), "done"),
 			ui.button("Run", nav.go({route = "run", run = "9007199254740993"}), "run"),
-			ui.button("New run", nav.go({route = "new_run"}), "new_run"),
+			ui.button("Active work", nav.go({route = "active"}), "active"),
 			ui.button("Conversations", nav.go({route = "conversations"}), "conversations"),
 			ui.button("More", nav.go({route = "more"}), "more"),
 			ui.button("Plugins", nav.go({route = "plugins"}), "plugins"),

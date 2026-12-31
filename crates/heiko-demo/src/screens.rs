@@ -97,11 +97,14 @@ pub static SCREENS: &[(&str, Screen)] = &[
         nav(ws, Route::Models);
         nav(ws, Route::Accounts);
     }),
-    ("new", open_new_run),
-    ("new-run", open_new_run),
     // Memory & Constitution & Suggestions & MCP & Skills
     ("memory", |ws, _| {
-        luau_page(ws, luau_names::MEMORY, "notes", OwnerId::Personal.into())
+        luau_page(
+            ws,
+            luau_names::MEMORY,
+            "notes",
+            heiko_ui_plugin::sample::CEO.into(),
+        )
     }),
     ("memory-you", |ws, _| {
         luau_page(ws, luau_names::MEMORY, "notes", Scope::App)
@@ -112,7 +115,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
             heiko_luau_plugins::ui::page_link(
                 luau_names::MEMORY,
                 "notes",
-                OwnerId::Personal.into(),
+                heiko_ui_plugin::sample::CEO.into(),
             )
             .param("note", "0"),
         );
@@ -156,13 +159,15 @@ pub static SCREENS: &[(&str, Screen)] = &[
     }),
     // Background commands & Ask & PR
     ("background-commands", |ws, _| open_background_commands(ws)),
-    ("ask", |ws, _| ask_at(ws, "ask")),
-    ("ask-note", |ws, _| ask_at(ws, "ask-note")),
-    ("ask-review", |ws, _| ask_at(ws, "ask-review")),
     ("outputs", |ws, _| outputs_at(ws, "outputs")),
     ("outputs-saved", |ws, _| outputs_at(ws, "saved")),
     ("outputs-page", |ws, _| {
-        luau_page(ws, luau_names::OUTPUTS, "outputs", OwnerId::Personal.into())
+        luau_page(
+            ws,
+            luau_names::OUTPUTS,
+            "outputs",
+            heiko_ui_plugin::sample::CEO.into(),
+        )
     }),
     ("pr", |ws, _| open_pr(ws, pull_request())),
     ("pr-opened", |ws, _| open_pr(ws, opened_pull_request())),
@@ -311,7 +316,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
         use heiko_ui_state::workspace::issue_form::Form;
         let data = luau_fixture(luau_names::ISSUES, "demo");
         let book: heiko_ui_plugin::points::IssueBook = serde_json::from_value(
-            data["owner_data"]["personal"]["issues"].clone(),
+            data["owner_data"][heiko_ui_plugin::sample::CEO.to_string()]["issues"].clone(),
         )
         .expect("demo issue book");
         let issue = book.issue("is-3f2a").expect("retry issue");
@@ -351,10 +356,6 @@ fn open_repositories(ws: &mut HeadlessWorkspace, _: &DemoHost) {
     nav(ws, Route::Repositories);
 }
 
-fn open_new_run(ws: &mut HeadlessWorkspace, _: &DemoHost) {
-    nav(ws, Route::NewRun);
-}
-
 fn open_issues_board(ws: &mut HeadlessWorkspace, _: &DemoHost) {
     nav(ws, Route::board());
 }
@@ -368,7 +369,7 @@ fn open_run_investigating(ws: &mut HeadlessWorkspace, _: &DemoHost) {
     if !ws.synced.runs.iter().any(|r| r.id == run) {
         let mut view =
             RunView::new(run.clone(), "Audit the last day", "coder", MODEL)
-                .with_checkout(heiko_ui_plugin::RepoId("heiko-agent".into()))
+                .in_owner(heiko_ui_plugin::sample::CEO, "heiko-agent")
                 .started("today 11:58");
         view.push_user(
             "Hey, I want you to do an audit of the last 24h of changes.",
@@ -536,33 +537,6 @@ fn ensure_empty_seeded(
     seed_turn(ws, run, turn, used);
 }
 
-fn ask_at(ws: &mut HeadlessWorkspace, screen: &str) {
-    ensure_retry_after(ws);
-    let run = run_id();
-    let fixture = match screen {
-        "ask-note" => "note",
-        "ask-review" => "review",
-        _ => "ask",
-    };
-    let state = luau_fixture(luau_names::ASK, fixture);
-    let call = &state["state"]["calls"][0];
-    let call_id = call["call"].as_str().unwrap_or_default();
-    if !has_tool_call(ws, &run, call_id) {
-        let _ = ws.apply(
-            &HostUpdate::Event(RunEvent::ToolStart {
-                run: run.clone(),
-                call_id: call_id.into(),
-                tool: "ask".into(),
-                args: call["ask"].clone(),
-                parent: None,
-            }),
-            0,
-        );
-    }
-    apply_luau_folds(ws, &run, luau(luau_names::ASK, fixture));
-    nav(ws, Route::Run(run));
-}
-
 fn outputs_at(ws: &mut HeadlessWorkspace, fixture: &str) {
     ensure_retry_after(ws);
     let run = run_id();
@@ -613,7 +587,7 @@ fn outbox() -> Vec<heiko_ui_state::pairing::Waiting> {
             2,
         ),
         (42, "Close the run", Some(run_id()), 0),
-        (43, "New run “Retry jitter on 503”", None, 0),
+        (43, "Create issue “Retry jitter on 503”", None, 0),
     ]
     .into_iter()
     .map(|(id, what, run, sends)| heiko_ui_state::pairing::Waiting {
@@ -770,75 +744,69 @@ fn docbert() -> OwnerId {
         .unwrap()
 }
 
+/// An agent of the demo that waits for work.
+fn waiting(
+    id: OwnerId,
+    name: &str,
+    purpose: &str,
+    used_today: u64,
+) -> heiko_agents::Agent {
+    heiko_agents::Agent {
+        id: id.agent().expect("a demo agent"),
+        name: name.into(),
+        purpose: purpose.into(),
+        status: heiko_agents::Status::Waiting,
+        triggers: Vec::new(),
+        used_today,
+        grant: heiko_agents::DailyGrant {
+            since: 0,
+            tokens: 0,
+        },
+        queued: 0,
+        last: None,
+        settings: heiko_agents::Settings {
+            model: Some(heiko_agents::default_model()),
+            ..heiko_agents::Settings::default()
+        },
+        chat: None,
+        secrets: Default::default(),
+        sandbox: None,
+        notices: Vec::new(),
+        scheduled: Vec::new(),
+        apps: Vec::new(),
+    }
+}
+
 /// The agents of the demo that wait for work.
 pub(crate) fn team() -> heiko_agents::Overview {
-    use heiko_agents::{Agent, Overview, Status};
-
-    Overview {
+    heiko_agents::Overview {
         agents: vec![
-            Agent {
-                id: "0199b283-f06a-722b-8c75-476700ee1001"
-                    .to_owned()
-                    .try_into()
+            waiting(
+                heiko_ui_plugin::sample::CEO,
+                "ceo",
+                "Runs the team: takes your requests and hands out the work.",
+                26_000,
+            ),
+            waiting(
+                docbert(),
+                "docbert",
+                "Keeps repository docs and architecture notes in sync.",
+                18_000,
+            ),
+            waiting(
+                "agent-0199b283-f06a-722b-8c75-476700ee1002"
+                    .parse()
                     .unwrap(),
-                name: "docbert".into(),
-                purpose:
-                    "Keeps repository docs and architecture notes in sync."
-                        .into(),
-                status: Status::Waiting,
-                triggers: Vec::new(),
-                used_today: 18_000,
-                grant: heiko_agents::DailyGrant {
-                    since: 0,
-                    tokens: 0,
-                },
-                queued: 0,
-                last: None,
-                settings: heiko_agents::Settings {
-                    model: Some(heiko_agents::default_model()),
-                    ..heiko_agents::Settings::default()
-                },
-                chat: None,
-                secrets: Default::default(),
-                sandbox: None,
-                notices: Vec::new(),
-                scheduled: Vec::new(),
-                apps: Vec::new(),
-            },
-            Agent {
-                id: "0199b283-f06a-722b-8c75-476700ee1002"
-                    .to_owned()
-                    .try_into()
-                    .unwrap(),
-                name: "homelab".into(),
-                purpose: "Watches NixOS hosts and flags failing services."
-                    .into(),
-                status: Status::Waiting,
-                triggers: Vec::new(),
-                used_today: 9_500,
-                grant: heiko_agents::DailyGrant {
-                    since: 0,
-                    tokens: 0,
-                },
-                queued: 0,
-                last: None,
-                settings: heiko_agents::Settings {
-                    model: Some(heiko_agents::default_model()),
-                    ..heiko_agents::Settings::default()
-                },
-                chat: None,
-                secrets: Default::default(),
-                sandbox: None,
-                notices: Vec::new(),
-                scheduled: Vec::new(),
-                apps: Vec::new(),
-            },
+                "homelab",
+                "Watches NixOS hosts and flags failing services.",
+                9_500,
+            ),
         ],
         models: ["gpt-6.2-sol", "gpt-6.1-mini", "gpt-5.4", "gpt-5.4-mini"]
             .into_iter()
             .map(str::to_owned)
             .collect(),
-        ..Overview::default()
+        ..heiko_agents::Overview::default()
     }
 }
 

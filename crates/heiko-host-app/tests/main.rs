@@ -9,7 +9,6 @@ mod compaction;
 mod crash_model;
 mod host;
 mod kernel;
-mod launch;
 mod notify;
 mod perf;
 mod plugin_services;

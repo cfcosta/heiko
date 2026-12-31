@@ -158,6 +158,13 @@ function ui.visible_text(app)
 	return table.concat(lines, "\n")
 end
 
+-- Opens a session from the list of all of them.
+function ui.open_conversation(app, title)
+	local wide = ui.find_button(app, "Conversations") ~= nil
+	ui.click_button(app, if wide then "Conversations" else "Chats")
+	ui.click_button(app, title, if wide then 244 else nil)
+end
+
 function ui.composer_text(app)
 	return assert(ui.find_by_id(app, "composer-input"), "missing composer-input").text
 end

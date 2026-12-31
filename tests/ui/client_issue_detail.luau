@@ -1,4 +1,4 @@
--- Ported Issue detail composing the shared editor and scoped run launch.
+-- Issue detail: the shared editor, dependencies, and asking its agent.
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -65,7 +65,7 @@ end
 
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen(
-		"client_issue_detail " .. mode .. " opens B, follows dep to A, returns and launches scoped run once",
+		"client_issue_detail " .. mode .. " opens B, follows dep to A, returns and asks the agent",
 		function(app)
 			app[mode](app)
 			app:open("client-home")
@@ -93,72 +93,33 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(#app:take_events(), 0, "following dependency emits no stray workspace events")
 			app:assert_layout_clean()
 
-			-- Return to B via Blocks link and launch scoped run once.
+			-- Return to B via Blocks link.
 			click_button(app, "Document the header's log line", min_x)
 			require_client_root(app, 'Issue { issue: "is-4e99" }')
-			app:take_events()
-
-			local start_btn = click_button(app, "Start run", min_x)
-			app:assert_text("Starting")
-			-- Clicking the same position while pending emits no duplicate launch.
-			app:click_xy(start_btn.x + start_btn.w / 2, start_btn.y + start_btn.h / 2)
-
-			local new_runs = ui.events(app, "NewRun")
-			t.equal(#new_runs, 1, "launching from issue detail emits exactly one NewRun")
-			local launch = new_runs[1]
-			t.equal(launch.owner, nil, "a personal request cannot supply an agent identity")
-			t.equal(launch.issue, "is-4e99")
-			t.equal(launch.prompt, "Document the header's log line")
-			t.equal(type(launch.request), "string")
-
-			-- Failure shows error and Retry start; retrying reuses the exact request.
-			app:host_update({ LaunchFailed = { request = launch.request, error = "Agent unavailable" } })
-			app:assert_text("Agent unavailable")
-			click_button(app, "Retry start", min_x)
-			local retries = ui.events(app, "NewRun")
-			t.equal(#retries, 1, "retrying emits one correlated NewRun")
-			t.equal(retries[1].request, launch.request)
-			t.equal(retries[1].issue, "is-4e99")
 
 			-- Back returns to the originating Issues List route.
 			click_button(app, "← Issues", min_x)
 			require_client_root(app, "Issues { view: List, column: None, filters: {} }")
 			app:assert_layout_clean()
+
+			-- Asking writes to the agent's chat. Nothing starts until you send.
+			-- An issue that waits on another is not offered.
+			click_button(app, "Document the header's log line", min_x)
+			t.equal(find_button(app, "Ask agent", min_x), nil)
+			click_button(app, "Log malformed headers once per run", min_x)
+			app:take_events()
+			click_button(app, "Ask agent", min_x)
+			require_client_root(app, "Home")
+			t.equal(#app:take_events(), 0, "asking sends nothing by itself")
+			assert(ui.has_text_substr(app, "is-ced7"), "the message names the issue")
+			app:assert_layout_clean()
 		end
 	)
 end
 
-t.screen("client_issue_detail rejects removed issue, owner switch with same id, late A result, and preserves draft on failed launch", function(app)
+t.screen("client_issue_detail keeps agents with the same issue id apart and drops a removed issue", function(app)
 	app:desktop()
 	app:open("client-home")
-	app:open("issues-board")
-	require_client_root(app)
-
-	-- Open A (is-ced7) and start a run.
-	click_button(app, "Log malformed headers once per run", 244)
-	require_client_root(app, 'Issue { issue: "is-ced7" }')
-	app:take_events()
-	click_button(app, "Start run", 244)
-	local a_runs = ui.events(app, "NewRun")
-	t.equal(#a_runs, 1)
-	local a_request = a_runs[1].request
-
-	-- Navigate to B (is-4e99) via Blocks link; late failure for A must not pollute B.
-	click_button(app, "Document the header's log line", 244)
-	require_client_root(app, 'Issue { issue: "is-4e99" }')
-	app:host_update({ LaunchFailed = { request = a_request, error = "Late A failure" } })
-	t.equal(has_text(app, "Late A failure", 244), false, "late failure from A does not show on B")
-	assert(find_button(app, "Start run", 244) ~= nil, "B Start run stays enabled after late A failure")
-
-	-- Launch B and fail it; error shows on B and Retry start is offered.
-	app:take_events()
-	click_button(app, "Start run", 244)
-	local b_runs = ui.events(app, "NewRun")
-	t.equal(#b_runs, 1)
-	app:host_update({ LaunchFailed = { request = b_runs[1].request, error = "B launch failed" } })
-	app:assert_text("B launch failed")
-	assert(find_button(app, "Retry start", 244) ~= nil, "failed launch offers Retry start")
-
 	-- Issue detail in alpha vs beta with identical issue id "42" isolates owners.
 	app:host_update(make_issues_catalog({
 		make_issue_owner("alpha", { make_issue("42", "alpha") }),

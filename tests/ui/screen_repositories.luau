@@ -15,7 +15,7 @@ local function find_repo_button(app, min_x)
 			and el.text ~= "Remove"
 			and el.text ~= "Back to repositories"
 			and el.text ~= "Search"
-			and el.text ~= "New run"
+			and el.text ~= "Message your agent"
 			and el.text ~= "Back"
 			and el.text ~= "Menu"
 			and el.text ~= "Issues"
@@ -118,7 +118,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app:open("repositories")
 		app:seed_catalog({
 			pull_requests = true,
-			owners = fixtures.owners({ { id = "personal", name = "Acme team" } }),
+			owners = fixtures.owners({ { id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "Acme team" } }),
 		})
 		app:take_events()
 		ui.click_button(app, "Add a repository")
@@ -159,7 +159,7 @@ end
 t.screen("canceling the repository picker without a forge session returns to Repositories", function(app)
 	app:desktop()
 	app:open("repositories")
-	app:seed_catalog({ pull_requests = false, owners = fixtures.owners({ { id = "personal" } }) })
+	app:seed_catalog({ pull_requests = false, owners = fixtures.owners({ { id = "agent-0199b283-f06a-722b-8c75-476700ee1000" } }) })
 	ui.click_button(app, "Add a repository")
 	app:assert_route("Setup(Repos)")
 	click_setup_cancel(app)
@@ -266,7 +266,7 @@ t.screen("client_repository_rows search opens the offscreen selected repository"
 	app:open("client-search")
 	local repos = {}
 	for n = 1, 55 do repos[n] = { name = "unique-repository-" .. n } end
-	app:seed_catalog({ owners = fixtures.owners({ { id = "personal" } }), repos = repos })
+	app:seed_catalog({ owners = fixtures.owners({ { id = "agent-0199b283-f06a-722b-8c75-476700ee1000" } }), repos = repos })
 	click(app, "Search")
 	app:type("unique-repository-55")
 	app:key("enter")
@@ -274,7 +274,7 @@ t.screen("client_repository_rows search opens the offscreen selected repository"
 	app:assert_hittable("unique-repository-55")
 	app:assert_hittable("Update")
 	repos[55] = nil
-	app:seed_catalog({ owners = fixtures.owners({ { id = "personal" } }), repos = repos })
+	app:seed_catalog({ owners = fixtures.owners({ { id = "agent-0199b283-f06a-722b-8c75-476700ee1000" } }), repos = repos })
 	ui.assert_not_hittable(app, "Update")
 end)
 

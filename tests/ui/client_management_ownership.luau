@@ -28,7 +28,7 @@ local function publish_management_catalog(app, providers, servers)
 		},
 		owners = fixtures.owners({
 			{
-				id = "personal",
+				id = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 				name = "Heiko",
 			},
 		}),

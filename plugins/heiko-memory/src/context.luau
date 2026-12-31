@@ -1,6 +1,6 @@
 --!strict
--- The named agent's editable brief has one source. Its host mount is
--- absent from personal runs, the shared notes page and background jobs.
+-- The agent's editable brief has one source. Its host mount is
+-- absent from the shared notes page and background jobs.
 local heiko = require("@heiko")
 local safety = require("./safety")
 local files = heiko.cmd.files

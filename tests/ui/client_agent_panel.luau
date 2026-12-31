@@ -57,7 +57,7 @@ local function publish_catalog(app, agents)
 				name = "pr-triage",
 			},
 			{
-				id = "personal",
+				id = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 				name = "Home",
 			},
 		}),
@@ -169,13 +169,3 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		end
 	)
 end
-
-t.screen("client_agent_panel omits agent panel on ordinary non-agent runs", function(app)
-	app:desktop()
-	app:open("client-home")
-	app:open("run")
-	require_client_root(app)
-	app:assert_layout_clean()
-	t.equal(find_button(app, "Pause"), nil, "ordinary run must not show agent Pause control")
-	t.equal(find_button(app, "Allow as much again today"), nil, "ordinary run must not show agent AllowMore control")
-end)

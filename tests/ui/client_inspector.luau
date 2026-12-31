@@ -8,7 +8,7 @@ local click_button, find_by_id, find_button, has_text = ui.click_button, ui.find
 
 local function setup_catalog(app)
 	app:seed_catalog({
-		owners = fixtures.owners({ { id = "personal", name = "Alpha" } }),
+		owners = fixtures.owners({ { id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "Alpha" } }),
 		repos = { { id = "repo-1", name = "demo-repo" } },
 	})
 end
@@ -40,7 +40,7 @@ t.screen("client_inspector renders desktop pane, toggles Events, resizes desktop
 		id = "run-insp",
 		checkout = "repo-1",
 		title = "Inspector target run",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = "Inspector unique prompt text",
 	})
@@ -108,14 +108,14 @@ t.screen("client_inspector isolates switched runs, keeps composer working, and p
 	app:seed_run({
 		id = "run-secret-a",
 		title = "Secret Alpha",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = "alpha-private-secret-output",
 	})
 	app:seed_run({
 		id = "run-clean-b",
 		title = "Clean Beta",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = "beta-visible-prompt",
 	})
@@ -148,11 +148,4 @@ t.screen("client_inspector isolates switched runs, keeps composer working, and p
 	t.equal(said ~= nil, true, "composer still emits Say after run switch")
 	t.equal(said.run, "run-clean-b", "Say targets active run B")
 	t.equal(said.text, "Follow up on beta", "Say carries typed text")
-end)
-
-t.screen("client_inspector opens directly on bundled client root", function(app)
-	app:desktop()
-	app:open("new")
-	ui.assert_default_root(app)
-	app:assert_layout_clean()
 end)

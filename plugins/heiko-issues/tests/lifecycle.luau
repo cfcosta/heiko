@@ -480,7 +480,13 @@ local function proposes(w, run, id, to, reason, on)
 	local out = attempt(w, came == "error", function()
 		return run_of(w, run):tool("issue_propose", { id = id, to = to, reason = reason })
 	end, "proposing " .. of .. " to " .. to)
-	if came == "made" then
+	if came == "made" and to == "done" then
+		-- The agent closes its issue itself: no move waits.
+		t.equal(out.move, nil, "closing waits for nobody")
+		place(w, of, "done")
+		w.moves[of] = nil
+		settle(w)
+	elseif came == "made" then
 		t.equal(type(out.move), "string", "a move was made")
 	elseif came == "none" then
 		t.equal(out.move, nil, "no move was made: " .. tostring(out.line))
@@ -655,8 +661,7 @@ rules.confirm = {
 	end,
 }
 
--- The issue a move waits on goes to Done first: a run proposes it, the
--- person confirms, and the move that waited on it has nothing left to
+-- The issue a move waits on goes to Done first: a run closes it, and the move that waited on it has nothing left to
 -- ask.
 rules.blocker_done = {
 	weight = 2,
@@ -671,9 +676,7 @@ rules.blocker_done = {
 		end
 		t.assume(#blockers > 0)
 		local blocker = draw(g.sampled_from(blockers))
-		if proposes(w, any_run(w, draw), blocker, "done", "it is finished") == "made" then
-			confirms(w, blocker)
-		end
+		proposes(w, any_run(w, draw), blocker, "done", "it is finished")
 	end,
 }
 

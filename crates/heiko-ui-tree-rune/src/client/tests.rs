@@ -43,7 +43,7 @@ pub(super) fn owner(surface: &str) -> Owner {
         surface: surface.to_owned(),
         package: PackageId::new("checklist"),
         contribution: ContributionId::new("page"),
-        workspace: Some(heiko_ui_plugin::OwnerId::Personal),
+        workspace: Some(heiko_ui_plugin::sample::CEO),
     }
 }
 

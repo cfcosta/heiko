@@ -39,7 +39,7 @@ Use **Disable** in MCP servers. The plugin stores the names in
 }
 ```
 
-The switch applies to personal sessions and named agents. An entry with
+The switch applies to every agent. An entry with
 `"enabled": false` must be enabled at its source. Removing a settings entry
 also clears its switch. An agent can use only the enabled names explicitly
 granted to it. Grants also apply to background tool calls and resource
@@ -78,10 +78,9 @@ The common `mcpServers` shape:
     starts it again.
 - **Stdio** (`command`, and `type` absent or `"stdio"`): `command` is
   one executable. `~/` is expanded in `command`, `args` and `cwd`.
-  In a personal session, a relative `cwd` requires a selected checkout
-  and resolves there. For a named agent, the [host](../../crates/plugins/heiko-mcp/src/half.rs)
-  uses the agent’s private home and sandbox launcher even when the run
-  has a checkout. The server's `env` applies last. See
+  A relative `cwd` resolves in the agent’s private home. The
+  [host](../../crates/plugins/heiko-mcp/src/half.rs) uses that home and the
+  sandbox launcher even when the run has a checkout. The server's `env` applies last. See
   [environment.md](environment.md).
 - **HTTP** (`url`, and `type` absent, `"http"` or `"streamable-http"`):
   `url` (http or https), `headers`, and `oauth`, how to sign in
@@ -105,8 +104,8 @@ The common `mcpServers` shape:
 ## Connections
 
 - **Lifetime.** The host keeps connections between sessions. Each named
-  agent has its own pool. Personal sessions share connections for servers
-  that can run independently of a checkout.
+  agent has its own pool. The settings page has another, for the servers
+  that do not need an agent’s home.
 - **Started in the background** when the plugin is built. The plugin
   does not wait for them, except as below.
 - **States:** `connecting`, `connected`, `disconnected`, `failed`,
@@ -579,13 +578,12 @@ added the direct ones.
 
 ### On the host
 
-`Host::personal` accepts an optional checkout and its command grant.
-Definitions with a relative working directory resolve in that checkout.
-Other personal connections are shared. `Host::for_agent` accepts
-`ServerAccess` from the host. Each named agent receives a separate pool,
-including for background work. Local servers for that agent start in its
+`Host::plugin` serves the settings page. It leaves out definitions with a
+relative working directory, which only have one inside an agent’s home.
+`Host::for_agent` accepts `ServerAccess` from the host. Each agent receives
+a separate pool, including for background work. Local servers for that agent start in its
 private home through Bubblewrap. If the sandbox is unavailable, those
-servers fail to start. The host does not substitute a personal launcher.
+servers fail to start. The host does not run them outside it.
 
 Connections with the same definition and command grant can outlive a
 chat. An edited definition gets a new connection on subsequent use.
@@ -692,8 +690,8 @@ rmcp's fallback from `server/discover` to `initialize`.
 
 From the design above, as first written:
 
-- The host shares personal connections and isolates named agents.
-  Relative working directories require an explicit root. Server
+- The host isolates each agent’s connections. Relative working
+  directories resolve in the agent’s home. Server
   definitions are read on use. Heiko does not watch the settings file.
 - **Details carry the structured result**, at most 20 KB of it as
   JSON, for the card: heiko-ui keeps a call's text and details, not its

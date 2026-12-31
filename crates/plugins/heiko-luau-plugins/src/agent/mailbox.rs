@@ -68,12 +68,7 @@ impl Inner {
             Some(self.chat.owner.id()),
         )?;
         #[cfg(unix)]
-        if let Some(actor) = self.chat.owner.actor()
-            && let Some(dispatch) = &self.bindings.dispatch
-            && dispatch.registry.is_bundled(active)
-            && let Some(agents) = dispatch.registry.agents()
-            && let Some(home) = agents.home(actor.id)
-        {
+        if let Some(home) = self.agent_folder(active) {
             return Some(Arc::new(files.with_agent_home(
                 declaration,
                 home,
@@ -81,6 +76,19 @@ impl Inner {
             )));
         }
         Some(Arc::new(files))
+    }
+
+    /// The folder of the run's agent, for one of heiko's own plugins.
+    #[cfg(unix)]
+    fn agent_folder(&self, active: &Active) -> Option<std::path::PathBuf> {
+        if let Some(folder) = &self.bindings.folders.agent {
+            return Some(folder.clone());
+        }
+        let registry = &self.bindings.dispatch.as_ref()?.registry;
+        if !registry.is_bundled(active) {
+            return None;
+        }
+        registry.agents()?.home(self.chat.owner.actor().id)
     }
 
     pub(super) fn reach(

@@ -87,29 +87,6 @@ pub enum HostCommand {
         #[n(1)]
         class_a: Option<ClassAEdit>,
     },
-    /// A new personal session. An agent can only receive work through its Inbox.
-    #[n(23)]
-    NewRun {
-        #[n(0)]
-        prompt: String,
-        #[n(1)]
-        model: ModelChoice,
-        /// Images that go with the prompt.
-        #[n(3)]
-        images: Vec<heiko_ai::message::ImageContent>,
-        /// The id of the issue the run works on (ADR 0075); none starts
-        /// it on none.
-        #[n(4)]
-        issue: Option<String>,
-        /// The asking interface's launch ([`crate::launch::Launch`]),
-        /// which the host echoes on the run it starts
-        /// ([`crate::update::HostUpdate::Launched`]). The same request
-        /// sent again starts no second run.
-        #[n(5)]
-        request: crate::RequestId,
-        #[n(6)]
-        checkout: Option<heiko_ui_plugin::RepoId>,
-    },
     /// Refresh or unlist one repository by its stable ID.
     #[n(2)]
     Repository {
@@ -161,7 +138,7 @@ pub enum HostCommand {
     /// The person's message to a run. The host decides what it does,
     /// as the run is when it arrives: a run that is going reads it
     /// before its next turn (`Run::steer`); a finished one goes on with
-    /// it, on `model`.
+    /// it, on the model in its agent's settings.
     #[n(7)]
     Say {
         #[n(0)]
@@ -171,13 +148,11 @@ pub enum HostCommand {
         /// Correlates delivery with the interface that sent this message.
         #[n(2)]
         request: crate::RequestId,
-        #[n(3)]
-        model: ModelChoice,
         /// Images that go with the text.
-        #[n(4)]
+        #[n(3)]
         images: Vec<heiko_ai::message::ImageContent>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        #[n(5)]
+        #[n(4)]
         class_a: Option<ClassAEdit>,
     },
     /// The bytes of an image the person sent `run`, which an interface
@@ -194,15 +169,14 @@ pub enum HostCommand {
         #[n(0)]
         run: RunId,
     },
-    /// Save the composer choice for new work.
+    /// Save the model for agents whose settings name none. The host admits
+    /// it only while `provider` offers it.
     #[n(10)]
     SetDefaultModel {
         #[n(0)]
         choice: ModelChoice,
-        /// If selected from the live Models page, require this provider at dispatch.
-        #[serde(skip_serializing_if = "Option::is_none")]
         #[n(1)]
-        catalog_provider: Option<String>,
+        provider: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[n(2)]
         class_a: Option<ClassAEdit>,

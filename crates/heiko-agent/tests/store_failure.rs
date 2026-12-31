@@ -292,7 +292,9 @@ fn any_injected_store_fault_during_run_leaves_consistent_state(tc: TestCase) {
         let agent = Agent::new(llm)
             .with_loop(driver.clone())
             .tool(echo_args_tool());
-        let origin = SessionOrigin::Personal { checkout: None };
+        let origin = SessionOrigin::Inbox {
+            agent: heiko_identity::sample::CEO_AGENT,
+        };
         let mut run =
             NewSession::owned(origin.clone()).start(&agent, "go", &store);
         let id = run.id();

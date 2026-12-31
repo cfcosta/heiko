@@ -101,10 +101,7 @@ impl From<&RunCtx> for Chat {
 
 impl Chat {
     pub(crate) fn place(&self) -> Place {
-        match &self.owner {
-            SessionOwner::Personal => Place::Workspace(OwnerId::Personal),
-            SessionOwner::Agent { session, .. } => Place::Agent(*session),
-        }
+        Place::Agent(self.owner.session)
     }
 
     pub(crate) fn site(

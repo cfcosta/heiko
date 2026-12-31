@@ -25,7 +25,6 @@ use heiko_ui_plugin::{
     ConfigDir,
     Handle,
     HostHalf as _,
-    RepoCtx,
     Request,
     SavedSettings,
     ScopedHostCx,
@@ -250,21 +249,19 @@ fn bad_entries_are_refused() {
     assert_eq!(added.servers["x"], json!({ "command": "x" }));
 }
 
-/// An isolated user directory and a checkout, with settings in memory.
+/// An isolated user directory, with settings in memory.
 struct Fixture {
-    _dirs: (tempfile::TempDir, tempfile::TempDir),
+    user_dir: tempfile::TempDir,
     /// What the host asked the interface, in order.
     pushes: Arc<std::sync::Mutex<Vec<heiko_ui_plugin::Push>>>,
     runtime: tokio::runtime::Runtime,
     host: Option<Host>,
     cx: ScopedHostCx,
-    repo: RepoCtx,
 }
 
 impl Fixture {
     fn new(user: Option<Value>) -> Self {
         let user_dir = tempfile::tempdir().unwrap();
-        let repo_dir = tempfile::tempdir().unwrap();
         if let Some(user) = user {
             std::fs::write(user_dir.path().join("mcp.json"), user.to_string())
                 .unwrap();
@@ -276,12 +273,6 @@ impl Fixture {
             .build()
             .unwrap();
         let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-        let repo = RepoCtx {
-            id: heiko_ui_plugin::RepoId("repo".into()),
-            name: "r".into(),
-            checkout: repo_dir.path().to_owned(),
-            dir: repo_dir.path().join("heiko"),
-        };
         let pushes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let pushed = pushes.clone();
         let cx = UnscopedHostCx::new(
@@ -301,12 +292,11 @@ impl Fixture {
             .block_on(<Host as heiko_ui_plugin::PluginHost>::new(&cx))
             .unwrap();
         Self {
-            _dirs: (user_dir, repo_dir),
+            user_dir,
             pushes,
             runtime,
             host: Some(host),
             cx,
-            repo,
         }
     }
 
@@ -461,39 +451,24 @@ fn the_page_edits_only_its_own_servers() {
 
 /// Replacing one definition keeps connections to every unchanged server.
 #[test]
-fn a_checkout_shares_unchanged_connections_with_new_sessions() {
+fn the_pages_keep_unchanged_connections() {
     let fixture = Fixture::new(Some(json!({ "mcpServers": {
             "a": { "command": MISSING },
             "here": { "command": MISSING, "cwd": "." },
         } })));
-    let place = (
-        fixture.repo.checkout.as_path(),
-        &heiko_ui_plugin::RunCommands::Direct,
-    );
+    let connect = |settings: &Settings| {
+        fixture.cx.runtime.block_on(fixture.host().plugin(settings))
+    };
     assert!(!fixture.data().started);
     let settings = fixture.settings();
-    let first = fixture
-        .cx
-        .runtime
-        .block_on(fixture.host().personal(Some(place), &settings));
-    let again = fixture
-        .cx
-        .runtime
-        .block_on(fixture.host().personal(Some(place), &settings));
+    let first = connect(&settings);
+    assert_eq!(first.connections().len(), 1, "`here` runs only for agents");
     assert!(Arc::ptr_eq(
         &first.connections()[0],
-        &again.connections()[0]
+        &connect(&settings).connections()[0]
     ));
-    assert!(fixture.data().started);
-    // The user's servers alone share `a`; `here` runs only in a
-    // repository.
-    let user = fixture
-        .cx
-        .runtime
-        .block_on(fixture.host().plugin(&settings));
-    assert!(Arc::ptr_eq(&first.connections()[0], &user.connections()[0]));
-    assert_eq!(user.connections().len(), 1);
     let shown = fixture.data();
+    assert!(shown.started);
     assert_eq!(
         shown.servers.iter().map(|s| s.shared).collect::<Vec<_>>(),
         [true, false]
@@ -507,22 +482,15 @@ fn a_checkout_shares_unchanged_connections_with_new_sessions() {
         })
         .unwrap();
     let settings = fixture.settings();
-    let rebuilt = fixture
-        .cx
-        .runtime
-        .block_on(fixture.host().personal(Some(place), &settings));
-    assert_eq!(rebuilt.connections().len(), 3);
+    let rebuilt = connect(&settings);
+    assert_eq!(rebuilt.connections().len(), 2);
     assert!(Arc::ptr_eq(
         &first.connections()[0],
         &rebuilt.connections()[0]
     ));
-    assert!(Arc::ptr_eq(
-        &first.connections()[1],
-        &rebuilt.connections()[2]
-    ));
     // One the user changes in the file by hand connects again, alone.
     std::fs::write(
-        fixture._dirs.0.path().join("mcp.json"),
+        fixture.user_dir.path().join("mcp.json"),
         json!({ "mcpServers": {
             "a": { "command": MISSING, "args": ["v2"] },
             "here": { "command": MISSING, "cwd": "." },
@@ -530,10 +498,7 @@ fn a_checkout_shares_unchanged_connections_with_new_sessions() {
         .to_string(),
     )
     .unwrap();
-    let edited = fixture
-        .cx
-        .runtime
-        .block_on(fixture.host().personal(Some(place), &settings));
+    let edited = connect(&settings);
     assert!(!Arc::ptr_eq(
         &rebuilt.connections()[0],
         &edited.connections()[0]
@@ -542,43 +507,6 @@ fn a_checkout_shares_unchanged_connections_with_new_sessions() {
         &rebuilt.connections()[1],
         &edited.connections()[1]
     ));
-    assert!(Arc::ptr_eq(
-        &rebuilt.connections()[2],
-        &edited.connections()[2]
-    ));
-    // A repository with no server that would connect adds nothing to runs.
-    let empty = Fixture::new(None);
-    let run = heiko_ui_plugin::RunCtx {
-        checkout: None,
-        owner: heiko_ui_plugin::agents::SessionOwner::Personal,
-        model: "m".into(),
-        tier: None,
-        effort: None,
-        services: Services::default(),
-    };
-    let plugins = empty
-        .cx
-        .runtime
-        .block_on(McpHost.agent_plugins(
-            empty.host(),
-            &run,
-            &Settings::default(),
-        ))
-        .unwrap();
-    assert!(plugins.is_empty());
-    let run = heiko_ui_plugin::RunCtx {
-        checkout: Some(fixture.repo.clone()),
-        services: Services::default()
-            .with(heiko_ui_plugin::RunCommands::Direct),
-        ..run
-    };
-    let plugins = fixture
-        .cx
-        .runtime
-        .block_on(McpHost.agent_plugins(fixture.host(), &run, &settings))
-        .unwrap();
-    assert_eq!(plugins.len(), 1);
-    assert_eq!(plugins[0].name(), NAME);
 }
 
 #[test]
@@ -589,7 +517,7 @@ fn an_agent_session_needs_only_its_grants_to_discover_servers() {
     ));
     let agent = AgentId::allocate();
     let run = |servers| heiko_ui_plugin::RunCtx {
-        owner: heiko_ui_plugin::agents::SessionOwner::Agent {
+        owner: heiko_ui_plugin::agents::SessionOwner {
             session: heiko_ui_plugin::agents::AgentSession::Work(
                 heiko_ui_plugin::agents::Actor::direct(agent),
             ),
@@ -649,7 +577,7 @@ fn the_page_turns_any_server_off() {
             "off": { "command": MISSING, "enabled": false },
         } })));
     let user_file =
-        std::fs::read_to_string(fixture._dirs.0.path().join("mcp.json"))
+        std::fs::read_to_string(fixture.user_dir.path().join("mcp.json"))
             .unwrap();
     let enable = |name: &str, enabled: bool| {
         fixture.act(Act::Enable {
@@ -670,7 +598,7 @@ fn the_page_turns_any_server_off() {
     enable("a", true).unwrap();
     assert_eq!(fixture.data().servers[0].off, None);
     assert_eq!(
-        std::fs::read_to_string(fixture._dirs.0.path().join("mcp.json"))
+        std::fs::read_to_string(fixture.user_dir.path().join("mcp.json"))
             .unwrap(),
         user_file
     );
@@ -800,8 +728,7 @@ fn prompts_are_commands_that_fill_the_composer() {
     let plugin = registry.get(NAME).unwrap();
     let global = heiko_ui_plugin::PluginValue::typed(servers());
     let empty = heiko_ui_plugin::PluginValue::typed(Servers::default());
-    let commands =
-        plugin.commands(&global, heiko_ui_plugin::OwnerId::Personal, None);
+    let commands = plugin.commands(&global, heiko_ui_plugin::sample::CEO, None);
     let prompt = commands
         .iter()
         .find(|command| command.name == "mcp__git__commit_message")
@@ -810,7 +737,7 @@ fn prompts_are_commands_that_fill_the_composer() {
     assert_eq!(prompt.hint, "Writes a commit message.");
     assert!(
         plugin
-            .commands(&empty, heiko_ui_plugin::OwnerId::Personal, None)
+            .commands(&empty, heiko_ui_plugin::sample::CEO, None)
             .is_empty()
     );
 

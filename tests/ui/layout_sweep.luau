@@ -81,16 +81,6 @@ t.screen("every screen has the sidebar until heiko is set up", function(app)
 	t.equal(alone > 0, true, "the demo shows the first setup")
 end)
 
--- Pins the case the property below found: the actions of a question ran out
--- of a narrow window.
-t.screen("the actions of a question break into lines in a narrow window", function(app)
-	for _, screen in ipairs({ "ask", "ask-note", "ask-review" }) do
-		app:resize(720, 600)
-		app:open(screen)
-		assert_screen(app)
-	end
-end)
-
 t.screen_property("demo screens stay within viewport width before and after resize", function(draw, app)
 	local screens = app.screens()
 	local screen = draw(g.sampled_from(screens))
@@ -262,25 +252,11 @@ t.screen("home, issues, chat, review, and history render their expected controls
 		"issues",
 		"home",
 		"run",
-		"ask",
 		"pr",
 		"pr-opened",
 		"conversations",
 	}) do
 		app:open(screen)
-		assert_screen(app)
-	end
-end)
-
-t.screen("ask screens fit on desktop and phone", function(app)
-	app:desktop()
-	local screens = {
-		"ask",
-		"ask-note",
-		"ask-review",
-	}
-	for _, name in ipairs(screens) do
-		app:open(name)
 		assert_screen(app)
 	end
 end)
@@ -296,7 +272,7 @@ t.screen("phone issue detail opens and neighboring screens render without overfl
 	app:assert_route('Issue { issue: "is-14cd" }')
 	assert_screen(app)
 
-	for _, name in ipairs({ "issues", "conversations", "ask", "models", "plugins" }) do
+	for _, name in ipairs({ "issues", "conversations", "models", "plugins" }) do
 		app:open(name)
 		assert_screen(app)
 	end

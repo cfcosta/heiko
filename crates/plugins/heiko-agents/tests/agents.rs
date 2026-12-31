@@ -1521,7 +1521,7 @@ fn script<T: serde::de::DeserializeOwned>(
 #[test]
 fn a_learned_skill_survives_sessions_and_is_private_to_its_owner() {
     use heiko_luau_plugins::names::SKILLS;
-    use heiko_ui_plugin::{OwnerId, Scope};
+    use heiko_ui_plugin::Scope;
 
     let f = Fixture::with(QUIET);
     let peer = block_on_io(common::register(
@@ -1564,7 +1564,7 @@ fn a_learned_skill_survives_sessions_and_is_private_to_its_owner() {
     for (owner, visible) in [
         (f.id().scope(), true),
         (peer.scope(), false),
-        (OwnerId::Personal, false),
+        (heiko_ui_plugin::sample::CEO, false),
     ] {
         let values = block_on_io(registry.owner_data(owner));
         let skills = &values.0[SKILLS];
@@ -1637,7 +1637,7 @@ fn a_skill_can_load_a_reference_in_codemode_without_a_checkout() {
 #[test]
 fn workspace_context_survives_restart_and_only_appears_on_its_owners_page() {
     use heiko_luau_plugins::names::MEMORY;
-    use heiko_ui_plugin::{OwnerId, Scope};
+    use heiko_ui_plugin::Scope;
 
     let mut f = Fixture::with(QUIET);
     let peer = block_on_io(common::register(
@@ -1674,7 +1674,7 @@ fn workspace_context_survives_restart_and_only_appears_on_its_owners_page() {
     for (scope, _title, visible) in [
         (Scope::Owner(f.id().scope()), "Memory", true),
         (Scope::Owner(peer.scope()), "Memory", false),
-        (Scope::Owner(OwnerId::Personal), "Memory", false),
+        (Scope::Owner(heiko_ui_plugin::sample::CEO), "Memory", false),
         (Scope::App, "Your notes", false),
     ] {
         let page = block_on_io(registry.page(

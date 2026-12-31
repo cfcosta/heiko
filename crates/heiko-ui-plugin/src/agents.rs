@@ -60,18 +60,15 @@ impl AgentSession {
 /// built-in sees the same principal, even when its services are filtered.
 /// Grants such as MCP connections are issued separately.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SessionOwner {
-    Personal,
-    Agent {
-        session: AgentSession,
-        name: AgentName,
-        purpose: Purpose,
-    },
+pub struct SessionOwner {
+    pub session: AgentSession,
+    pub name: AgentName,
+    pub purpose: Purpose,
 }
 
 impl SessionOwner {
     pub fn work(profile: Identity, via: Option<Hop>) -> Self {
-        Self::Agent {
+        Self {
             session: AgentSession::Work(Actor {
                 id: profile.id,
                 via,
@@ -82,43 +79,23 @@ impl SessionOwner {
     }
 
     pub fn id(&self) -> crate::OwnerId {
-        match self {
-            Self::Personal => crate::OwnerId::Personal,
-            Self::Agent { session, .. } => session.actor().id.scope(),
-        }
+        self.actor().id.scope()
     }
 
     pub fn label(&self) -> &str {
-        match self {
-            Self::Personal => crate::OwnerId::PERSONAL_LABEL,
-            Self::Agent { name, .. } => name.as_str(),
-        }
+        self.name.as_str()
     }
+
     pub fn is_inbox(&self) -> bool {
-        matches!(
-            self,
-            Self::Agent {
-                session: AgentSession::Inbox(_),
-                ..
-            }
-        )
+        matches!(self.session, AgentSession::Inbox(_))
     }
 
     pub fn is_assigned(&self) -> bool {
-        matches!(
-            self,
-            Self::Agent {
-                session: AgentSession::Assigned(_),
-                ..
-            }
-        )
+        matches!(self.session, AgentSession::Assigned(_))
     }
 
-    pub fn actor(&self) -> Option<Actor> {
-        match self {
-            Self::Personal => None,
-            Self::Agent { session, .. } => Some(session.actor()),
-        }
+    pub fn actor(&self) -> Actor {
+        self.session.actor()
     }
 }
 

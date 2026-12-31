@@ -370,7 +370,7 @@ mod tests {
             None
         }
         fn active_owner(&self) -> OwnerId {
-            OwnerId::Personal
+            heiko_ui_plugin::sample::CEO
         }
         fn catalog_plugin_data(&self, _: &str) -> Option<PluginValue> {
             self.data.clone()

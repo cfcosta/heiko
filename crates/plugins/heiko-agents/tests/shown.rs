@@ -177,5 +177,5 @@ fn rename_keeps_inbox_links_stable_and_a_reused_name_has_its_own_inbox() {
         ..Overview::default()
     };
     assert_eq!(overview.owner(scope).unwrap().name, "review");
-    assert!(overview.owner(heiko_ui_plugin::OwnerId::Personal).is_none());
+    assert!(overview.owner(heiko_ui_plugin::sample::CEO).is_none());
 }

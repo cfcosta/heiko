@@ -184,32 +184,22 @@ async fn a_changed_entry_reconnects_only_its_server() {
 }
 
 #[test]
-fn repositories_share_a_user_server() {
+fn the_pages_share_a_user_server() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .unwrap();
-    let (one, two) =
-        (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let fixture = Fixture::new(false);
     let host = Host::new(runtime.handle().clone(), None);
     host.set_servers(vec![stream("srv", &fixture)]);
     let settings = Settings::default();
-    let first = runtime.block_on(host.personal(
-        Some((one.path(), &heiko_ui_plugin::RunCommands::Direct)),
-        &settings,
-    ));
-    let second = runtime.block_on(host.personal(
-        Some((two.path(), &heiko_ui_plugin::RunCommands::Direct)),
-        &settings,
-    ));
-    let user = runtime.block_on(host.plugin(&settings));
+    let first = runtime.block_on(host.plugin(&settings));
+    let second = runtime.block_on(host.plugin(&settings));
     assert!(Arc::ptr_eq(
         &first.connections()[0],
         &second.connections()[0]
     ));
-    assert!(Arc::ptr_eq(&first.connections()[0], &user.connections()[0]));
     runtime.block_on(settle(first.connections()));
     runtime.block_on(eventually(|| second.tools().len() == 5));
     assert_eq!(fixture.dials(), 1);
@@ -219,7 +209,7 @@ fn repositories_share_a_user_server() {
 
     runtime.block_on(async move {
         drop(host);
-        drop((first, second, user));
+        drop((first, second));
     });
 }
 
@@ -230,8 +220,8 @@ fn checkout_files_never_add_or_replace_user_servers() {
         .enable_all()
         .build()
         .unwrap();
-    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
-    let [user, one, two] = &dirs;
+    let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let [user, repo] = &dirs;
     std::fs::write(
         user.path().join("mcp.json"),
         json!({ "mcpServers": { "srv": { "command": "/nonexistent/user" } } })
@@ -239,42 +229,22 @@ fn checkout_files_never_add_or_replace_user_servers() {
     )
     .unwrap();
     write_repo_file(
-        two.path(),
+        repo.path(),
         &json!({ "mcpServers": { "srv": { "command": "/nonexistent/repo" }, "injected":{"command":"/nonexistent/another"} } }),
-    );
-    let host = Host::new(runtime.handle().clone(), Some(user.path().into()));
-    let settings = Settings::default();
-    let first = runtime.block_on(host.personal(
-        Some((one.path(), &heiko_ui_plugin::RunCommands::Direct)),
-        &settings,
-    ));
-    let own = runtime.block_on(host.personal(
-        Some((two.path(), &heiko_ui_plugin::RunCommands::Direct)),
-        &settings,
-    ));
-    assert_eq!(first.connections().len(), 1);
-    assert_eq!(own.connections().len(), 1);
-    assert_eq!(own.connections()[0].origin(), Origin::User);
-    assert!(Arc::ptr_eq(&first.connections()[0], &own.connections()[0]));
-    assert_eq!(
-        own.connections()[0].config().to_entry().unwrap()["command"],
-        "/nonexistent/user"
     );
     let plugin = runtime.block_on(async {
         heiko_mcp::McpPlugin::builder()
             .user_dir(user.path())
-            .repo(two.path())
+            .repo(repo.path())
             .build()
     });
     assert_eq!(plugin.connections().len(), 1);
     assert_eq!(plugin.connections()[0].origin(), Origin::User);
-    runtime.block_on(async move {
-        drop(plugin);
-    });
-    runtime.block_on(async move {
-        drop(host);
-        drop((first, own));
-    });
+    assert_eq!(
+        plugin.connections()[0].config().to_entry().unwrap()["command"],
+        "/nonexistent/user"
+    );
+    runtime.block_on(async move { drop(plugin) });
 }
 
 fn write_repo_file(repo: &Path, file: &serde_json::Value) {
@@ -306,7 +276,7 @@ fn access(names: &[&str]) -> ServerAccess {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn each_agent_dials_team_mcp_servers_once_and_never_borrows_a_personal_connection()
+async fn each_agent_dials_team_mcp_servers_once_and_never_borrows_the_pages_connection()
  {
     let a = Fixture::new(false);
     let b = Fixture::new(false);
@@ -403,22 +373,22 @@ fn a_grant_never_accepts_a_repo_definition_or_runs_outside_the_agent_sandbox(
             count.load(std::sync::atomic::Ordering::SeqCst),
             usize::from(sandboxed)
         );
-        let personal = host.servers(&settings).await;
-        assert_eq!(personal.servers.len(), 1);
-        assert_eq!(personal.servers[0].name, "u");
+        let shown = host.servers(&settings).await;
+        assert_eq!(shown.servers.len(), 1);
+        assert_eq!(shown.servers[0].name, "u");
     });
 }
 
-/// An explicit checkout supplies the root for a relative working directory.
+/// A server with a relative working directory runs in each agent's own
+/// folder, and the pages never start it.
 #[test]
-fn a_relative_server_runs_once_per_explicit_checkout() {
+fn a_relative_server_runs_only_for_agents() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
         .unwrap();
-    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
-    let [user, app, site] = &dirs;
+    let user = tempfile::tempdir().unwrap();
     std::fs::write(
         user.path().join("mcp.json"),
         json!({ "mcpServers": {
@@ -429,32 +399,28 @@ fn a_relative_server_runs_once_per_explicit_checkout() {
     )
     .unwrap();
     let host = Host::new(runtime.handle().clone(), Some(user.path().into()));
-    let checkouts = [app.path(), site.path()];
     let settings = Settings::default();
-    let first = runtime.block_on(host.personal(
-        Some((checkouts[0], &heiko_ui_plugin::RunCommands::Direct)),
-        &settings,
-    ));
-    let second = runtime.block_on(host.personal(
-        Some((checkouts[1], &heiko_ui_plugin::RunCommands::Direct)),
-        &settings,
-    ));
-    let of = |plugin: &heiko_mcp::McpPlugin, name: &str| {
+    let names = |plugin: &heiko_mcp::McpPlugin| {
         plugin
             .connections()
             .iter()
-            .find(|connection| connection.name() == name)
-            .cloned()
-            .unwrap()
+            .map(|connection| connection.name().to_owned())
+            .collect::<Vec<_>>()
     };
-    assert!(!Arc::ptr_eq(&of(&first, "here"), &of(&second, "here")));
-    assert!(Arc::ptr_eq(&of(&first, "once"), &of(&second, "once")));
-    // The user's servers alone start it nowhere.
-    let user_plugin = runtime.block_on(host.plugin(&settings));
-    assert_eq!(user_plugin.connections().len(), 1);
+    let agents = [access(&[]), access(&[])]
+        .map(|access| runtime.block_on(host.for_agent(&access, &settings)));
+    let pages = runtime.block_on(host.plugin(&settings));
+    assert_eq!(names(&pages), ["once"]);
+    for agent in &agents {
+        assert_eq!(names(agent), ["here", "once"]);
+    }
+    assert!(!Arc::ptr_eq(
+        &agents[0].connections()[0],
+        &agents[1].connections()[0]
+    ));
     runtime.block_on(async move {
         drop(host);
-        drop((first, second, user_plugin));
+        drop((agents, pages));
     });
 }
 

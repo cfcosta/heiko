@@ -20,10 +20,11 @@ local function date_str(ms)
 	return string.sub(rfc3339.format(math.floor(ms / 1000)), 1, 10)
 end
 
+local CEO = "agent-0199b283-f06a-722b-8c75-476700ee1000"
 local DOCBERT = "agent-0199b283-f06a-722b-8c75-476700ee1001"
 local HOMELAB = "agent-0199b283-f06a-722b-8c75-476700ee1002"
 local ENTRIES = {
-	["personal"] = {
+	[CEO] = {
 		{
 			days = 14,
 			text = "Rotation must drain in-flight lanes before closing expired WebSocket connections",
@@ -152,7 +153,7 @@ local SUMMARIES = {
 }
 
 local OWNERS = {
-	["personal"] = 5,
+	[CEO] = 5,
 	[DOCBERT] = 96,
 	[HOMELAB] = 96,
 }
@@ -171,13 +172,14 @@ local SAVED = {
 }
 
 local function build_demo()
-	local repos = { personal = "heiko-agent", [DOCBERT] = "docbert", [HOMELAB] = "homelab" }
-	local stores = { ["personal"] = {}, [DOCBERT] = {}, [HOMELAB] = {} }
+	local repos = { [CEO] = "heiko-agent", [DOCBERT] = "docbert", [HOMELAB] = "homelab" }
+	local stores = { [CEO] = {}, [DOCBERT] = {}, [HOMELAB] = {} }
 	local app_store = {}
 
 	local function with_owner(owner, fn)
 		return support.with_scope(t, fn, {
 			owner = owner,
+			owner_name = if owner == CEO then "ceo" else nil,
 			store = stores[owner],
 			checkout = { id = repos[owner], name = repos[owner] },
 			stores = stores,
@@ -211,10 +213,10 @@ local function build_demo()
 
 	for owner in pairs(OWNERS) do
 		with_owner(owner, function(scope)
-			populate(scope, ENTRIES[owner], owner == "personal")
+			populate(scope, ENTRIES[owner], owner == CEO)
 		end)
 	end
-	with_owner("personal", function(_, user)
+	with_owner(CEO, function(_, user)
 		populate(user, YOU, false)
 	end)
 
@@ -231,9 +233,9 @@ local function build_demo()
 		end)
 	end
 
-	local app = with_owner("personal", function(ha_scope, user)
-		pages["personal/0"] = ui_notes.page(ha_scope, 5, NOW, { owner = "personal", note = "0" })
-		pages["personal/0-3"] = ui_notes.page(ha_scope, 5, NOW, { owner = "personal", note = "0-3" })
+	local app = with_owner(CEO, function(ha_scope, user)
+		pages[CEO .. "/0"] = ui_notes.page(ha_scope, 5, NOW, { owner = CEO, note = "0" })
+		pages[CEO .. "/0-3"] = ui_notes.page(ha_scope, 5, NOW, { owner = CEO, note = "0-3" })
 		pages.you = ui_notes.page(user, 32, NOW, {})
 		pages["you/0"] = ui_notes.page(user, 32, NOW, { note = "0" })
 
@@ -245,11 +247,11 @@ local function build_demo()
 	end)
 
 	local function run_mark(log_entries)
-		local state = { notes = #ENTRIES["personal"], log = log_entries }
+		local state = { notes = #ENTRIES[CEO], log = log_entries }
 		return {
 			state = state,
 			view = t.run({
-				owner = "personal",
+				owner = CEO,
 				checkout = { name = "heiko-agent" },
 				state = state,
 			}):view(),
@@ -272,18 +274,18 @@ t.fixture("demo", build_demo)
 
 t.case("the demo fixture showcases both hierarchical summary blocks and verbatim memories", function()
 	local built = build_demo()
-	t.equal(built.owner_data["personal"].notes, 8)
-	t.equal(t.ui.has_text(built.pages["personal"], "#0-3"), true, "Wake view shows compressed #0-3 block")
-	t.equal(t.ui.has_text(built.pages["personal"], "Both 429 rate-limit and 503 overload"), true, "recent entries verbatim")
-	local prose = t.ui.find(built.pages["personal/0"], "prose")[1]
+	t.equal(built.owner_data[CEO].notes, 8)
+	t.equal(t.ui.has_text(built.pages[CEO], "#0-3"), true, "Wake view shows compressed #0-3 block")
+	t.equal(t.ui.has_text(built.pages[CEO], "Both 429 rate-limit and 503 overload"), true, "recent entries verbatim")
+	local prose = t.ui.find(built.pages[CEO .. "/0"], "prose")[1]
 	t.equal(prose ~= nil, true)
 	t.contains(prose.markdown, "Attempts recorded")
-	t.equal(t.ui.has_text(built.pages["personal/0-3"], "Rebuild summary"), true)
+	t.equal(t.ui.has_text(built.pages[CEO .. "/0-3"], "Rebuild summary"), true)
 end)
 
 t.case("the demo run's view marks Woke with 8 memories and Saved 2 memories", function()
 	local state = { notes = 8, log = { RECALLED, SAVED } }
-	local view = t.run({ owner = "personal", checkout = { name = "heiko-agent" }, state = state }):view()
+	local view = t.run({ owner = CEO, checkout = { name = "heiko-agent" }, state = state }):view()
 	t.equal(view.status.text, "8 memories")
 	t.equal(view.notes.m0.text, "Woke with 8 memories")
 	t.equal(view.notes.m1.text, "Saved 2 memories")

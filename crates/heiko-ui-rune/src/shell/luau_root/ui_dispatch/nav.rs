@@ -10,6 +10,7 @@ use heiko_ui_state::{pairing::PairStep, route::Route};
 use crate::{
     RuneShellState,
     ShellAction,
+    effect::ShellEffect,
     plugins::{
         choose_plugin_role,
         contributions_by,
@@ -44,7 +45,11 @@ fn has_active_work(
 }
 
 /// Handles Nav, Lists & Discovery commands.
-pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
+pub(super) fn apply(
+    state: &mut RuneShellState,
+    effects: &mut Vec<ShellEffect>,
+    event: NavDispatch,
+) {
     match event {
         NavDispatch::ActiveWorkOpen { run } => {
             if has_active_work(state, &run, None) {
@@ -76,7 +81,7 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
                 state.apply(ShellAction::Navigate(Route::Run(id)));
             }
         }
-        NavDispatch::SidebarOpen { row } => apply_sidebar(state, &row),
+        NavDispatch::SidebarOpen { row } => apply_sidebar(state, effects, &row),
         NavDispatch::TabOpen { tab } => {
             let tabs = open_tabs(state);
             if let Some((thing, _)) = tabs.iter().find(|(_, t)| t.id == tab) {
@@ -158,7 +163,11 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
     }
 }
 
-fn apply_sidebar(state: &mut RuneShellState, row: &str) {
+fn apply_sidebar(
+    state: &mut RuneShellState,
+    effects: &mut Vec<ShellEffect>,
+    row: &str,
+) {
     let Some(target) = destination(state, row) else {
         return;
     };
@@ -167,6 +176,7 @@ fn apply_sidebar(state: &mut RuneShellState, row: &str) {
             state.apply(ShellAction::Navigate(route))
         }
         SidebarTarget::Search => state.apply(ShellAction::OpenSearch),
+        SidebarTarget::Chat => effects.extend(super::agent_chat(state)),
         SidebarTarget::Owner(id) => {
             if let Some((plugin, link)) =
                 contributions_by(state, points::OWNER_APPS, &id)
@@ -192,6 +202,9 @@ fn apply_phone_nav(state: &mut RuneShellState, action: PhoneAction) {
     }
     match action {
         PhoneAction::Search => state.apply(ShellAction::OpenSearch),
+        PhoneAction::Chat => {
+            state.open_agent_chat();
+        }
         PhoneAction::Details if state.active_run_id().is_some() => {
             state.apply(ShellAction::ToggleInspector);
         }

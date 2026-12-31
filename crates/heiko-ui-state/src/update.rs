@@ -203,23 +203,6 @@ pub enum HostUpdate {
         #[n(2)]
         error: Option<String>,
     },
-    /// Acknowledges the requesting interface exactly once. Snapshots
-    /// and later updates to this run never repeat the launch.
-    #[n(52)]
-    Launched {
-        #[n(0)]
-        request: crate::RequestId,
-        #[n(1)]
-        view: Box<RunView>,
-    },
-    /// The host could not start the run for `request`.
-    #[n(31)]
-    LaunchFailed {
-        #[n(0)]
-        request: crate::RequestId,
-        #[n(1)]
-        error: String,
-    },
     /// A body a plugin's host half stored with a run: the run's view
     /// folds it, as if the run had published it.
     #[n(32)]
@@ -360,14 +343,6 @@ pub enum HostUpdate {
 }
 
 impl HostUpdate {
-    /// Attach correlation only to the message that answers a launch.
-    pub fn started(view: RunView, request: crate::RequestId) -> Self {
-        Self::Launched {
-            request,
-            view: Box::new(view),
-        }
-    }
-
     /// Which update it is, in words: the name its time is measured under
     /// (`heiko-perf`). A run's event says which event.
     pub fn kind(&self) -> &'static str {
@@ -376,7 +351,6 @@ impl HostUpdate {
             Self::Reasoned { .. } => "reasoned",
             Self::History(..) => "history",
             Self::Run(..) => "run",
-            Self::Launched { .. } => "launched",
             Self::Catalog(..) => "catalog",
             Self::Alert { .. } => "alert",
             Self::Stopped(..) => "stopped",
@@ -391,7 +365,6 @@ impl HostUpdate {
             Self::Resumed(_) => "resumed",
             Self::Pictures { .. } => "pictures",
             Self::Picture { .. } => "picture",
-            Self::LaunchFailed { .. } => "launch failed",
             Self::PluginRecord { .. } => "plugin record",
             Self::PluginFolded { .. } => "plugin folded",
             Self::PluginReply { .. } => "plugin reply",
@@ -456,9 +429,7 @@ impl HostUpdate {
             Self::History(runs) => {
                 runs.iter_mut().for_each(RunView::strip_for_phones);
             }
-            Self::Run(run) | Self::Launched { view: run, .. } => {
-                run.strip_for_phones()
-            }
+            Self::Run(run) => run.strip_for_phones(),
             Self::UiState(state) => strip_ui_state(state),
             Self::ClassADelta(delta) => delta.strip_for_phones(computer_only),
             Self::PluginRecord { plugin, .. }
@@ -705,11 +676,6 @@ mod tests {
                 }
             }
             16 => {
-                let mut view = RunView::new(run, "t", "a", "m");
-                view.plugin_states.insert(plugin, value());
-                HostUpdate::started(view, crate::RequestId::fresh())
-            }
-            17 => {
                 let mut catalog = Catalog::default();
                 catalog.jobs.push(heiko_ui_plugin::JobInfo {
                     plugin,
@@ -735,7 +701,7 @@ mod tests {
                 catalog
                     .settings
                     .overrides
-                    .entry(heiko_ui_plugin::OwnerId::Personal)
+                    .entry(heiko_ui_plugin::sample::CEO)
                     .or_default()
                     .insert(plugin, value());
                 HostUpdate::catalog(catalog)

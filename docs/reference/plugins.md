@@ -610,7 +610,7 @@ stands (`SetupView::link`), which the handshake above it draws.
   its `placeholder`, and what the person sends goes to its `action`
   with `args` and the words as `text`. The first contribution takes
   it. A Luau view says it with `composer_answer = { placeholder,
-  action, args }` (heiko-ask's own answer). A view's `notes[key]` is what the plugin
+  action, args }`. A view's `notes[key]` is what the plugin
   says in the chat where the run was when the key first appeared:
   `{ text, tone, body, actions }` is drawn as a row under the plugin's
   name, as a call is under its tool's (ADR 0074): its words, in its
@@ -644,24 +644,23 @@ stands (`SetupView::link`), which the handshake above it draws.
   ([0025](../decisions/0025-agent-commands-run-in-an-environment-plugins-give.md)).
 - **What a run's services hold.** The host offers the run's workspace
   (`WorkspaceDir`) and wake callback (`RunWake`) through `RunCtx::services`.
-  A checkout adds turn hooks (`TurnHooks`). Only personal checkouts receive
-  `RunCommands`, either `Direct` or `Through` a `RepoLauncher`. Named agents
+  A checkout adds turn hooks (`TurnHooks`). Every checkout receives
+  `RunCommands`, either `Direct` or `Through` a `RepoLauncher`. Agents
   receive their own MCP server grants through `AGENT_SERVERS`.
 - **A run's tools and prompt.** The host adds each enabled plugin's
   `HostHalf::run_tools(host, run, settings)` in registry order, then any
   plugins supplied by the checkout, then each plugin's `agent_plugins`.
   The session's owner and checkout determine which tools are available.
   Without a checkout, ordinary file edits stay in the session directory.
-  A code change uses one repository. A named agent can delegate work
+  A code change uses one repository. An agent can delegate work
   with `agent_handoff`, which creates an issue in the recipient's tracker.
   The host includes the owner's identity in the instructions and adds
   `HostHalf::CHECKOUT_INSTRUCTIONS` only for a checkout. On
   `HostHalf::workspace_closed(host, dir)`, heiko-tools ends commands
   left running in that directory.
-- **Ownership.** `HostCore::owners()` lists the personal workspace
-  followed by registered agents. Use `OwnerId` for data and
-  `Scope::Owner(id)` for settings. A display name may change. The
-  personal workspace and each agent have independent trackers.
+- **Ownership.** `HostCore::owners()` lists the registered agents. Use `OwnerId` for data and
+  `Scope::Owner(id)` for settings. A display name may change. Each
+  agent has its own tracker.
   A session has one `RunCtx::owner` and at most one `RunCtx::checkout`.
   A page for an owner carries no implicit checkout. Use `HostCore::repos`
   for the catalog of repositories available to pick from.
@@ -818,11 +817,10 @@ grant access to services. The [agent](../../plugins/heiko-skills/skills/heiko-ag
 and [application](../../plugins/heiko-skills/skills/heiko-apps/) skills
 include executable examples and tests.
 
-A Luau tool's `audience` controls discovery and invocation. `interactive`
-means the personal workspace, `agent` means a named agent, and `all`
-is the default. Two narrower audiences depend on the session. `inbox`
-is the agent's persistent conversation. `work` is a personal or named
-work session. Neither applies to an action on a standalone plugin page.
+A Luau tool's `audience` controls discovery and invocation. `all` is the
+default. Two narrower audiences depend on the session. `inbox`
+is the agent's persistent conversation. `work` is a session with a
+checkout. Neither applies to an action on a standalone plugin page.
 A start hook can use `env.run.inbox` to explain the available tools.
 For example, the Inbox can file an issue and request a separate change.
 Only a work session can attach itself to an issue with `issue_open`.
@@ -860,8 +858,7 @@ app), and every hook is `(input, model, env)`: `input` what it is given
 itself, changed in place, and `env` the hook's environment. It includes
 `run` and `owner` when available, `now`, `settings`, `models`, a command's
 `drafts` and an action's `seen`: the model as the device that sent the
-action had it, which the model may have gone on from since (heiko-ask
-drops a key meant for a call no longer asking). `view` is `(model, env)`, a tool's
+action had it, which the model may have gone on from since. `view` is `(model, env)`, a tool's
 `step` `(input, model, env)` with `input = { call, result }`, and
 `settings.view` `(settings, model, env)`: each draws a frozen copy of the
 model and cannot await. A tool's `step` runs once, when its call ends
@@ -931,7 +928,7 @@ end,
 ### App and owner data
 
 A package can publish an app view and a separate view for each owner.
-The personal workspace has its own tracker. Each named agent has a
+Each agent has its own tracker and a
 stable ID, so a rename keeps its store and another agent using the old
 name gets a different store.
 
@@ -970,12 +967,12 @@ issues and pull requests remain separate from the local board.
   sidebar draws as a quiet number: a row has no mark that asks for
   attention. A plugin shows a problem on its own page, as heiko-skills
   lists the folders that are not skills on **Skills**. A question that
-  holds a run belongs in the run ([ask.md](ask.md)).
+  holds a run belongs in the run (`calls` and `composer_answer`).
 
 - **Tests.** A fake run (`t.run`) takes an owner key (`owner`), display
   label (`owner_name`), and optional `checkout` with `id` and `name`.
-  A real loop (`t.loop`) starts a personal session by default. To run as
-  a named agent, supply `agent` with its canonical UUIDv7 `id`, `name`,
+  A real loop (`t.loop`) runs as an agent of its own by default. To choose
+  the agent, supply `agent` with its canonical UUIDv7 `id`, `name`,
   `purpose` and `servers`. The host derives the owner key and display
   label. The test `a_loop_runs_for_an_explicit_owner_or_the_person` covers
   both paths. Use `run:receive_work(input)` to exercise delivery to the
@@ -1034,8 +1031,8 @@ Token estimates and overflow detection, which the loop uses for
 
 ### `heiko-memory`
 
-The personal workspace and each named agent have separate logs.
-`memory_note` writes to the current owner's log by default. Only Personal
+Each agent has its own log.
+`memory_note` writes to the current owner's log by default. Only `ceo`
 can write shared `user` preferences. `memory_recall` searches both logs by default.
 `memory_zoom` expands a summary or reads a note and `memory_forget`
 requests a rebuild of a summary. Changing repositories preserves
@@ -1058,24 +1055,6 @@ model keeps the latest summary, file lists and retry state.
 
 See [Compaction](compaction.md) for thresholds, failure handling and
 the separate tools for editing working context.
-
-### `heiko-ask`: the agent asks the person
-
-Built: `plugins/heiko-ask`, a Luau plugin heiko comes with (ADR
-0050). Its reference is [ask.md](ask.md).
-
-- **Seams:** `tools` (`ask`, the model's alone, which answers
-  `heiko.ask` and waits for the person), `start` and `run_end` (they close
-  the calls that wait), and the view's `calls` (each call's card; the
-  ask under the row of the call that waits, which `waits`),
-  `composer_answer` (the composer takes the person's own answer),
-  `asks` and `status`.
-- **State:** the run's `model.calls`: each call's questions, the
-  person's draft and focus, and the reply. Each key and click of the
-  ask is one of its actions; Send gives the call the answers with
-  `heiko.answer`, and its `answered` action takes them in the run.
-- **Audience.** This plugin declares `audience = "interactive"`.
-  Named agents use the Inbox tools in heiko-agents-tools.
 
 ## What changed in heiko-agent
 

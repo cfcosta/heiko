@@ -73,10 +73,21 @@ pub fn repo_ctx(name: &str) -> RepoCtx {
     }
 }
 
+/// A direct session of the sample agent, called `name`.
+pub fn session_owner(name: &str) -> crate::agents::SessionOwner {
+    crate::agents::Identity {
+        id: heiko_identity::sample::CEO_AGENT,
+        name: name.to_owned().try_into().expect("a valid agent name"),
+        purpose: "Test heiko".to_owned().try_into().expect("a purpose"),
+        servers: Default::default(),
+    }
+    .into()
+}
+
 pub fn run_ctx() -> RunCtx {
     RunCtx {
         checkout: Some(repo_ctx("repo")),
-        ..RunCtx::new(crate::agents::SessionOwner::Personal, "gpt-5.5")
+        ..RunCtx::new(session_owner("heiko"), "gpt-5.5")
     }
 }
 

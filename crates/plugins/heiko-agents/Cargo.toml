@@ -26,6 +26,8 @@ host = [
   "dep:tokio-util",
   "dep:which",
 ]
+# Changes for tests that are about something else.
+testing = ["host"]
 
 [dependencies]
 serde.workspace = true

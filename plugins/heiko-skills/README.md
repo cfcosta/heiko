@@ -10,12 +10,11 @@ to the workspace that needs them.
 
 ## Where Heiko looks
 
-- A personal session uses the person's `~/.agents/skills/`.
-- A named agent uses `skills/` inside [its own workspace](../../docs/decisions/0091-agent-workspaces.md).
+- An agent uses `skills/` inside [its own workspace](../../docs/decisions/0091-agent-workspaces.md).
   The host mounts it at `/home/agent/skills`. The agent can save a
   procedure with `save_skill`. The next session lists it.
-- Both can use the [bundled skills](skills/) and the skills that
-  other plugins supply in `data/skills`. An owner's skill takes
+- Every agent can use the [bundled skills](skills/) and the skills that
+  other plugins supply in `data/skills`. An agent's own skill takes
   precedence for the entire folder, including references and examples.
 
 Each owner has a separate search index and command menu. The scanner

@@ -126,7 +126,7 @@ for _, mode in { "desktop", "phone" } do
 		t.equal(act.plugin, "heiko-luau-plugins")
 		assert(act.request, "each click must be tracked")
 		t.equal(act.action.act, "page_action")
-		t.equal(act.action.scope, { owner = "personal" })
+		t.equal(act.action.scope, { owner = "agent-0199b283-f06a-722b-8c75-476700ee1000" })
 		t.equal(act.action.plugin, "heiko-issues")
 		t.equal(act.action.action, "confirm")
 		t.equal(act.action.args.move, "mv-1")
@@ -141,7 +141,7 @@ t.screen("client_issue_board opens directly on bundled client root", function(ap
 	app:assert_layout_clean()
 end)
 
-t.screen("browsing personal plugins keeps the local tracker installed", function(app)
+t.screen("browsing plugins keeps the local tracker installed", function(app)
 	for _, page in { "plugins-yours", "plugins-yours-entry" } do
 		app:open(page)
 		app:open("issues-board")

@@ -516,7 +516,10 @@ fn native_surfaces_only_see_the_selected_owners_sessions() {
     let mut state = RuneShellState::new_workspace(1280.);
     let id = RunId("mine".into());
     state.update_workspace(|ws| {
-        for (name, owner) in [("mine", OwnerId::Personal), ("other", peer)] {
+        ws.owner = heiko_ui_plugin::sample::CEO;
+        for (name, owner) in
+            [("mine", heiko_ui_plugin::sample::CEO), ("other", peer)]
+        {
             let mut run = RunView::new(RunId(name.into()), name, "coder", "m");
             run.owner = owner;
             run.plugin_states.insert(

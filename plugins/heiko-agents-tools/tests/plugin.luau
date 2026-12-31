@@ -139,7 +139,7 @@ t.case("requesting one repository leaves a pending request without starting work
 end)
 
 t.case("only an Inbox tool can request repository access", function()
-	for _, spec in { { owner_name = "triage" }, { inbox = true, owner = "personal" }, { inbox = true, checkout = { name = "api" } } } do
+	for _, spec in { { owner_name = "triage" }, { inbox = true, checkout = { name = "api" } } } do
 		local run = t.run(spec)
 		local ok, why = pcall(run.tool, run, "agent_request_repository", { repo = "acme/api" })
 		t.equal(ok, false)

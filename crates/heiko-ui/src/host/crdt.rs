@@ -336,7 +336,7 @@ mod tests {
         host.apply_ui_crdt(
             &UiEvent {
                 plugin: PLUGIN.into(),
-                key: "draft.new.personal".into(),
+                key: "draft.run.r-1".into(),
                 value: Some(value.clone()),
             },
             None,
@@ -349,7 +349,7 @@ mod tests {
         assert_eq!((after.wall, after.logical), (before.wall, before.logical));
         assert_ne!(after.replica, before.replica);
         assert_eq!(
-            reopened.ui_state().get(PLUGIN, "draft.new.personal"),
+            reopened.ui_state().get(PLUGIN, "draft.run.r-1"),
             Some(&value)
         );
     }

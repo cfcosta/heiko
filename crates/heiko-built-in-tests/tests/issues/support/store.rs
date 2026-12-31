@@ -447,6 +447,55 @@ impl Store {
         Ok(true)
     }
 
+    /// The move that waits for the issue `id` is made.
+    fn confirm(&mut self, now: i64, id: &str) -> Result<(), ()> {
+        let mv = self.moves[id].clone();
+        let mut issue = self.get(id)?;
+        let to = text(&mv["to"]);
+        if to == "done" {
+            if !self.may_close(id) {
+                return Err(());
+            }
+            Self::place(&mut issue, "done");
+            issue["closed"] = json!(now);
+            issue["close_reason"] = if mv["reason"].is_null() {
+                mv["title"].clone()
+            } else {
+                mv["reason"].clone()
+            };
+        } else if let Some(on) = mv["on"].as_str() {
+            let mut links = Self::links(&issue);
+            let link = (on.to_owned(), "blocks".to_owned());
+            if mv["unlink"] == json!(true) {
+                links.retain(|l| *l != link);
+                Self::set_links(&mut issue, &links);
+            } else {
+                if !links.contains(&link) {
+                    if !self.may_block(on, id) {
+                        return Err(());
+                    }
+                    links.push(link);
+                    Self::set_links(&mut issue, &links);
+                }
+                // To wait on an issue is to be Ready, and linked.
+                Self::place(&mut issue, "ready");
+            }
+        } else {
+            Self::place(&mut issue, to);
+            if to == "blocked" {
+                issue["blocked"] = if mv["blocked"].is_null() {
+                    json!("something outside heiko")
+                } else {
+                    mv["blocked"].clone()
+                };
+            }
+        }
+        self.save(issue, now);
+        self.moves.remove(id);
+        self.settle();
+        Ok(())
+    }
+
     /// The issue the move `mv` waits for.
     fn waiting(&self, mv: &str) -> Option<String> {
         self.moves
@@ -753,7 +802,7 @@ impl Store {
                         ),
                     },
                 };
-                self.propose(
+                let waits = self.propose(
                     now,
                     Ask {
                         issue: &id,
@@ -768,55 +817,16 @@ impl Store {
                         again: false,
                     },
                 )?;
+                // An agent closes its issue itself.
+                if waits && to == "done" {
+                    self.confirm(now, &id)?;
+                }
             }
             Op::Confirm { mv } => {
                 let Some(id) = self.waiting(mv) else {
                     return Ok(());
                 };
-                let mv = self.moves[&id].clone();
-                let mut issue = self.get(&id)?;
-                let to = text(&mv["to"]);
-                if to == "done" {
-                    if !self.may_close(&id) {
-                        return Err(());
-                    }
-                    Self::place(&mut issue, "done");
-                    issue["closed"] = json!(now);
-                    issue["close_reason"] = if mv["reason"].is_null() {
-                        mv["title"].clone()
-                    } else {
-                        mv["reason"].clone()
-                    };
-                } else if let Some(on) = mv["on"].as_str() {
-                    let mut links = Self::links(&issue);
-                    let link = (on.to_owned(), "blocks".to_owned());
-                    if mv["unlink"] == json!(true) {
-                        links.retain(|l| *l != link);
-                        Self::set_links(&mut issue, &links);
-                    } else {
-                        if !links.contains(&link) {
-                            if !self.may_block(on, &id) {
-                                return Err(());
-                            }
-                            links.push(link);
-                            Self::set_links(&mut issue, &links);
-                        }
-                        // To wait on an issue is to be Ready, and linked.
-                        Self::place(&mut issue, "ready");
-                    }
-                } else {
-                    Self::place(&mut issue, to);
-                    if to == "blocked" {
-                        issue["blocked"] = if mv["blocked"].is_null() {
-                            json!("something outside heiko")
-                        } else {
-                            mv["blocked"].clone()
-                        };
-                    }
-                }
-                self.save(issue, now);
-                self.moves.remove(&id);
-                self.settle();
+                self.confirm(now, &id)?;
             }
             Op::Refuse { mv } => {
                 let Some(id) = self.waiting(mv) else {
@@ -1099,13 +1109,15 @@ pub fn explain(
             && tried.issues == store.issues
             && retired == store.retired
             && tried.moves == store.moves
+            && tried.seq == store.asked
         {
             return tried;
         }
     }
     panic!(
         "no order of {steps:#?} explains {answers:#?}\n\
-         the store keeps {:#?}\nand the moves {:#?}\nthe model had {model:#?}",
-        store.issues, store.moves
+         the store keeps {:#?}\nand the moves {:#?}, {} asked for\n\
+         the model had {model:#?}",
+        store.issues, store.moves, store.asked
     );
 }

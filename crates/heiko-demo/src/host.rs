@@ -272,7 +272,7 @@ impl DemoHost {
                 (!kept.is_null()).then(|| (plugin.to_owned(), kept))
             })
             .collect();
-            if id == heiko_ui_plugin::OwnerId::Personal {
+            if id == heiko_ui_plugin::sample::CEO {
                 values.insert(
                     heiko_luau_plugins::names::OUTPUTS.to_owned(),
                     crate::luau_fixture(
@@ -481,15 +481,14 @@ fn luau_page(
         }
         Fetch::Page {
             plugin: luau,
-            scope:
-                heiko_ui_plugin::Scope::Owner(heiko_ui_plugin::OwnerId::Personal),
+            scope: heiko_ui_plugin::Scope::Owner(heiko_ui_plugin::sample::CEO),
             ..
         } if luau == names::OUTPUTS => {
             let page = crate::luau_fixture(&luau, "page");
             ui::embed_page(
                 &page["page"],
                 &luau,
-                heiko_ui_plugin::OwnerId::Personal.into(),
+                heiko_ui_plugin::sample::CEO.into(),
             )
         }
         Fetch::Settings {
@@ -524,8 +523,8 @@ mod tests {
             .get::<SavedSettings>()
             .expect("SavedSettings service");
 
-        use heiko_ui_plugin::{OwnerId, Scope};
-        let mine = Scope::Owner(OwnerId::Personal);
+        use heiko_ui_plugin::Scope;
+        let mine = Scope::Owner(heiko_ui_plugin::sample::CEO);
         let peer =
             Scope::Owner(heiko_ui_plugin::agents::AgentId::allocate().scope());
         host.save_settings(
@@ -563,7 +562,7 @@ mod tests {
 
         host.save_settings(
             "heiko-direnv",
-            SettingsEdit::Inherit(OwnerId::Personal),
+            SettingsEdit::Inherit(heiko_ui_plugin::sample::CEO),
         );
         assert_eq!(
             saved.read("heiko-direnv", mine),

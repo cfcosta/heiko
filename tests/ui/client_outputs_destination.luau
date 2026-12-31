@@ -51,7 +51,7 @@ t.screen(
 			host_label = "cfcosta-desk",
 		}) }))
 		app:host_update({
-			Run = make_run("run-alpha", "personal", {
+			Run = make_run("run-alpha", "agent-0199b283-f06a-722b-8c75-476700ee1000", {
 				make_output("run-alpha", "reports/summary  file.md", "Summary report", 200, 2, nil),
 			}),
 		})
@@ -100,7 +100,7 @@ t.screen(
 		t.equal(#sent, 1, "native confirmation emits exactly one heiko-outputs PluginAct")
 		t.equal(sent[1].action.act, "page_action")
 		t.equal(sent[1].action.plugin, "heiko-outputs")
-		t.equal(sent[1].action.scope, { owner = "personal" })
+		t.equal(sent[1].action.scope, { owner = "agent-0199b283-f06a-722b-8c75-476700ee1000" })
 		t.equal(sent[1].action.action, "save", "action is save")
 		t.equal(sent[1].action.args.run, "run-alpha", "exact run pinned")
 		t.equal(sent[1].action.args.path, "reports/summary  file.md", "exact path pinned")
@@ -178,7 +178,7 @@ t.screen(
 			file_grant = false,
 		}) }))
 		app:host_update({
-			Run = make_run("run-alpha", "personal", {
+			Run = make_run("run-alpha", "agent-0199b283-f06a-722b-8c75-476700ee1000", {
 				make_output("run-alpha", "reports/summary  file.md", "Summary report", 200, 1, nil),
 			}),
 		})
@@ -208,7 +208,7 @@ t.screen(
 		t.equal(#sent_v1, 1, "v1 save dispatched")
 
 		app:host_update({
-			Run = make_run("run-alpha", "personal", {
+			Run = make_run("run-alpha", "agent-0199b283-f06a-722b-8c75-476700ee1000", {
 				make_output("run-alpha", "reports/summary  file.md", "Summary report", 300, 2, nil),
 			}),
 		})

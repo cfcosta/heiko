@@ -54,6 +54,7 @@ pub mod services;
 mod session_tests;
 mod settings;
 pub mod slots;
+pub use heiko_identity::sample;
 pub mod step;
 pub mod store;
 #[cfg(any(test, feature = "testing"))]
@@ -78,7 +79,6 @@ pub use host::{
     HostEntry,
     HostRecord,
     Interrupted,
-    IssueLink,
     McpServerStatus,
     OutsideResources,
     OutsideTools,

@@ -9,16 +9,13 @@ use heiko_ui_client::bridge::{
     state::issues::IssueFeedback,
 };
 use heiko_ui_plugin::points::{IssueBook, IssueHead};
-use heiko_ui_state::{
-    launch::LaunchState,
-    route::{IssuesView, Route},
-};
+use heiko_ui_state::route::{IssuesView, Route};
 use serde_json::{Value, json};
 
 use super::super::{
     display_capped as display,
     issue_editor,
-    plugin_helpers::{plugin_input_set, plugin_input_text},
+    plugin_helpers::plugin_input_text,
     tracker::{linked_runs, moves, proposals, reason_key, tracker},
 };
 use crate::{RuneShellState, state::submission};
@@ -40,7 +37,7 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
             });
         }
         IssuesDispatchEvent::IssuesBoardOpenIssue { target } => {
-            if matches!(state.route(), Route::Issues { .. } | Route::NewRun)
+            if matches!(state.route(), Route::Issues { .. })
                 && resolve_listed_issue(state, &target).is_some()
             {
                 state.navigate_workspace(Route::issue(target.id));
@@ -57,12 +54,12 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
                 state.navigate_workspace(Route::issue(dependency));
             }
         }
-        IssuesDispatchEvent::IssuesBoardStartRun { target } => {
+        IssuesDispatchEvent::IssuesBoardAskAgent { target } => {
             if matches!(state.route(), Route::Issues { .. })
                 && let Some(issue) = resolve_listed_issue(state, &target)
                 && issue.can_start_change()
             {
-                launch_issue_run(state, target, issue);
+                ask_about_issue(state, &target);
             }
         }
         IssuesDispatchEvent::IssuesBoardNewIssue { owner } => {
@@ -82,11 +79,11 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
         IssuesDispatchEvent::IssueDetailBack => {
             state.update_workspace(|ws| ((), ws.return_to_issues()));
         }
-        IssuesDispatchEvent::IssueDetailStartRun { target } => {
+        IssuesDispatchEvent::IssueDetailAskAgent { target } => {
             if let Some((_, _, issue)) = resolve_live_issue(state, &target)
-                && (target.owner.agent().is_none() || issue.can_start_change())
+                && issue.can_start_change()
             {
-                launch_issue_run(state, target, issue);
+                ask_about_issue(state, &target);
             }
         }
         IssuesDispatchEvent::IssueDetailOpenRun { target, run } => {
@@ -172,44 +169,13 @@ fn resolve_live_issue(
     Some((plugin, book, head))
 }
 
-fn launch_issue_run(
-    state: &mut RuneShellState,
-    target: IssueTarget,
-    issue: IssueHead,
-) {
-    if state.with_workspace(|ws| {
-        matches!(
-            ws.issue_launch(&target.id).map(|l| &l.state),
-            Some(LaunchState::Pending)
-        )
-    }) {
-        return;
-    }
-    if let Some(agent) = target.owner.agent() {
-        let key = heiko_ui_plugin::agents::inbox_draft_key(agent);
-        let draft = plugin_input_text(state, &key);
-        let request = format!(
-            "Please work on local issue {}. Read the full request and acceptance criteria in your tracker.",
-            target.id
-        );
-        if !draft.lines().any(|line| line == request) {
-            let text = if draft.is_empty() {
-                request
-            } else {
-                format!("{draft}\n\n{request}")
-            };
-            plugin_input_set(state, key, text, false);
-        }
-        state.navigate_workspace(Route::Home);
-        return;
-    }
-    let title = if issue.title.is_empty() {
-        target.id.clone()
-    } else {
-        issue.title
-    };
-    let model = state.active_model_choice();
-    state.update_workspace(|ws| ((), ws.launch_issue(target.id, title, model)));
+/// Writes the request for `issue` in its agent's chat, for the person to
+/// send.
+fn ask_about_issue(state: &mut RuneShellState, target: &IssueTarget) {
+    state.put_agent_chat_text(format!(
+        "Please work on local issue {}. Read the full request and acceptance criteria in your tracker.",
+        target.id
+    ));
 }
 
 fn resolve_listed_issue(
@@ -416,13 +382,12 @@ pub(crate) fn finish_issue_triage(
 #[cfg(test)]
 mod triage_tests {
     use heiko_ui_client::operation::OperationId;
-    use heiko_ui_plugin::OwnerId;
 
     use super::*;
 
     fn target(id: &str) -> IssueTarget {
         IssueTarget {
-            owner: OwnerId::Personal,
+            owner: heiko_ui_plugin::sample::CEO,
             id: id.to_owned(),
         }
     }

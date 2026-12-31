@@ -8,7 +8,7 @@ use std::{
 };
 
 use heiko_ui_data::theme::{NARROW_MAX_PX, PHONE_MAX_PX};
-use heiko_ui_state::{models::Speed, route::Route};
+use heiko_ui_state::route::Route;
 use serde::{Deserialize, Serialize};
 
 use crate::machines::ComposerPopover;
@@ -171,14 +171,8 @@ pub enum ShellAction {
     ToggleComposerPopover(ComposerPopover),
     DismissTopOverlay,
     SubmitPrompt,
-    SaveForLater,
     AttachComposerImage(ComposerImage),
     StopActiveRun,
-    ActivateModel(String),
-    SetEffort(heiko_ui_state::models::Effort),
-    SetSpeed(Speed),
-    SelectIssue(Option<String>),
-    SelectCheckout(Option<heiko_ui_plugin::RepoId>),
     ToggleInspectorEvents,
 }
 

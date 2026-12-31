@@ -415,15 +415,16 @@ fn an_action_uses_only_the_attached_checkout() {
     // The owner selects the store, even when it comes second.
     act("put_seen");
     let kv = block_on_io(
-        registry
-            .stores()
-            .of("probe", heiko_ui_plugin::OwnerId::Personal),
+        registry.stores().of("probe", heiko_ui_plugin::sample::CEO),
     )
     .unwrap();
     let seen = block_on_io(kv.everything()).unwrap()["seen"].clone();
     let docs = &repos[1];
     assert_eq!(seen["run"]["id"], "r1", "{seen}");
-    assert_eq!(seen["owner"]["id"], "personal", "{seen}");
+    assert_eq!(
+        seen["owner"]["id"], "agent-0199b283-f06a-722b-8c75-476700ee1000",
+        "{seen}"
+    );
     assert_eq!(seen["run"]["live"], false);
     assert_eq!(
         seen["run"]["checkout"],
@@ -463,7 +464,7 @@ return heiko.plugin({
 fn a_run_sees_its_owner_and_optional_checkout() {
     let home = tempfile::tempdir().unwrap();
     use heiko_ui_plugin::agents::{Actor, AgentSession, SessionOwner};
-    let owner = SessionOwner::Agent {
+    let owner = SessionOwner {
         session: AgentSession::Work(Actor::direct(
             ALPHA.strip_prefix("agent-").unwrap().parse().unwrap(),
         )),
@@ -692,13 +693,13 @@ return heiko.plugin({
 })
 "#,
     );
-    use heiko_ui_plugin::{OwnerId, agents::AgentId};
+    use heiko_ui_plugin::agents::AgentId;
     let agent = AgentId::allocate();
     for (spec, id, label) in [
         (
             json!({ "model": [{ "text": "Done." }] }),
-            OwnerId::Personal,
-            "Personal",
+            heiko_ui_plugin::sample::CEO,
+            "ceo",
         ),
         (
             json!({ "model": [{ "text": "Done." }], "agent": {
@@ -781,8 +782,10 @@ return heiko.plugin({
         },
     );
     block_on_io(registry.load_built_in());
-    block_on_io(registry.recover(&[OwnerId::Personal, agent], &[]));
-    for (owner, format) in [(OwnerId::Personal, "full"), (agent, "brief")] {
+    block_on_io(registry.recover(&[heiko_ui_plugin::sample::CEO, agent], &[]));
+    for (owner, format) in
+        [(heiko_ui_plugin::sample::CEO, "full"), (agent, "brief")]
+    {
         let data = block_on_io(registry.owner_data(owner));
         assert_eq!(
             data.0["report"],

@@ -58,7 +58,6 @@ pub(super) fn apply(
     let Some(command) = UiCommand::from_value(value) else {
         return effects;
     };
-    let prev_route = state.route();
     let mut cx = DispatchCx { state };
     match command {
         UiCommand::Shell(event) => apply_shell(cx.state, event),
@@ -66,24 +65,22 @@ pub(super) fn apply(
         UiCommand::Models(event) => models::apply(cx.state, event),
         UiCommand::Issues(event) => issues::apply(cx.state, event),
         UiCommand::Setup(event) => setup::apply(cx.state, &mut effects, event),
-        UiCommand::Nav(event) => nav::apply(cx.state, event),
+        UiCommand::Nav(event) => nav::apply(cx.state, &mut effects, event),
         UiCommand::Run(event) => run::apply(cx.state, &mut effects, event),
         UiCommand::PluginDetails(event) => {
             plugin_details::apply(&mut cx, event)
         }
     }
-    if prev_route != Route::NewRun
-        && cx.state.route() == Route::NewRun
-        && !effects
-            .iter()
-            .any(|e| matches!(e, ShellEffect::FocusWhenShown { .. }))
-    {
-        effects.push(ShellEffect::FocusWhenShown {
-            key: "composer-input".to_owned(),
-            select_all: false,
-        });
-    }
     effects
+}
+
+/// Opens the chat of the agent on show and focuses its message.
+fn agent_chat(state: &mut RuneShellState) -> Option<ShellEffect> {
+    let key = state.open_agent_chat()?;
+    Some(ShellEffect::FocusWhenShown {
+        key: key.to_owned(),
+        select_all: false,
+    })
 }
 
 fn apply_shell(state: &mut RuneShellState, event: ShellCommand) {

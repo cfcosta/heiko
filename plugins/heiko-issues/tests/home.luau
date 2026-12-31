@@ -30,7 +30,7 @@ end)
 -- the demo's own (crates/heiko-demo/src/lib.rs). retry-after is
 -- heiko-agent's main chat: a conversation, on no issue, that filed two.
 local function demo_run()
-	local run = t.run({ id = "retry-after", owner = "personal", now = "2026-11-05T03:50:00Z" })
+	local run = t.run({ id = "retry-after", owner = "agent-0199b283-f06a-722b-8c75-476700ee1000", now = "2026-11-05T03:50:00Z" })
 	-- An issue with the board's id, the person's unless `born` says.
 	local function issue(at, id, args, born)
 		run:at("2026-11-05T" .. at .. ":00Z")
@@ -195,6 +195,6 @@ end)
 t.fixture("demo", function()
 	local run = demo_run()
 	return {
-		owner_data = { ["personal"] = run:owner_data() },
+		owner_data = { ["agent-0199b283-f06a-722b-8c75-476700ee1000"] = run:owner_data() },
 	}
 end)

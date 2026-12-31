@@ -74,6 +74,8 @@ pub struct Folders {
     pub workspace: Option<PathBuf>,
     pub blobs_root: Option<PathBuf>,
     pub skills: Option<PathBuf>,
+    /// The agent's own folder, in a loop, which has no team to ask.
+    pub agent: Option<PathBuf>,
     pub home: Option<PathBuf>,
     pub data: Option<PathBuf>,
     pub repository: Option<PathBuf>,
@@ -105,8 +107,7 @@ impl Files {
         .writing(&declaration.uses.writes)
         .with_package(crate::runtime::package_dir(&declaration.name))
         .with_skills(match (owner, declaration.name.as_str()) {
-            (Some(heiko_ui_plugin::OwnerId::Agent(_)), _)
-            | (_, crate::names::AGENTS_TOOLS) => None,
+            (Some(_), _) | (_, crate::names::AGENTS_TOOLS) => None,
             _ => folders.skills.clone(),
         })
         .with_home(folders.home.clone())

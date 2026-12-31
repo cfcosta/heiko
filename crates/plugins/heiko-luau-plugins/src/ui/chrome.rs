@@ -127,13 +127,6 @@ pub(super) fn owner_nav_entries<'a>(
 ) -> impl Iterator<Item = NavEntry> + 'a {
     overview.active().filter_map(move |entry| {
         let nav = entry.declaration.owner_nav.as_ref()?;
-        if owner == OwnerId::Personal && entry.name == crate::names::SKILLS {
-            return Some(nav_entry(
-                nav,
-                entry_link(entry.name),
-                entry.app.map(|app| &app.value),
-            ));
-        }
         let to = page_link(entry.name, &nav.page, Scope::Owner(owner));
         Some(nav_entry(nav, to, kept.and_then(|v| v.0.get(entry.name))))
     })

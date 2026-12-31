@@ -6,20 +6,41 @@ use heiko_ui_rune::{RuneScreenRunner, RuneShellState, ShellAction};
 use heiko_ui_state::{
     route::Route,
     update::HostUpdate,
+    view::RunStatus,
     workspace::headless::HeadlessWorkspace,
 };
 use rune::Key;
 
-use crate::{
-    common::{DESKTOP, install_default_root, key, route, type_str},
-    launch::{catalog, started},
+use crate::common::{
+    DESKTOP,
+    install_default_root,
+    key,
+    make_owner_catalog,
+    make_run,
+    route,
+    type_str,
 };
 
 /// A palette open over a workspace with the run `retry-run`.
 fn palette() -> RuneScreenRunner {
     let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([8; 16]));
-    ws.apply(&HostUpdate::Catalog(Box::new(catalog())), 1);
-    ws.apply(&started("retry-run", None), 2);
+    ws.apply(
+        &HostUpdate::Catalog(Box::new(make_owner_catalog(
+            "agent-0199b283-f06a-722b-8c75-476700ee1000",
+            "heiko",
+            &["org/heiko", "org/docbert"],
+        ))),
+        1,
+    );
+    ws.apply(
+        &HostUpdate::Run(Box::new(make_run(
+            "retry-run",
+            "Retry agent",
+            "agent-0199b283-f06a-722b-8c75-476700ee1000",
+            RunStatus::Running,
+        ))),
+        2,
+    );
     ws.navigate(Route::board());
     let mut state = RuneShellState::from_workspace(ws, DESKTOP.0);
     install_default_root(&mut state);
@@ -51,18 +72,21 @@ fn active(runner: &RuneScreenRunner) -> (Option<String>, bool) {
 #[test]
 fn down_then_enter_opens_the_second_result_not_the_first() {
     let mut runner = palette();
-    type_str(&mut runner, "run");
-    assert_eq!(active(&runner), (Some("New run".to_owned()), true));
+    type_str(&mut runner, "agent");
+    assert_eq!(
+        active(&runner),
+        (Some("Message your agent".to_owned()), true)
+    );
     runner.send_key(key(Key::Down));
     assert_eq!(
         active(&runner),
-        (Some("retry-run".to_owned()), true),
+        (Some("Retry agent".to_owned()), true),
         "the field keeps focus while the active result moves"
     );
     runner.send_key(key(Key::Down));
     assert_eq!(
         active(&runner).0.as_deref(),
-        Some("retry-run"),
+        Some("Retry agent"),
         "stops at the last"
     );
     runner.send_key(key(Key::Enter));
@@ -76,10 +100,10 @@ fn down_then_enter_opens_the_second_result_not_the_first() {
 #[test]
 fn typing_restarts_at_the_first_and_escape_still_closes() {
     let mut runner = palette();
-    type_str(&mut runner, "run");
+    type_str(&mut runner, "agent");
     runner.send_key(key(Key::Down));
     runner.send_key(key(Key::Up));
-    assert_eq!(active(&runner).0.as_deref(), Some("New run"));
+    assert_eq!(active(&runner).0.as_deref(), Some("Message your agent"));
     runner.send_key(key(Key::Down));
     type_str(&mut runner, "zzz");
     assert_eq!(active(&runner).0, None, "no results, nothing active");
@@ -91,7 +115,7 @@ fn typing_restarts_at_the_first_and_escape_still_closes() {
     }
     assert_eq!(
         active(&runner).0.as_deref(),
-        Some("New run"),
+        Some("Message your agent"),
         "an edit starts over"
     );
     runner.send_key(key(Key::Escape));

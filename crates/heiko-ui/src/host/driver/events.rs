@@ -3,11 +3,6 @@
 use heiko_ui_plugin::{app::Commit, forge::RepositoryName};
 use heiko_ui_state::{RequestId, class_a::ClassAState, setup::ImportOutcome};
 
-enum Launch {
-    Recovered,
-    Started,
-}
-
 enum Import {
     Local(std::path::PathBuf),
     Forge(RepositoryName),
@@ -49,85 +44,6 @@ impl<'a> EventCtx<'a> {
             let _ = self.take_commit();
             false
         }
-    }
-
-    fn launch(
-        &mut self,
-        request: RequestId,
-        checkout: Option<RepoId>,
-        mut prompt: Prompt,
-        model: ModelChoice,
-        issue: Option<String>,
-    ) {
-        let origin = SessionOrigin::Personal {
-            checkout: checkout.clone(),
-        };
-        // Interface launches use RequestId::fresh (UUIDv4). A phone must
-        // never claim or replay a host-generated issue receipt (UUIDv8).
-        if uuid::Uuid::from(request).get_version()
-            != Some(uuid::Version::Random)
-        {
-            drop(self.take_commit());
-            self.send(HostUpdate::LaunchFailed {
-                request,
-                error: "Invalid launch request ID".into(),
-            });
-            return;
-        }
-        if !self
-            .host
-            .launching
-            .begin(request, &origin, self.take_commit())
-        {
-            return;
-        }
-        let (started, failed) = (self.host.clone(), self.host.clone());
-        self.spawn_job(
-            async move |host| {
-                if let Some(record) = host.store.launched(request).await? {
-                    anyhow::ensure!(
-                        record.origin.as_ref() == Some(&origin),
-                        "Launch belongs to a different workspace or checkout"
-                    );
-                    let view =
-                        history::stored_view(&host.store, &record).await?;
-                    return Ok((view, Launch::Recovered));
-                }
-                let issue = issue
-                    .map(IssueId::try_from)
-                    .transpose()
-                    .map_err(anyhow::Error::msg)?;
-                prompt.request = Some(request);
-                let view = host
-                    .start_personal(prompt, &model, checkout, issue)
-                    .await?;
-                Ok((view, Launch::Started))
-            },
-            move |(view, launch), out| {
-                let run = view.id.clone();
-                // A retry can arrive as soon as send_update wakes a client.
-                // It must find the durable receipt, never join a spent reply.
-                let commits = started.launching.finish(request);
-                send_update(out, HostUpdate::started(view, request));
-                for commit in commits {
-                    commit.confirm();
-                }
-                if let Launch::Started = launch {
-                    flush_unshown(&started, &run, out);
-                }
-            },
-            move |error, out| {
-                drop(failed.launching.finish(request));
-                send_update(
-                    out,
-                    HostUpdate::LaunchFailed {
-                        request,
-                        error: error.clone(),
-                    },
-                );
-                send_alert(out, "Could not start the run", error);
-            },
-        );
     }
 
     fn import(&mut self, request: RequestId, source: Import) {
@@ -439,22 +355,6 @@ fn handle_command(
         }
 
         // Runs and turns
-        HostCommand::NewRun {
-            checkout,
-            prompt,
-            model,
-            images,
-            issue,
-            request,
-        } => {
-            ctx.launch(
-                request,
-                checkout,
-                Prompt::new(prompt).images(images),
-                model,
-                issue,
-            );
-        }
         HostCommand::CloseRun { run, class_a } => {
             let delta = ctx.host.mark_closed_crdt(&run, true, class_a);
             ctx.send_crdt_and_save(delta, false);
@@ -463,7 +363,6 @@ fn handle_command(
             run,
             text,
             request,
-            model,
             images,
             class_a,
         } => {
@@ -474,7 +373,7 @@ fn handle_command(
             ctx.send_crdt_and_save(delta, false);
             let mut prompt = Prompt::new(text).images(images);
             prompt.request = Some(request);
-            submit(ctx.host, run, Say::client(prompt, model), ctx.out);
+            submit(ctx.host, run, Say::client(prompt), ctx.out);
         }
         HostCommand::ResumeCutOff { run } => ctx
             .confirm_job("Could not resume the run", async move |host| {
@@ -606,7 +505,7 @@ fn handle_command(
         }
         HostCommand::SetDefaultModel {
             ref choice,
-            catalog_provider: Some(ref provider),
+            ref provider,
             ..
         } if !ctx.host.models().admits_default(provider, &choice.model) => {
             ctx.reject_model();

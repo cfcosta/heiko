@@ -314,8 +314,8 @@ operation is still pending after an acknowledgement. The same state must
 be available to a newly installed layout through the authorized workflow
 even though only the originating instance may run its completion handler.
 
-1. **Submit.** The native adapter creates a stable operation ID, following
-   [launch tracking](../../crates/heiko-ui-state/src/launch.rs). Freeze the
+1. **Submit.** The native adapter creates a stable operation ID, as
+   launch tracking (`crates/heiko-ui-state/src/launch.rs`) did. Freeze the
    provider, method version, project, target, base revision, validated
    arguments and submitted field versions. Persist the pending record and
    outbox entry together before sending. The record must outlive transport

@@ -38,7 +38,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:seed_run({
 				id = "run-live",
 				title = "Live steering run",
-				owner = "personal",
+				owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 				status = "running",
 				prompt = "Work in progress",
 			})
@@ -118,7 +118,7 @@ t.screen(
 		app:seed_run({
 			id = "run-a",
 			title = "Alpha live",
-			owner = "personal",
+			owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 			status = "running",
 			prompt = "Alpha work",
 		})
@@ -150,11 +150,11 @@ t.screen(
 		t.equal(has_text(app, "Waiting for agent", 244), true)
 		t.equal(has_text(app, "alpha denied", 244), false, "prior run failure must not appear on run-b")
 
-		-- A merged session stays readable and can start a new session.
+		-- A merged session stays readable and sends you to the agent's chat.
 		app:seed_run({
 			id = "run-merged",
 			title = "Merged change",
-			owner = "personal",
+			owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 			ending = "Merged",
 			status = "waiting",
 			prompt = "Finished work",
@@ -162,8 +162,8 @@ t.screen(
 		click_button(app, "Alpha")
 		click_button(app, "Merged change")
 		t.equal(has_text(app, "Merged. This run takes no more messages.", 244), true)
-		click_button(app, "New run", 244)
-		app:assert_route("NewRun")
+		click_button(app, "Message the agent", 244)
+		app:assert_route("Home")
 		app:assert_layout_clean()
 	end
 )

@@ -101,14 +101,14 @@ t.screen("a proposed issue move emits the selected Confirm or Refuse action", fu
 		t.equal(act.plugin, "heiko-luau-plugins")
 		assert(act.request)
 		t.equal(act.action.act, "page_action")
-		t.equal(act.action.scope, { owner = "personal" })
+		t.equal(act.action.scope, { owner = "agent-0199b283-f06a-722b-8c75-476700ee1000" })
 		t.equal(act.action.plugin, "heiko-issues")
 		t.equal(act.action.action, decision)
 		t.equal(act.action.args.move, "mv-1")
 	end
 end)
 
-t.screen("issue detail starts a run carrying the issue id and navigates back", function(app)
+t.screen("issue detail shows the issue and navigates back", function(app)
 	app:desktop()
 	app:open("issues-board")
 
@@ -119,23 +119,9 @@ t.screen("issue detail starts a run carrying the issue id and navigates back", f
 	app:assert_text("is-3f2a")
 	app:assert_text("In progress")
 	app:assert_text("Servers send Retry-After on 429 and 503")
-	app:assert_visible(assert(ui.button_id(app, "Start run"), "missing Start run button"))
+	t.equal(ui.button_id(app, "Ask agent"), nil, "an issue with a run is under way")
 	app:assert_visible(assert(ui.button_id(app, "← Issues"), "missing ← Issues button"))
 	app:assert_layout_clean()
-
-	-- Start run emits WorkspaceEvent::NewRun carrying the issue id and title.
-	app:take_events()
-	ui.click_button(app, "Start run")
-	local events = app:take_events()
-	local started = nil
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.NewRun ~= nil then
-			started = ev.NewRun
-		end
-	end
-	t.equal(started ~= nil, true, "clicking Start run emits WorkspaceEvent::NewRun")
-	t.equal(started.issue, "is-3f2a", "NewRun carries the issue id")
-	t.equal(started.prompt, "Honor Retry-After on 429 and 503", "NewRun carries the issue title")
 
 	-- Back to issues returns to the Issues board.
 	ui.click_button(app, "← Issues")
@@ -159,7 +145,7 @@ t.screen("issues board, list, and detail stay layout-clean at phone width", func
 
 	click_issue(app, "is-3f2a")
 	app:assert_route('Issue { issue: "is-3f2a" }')
-	app:assert_visible(assert(ui.button_id(app, "Start run"), "missing Start run button"))
+	t.equal(ui.button_id(app, "Ask agent"), nil, "an issue with a run is under way")
 	app:assert_visible(assert(ui.button_id(app, "← Issues"), "missing ← Issues button"))
 	app:assert_layout_clean()
 
@@ -262,18 +248,18 @@ t.screen("issue detail renders polished card layout and accurate breadcrumb acro
 	t.equal(#cards > 0, true, "found an issue card to open")
 	local first_issue = cards[1]
 	ui.click(app, first_issue.button.id)
-	app:assert_visible(assert(ui.button_id(app, "Start run"), "missing Start run button"))
+	app:assert_visible(assert(ui.button_id(app, "Ask agent"), "missing Ask agent button"))
 	app:assert_visible(assert(ui.button_id(app, "← Issues"), "missing ← Issues button"))
 	app:assert_text(first_issue.id)
 	app:assert_layout_clean()
 
 	app:resize(720, 600)
-	app:assert_visible(assert(ui.button_id(app, "Start run"), "missing Start run button"))
+	app:assert_visible(assert(ui.button_id(app, "Ask agent"), "missing Ask agent button"))
 	app:assert_text(first_issue.id)
 	app:assert_layout_clean()
 
 	app:phone()
-	app:assert_visible(assert(ui.button_id(app, "Start run"), "missing Start run button"))
+	app:assert_visible(assert(ui.button_id(app, "Ask agent"), "missing Ask agent button"))
 	app:assert_text(first_issue.id)
 	app:assert_layout_clean()
 end)
@@ -308,30 +294,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app:phone()
 		ui.click_button(app, "Back")
 		app:assert_route(origin)
-	end)
-end
-
-for _, mode in ipairs({ "desktop", "phone" }) do
-	t.screen(mode .. " issue launch waits for acknowledgment and can retry", function(app)
-		app[mode](app)
-		app:open("issues-board")
-		click_issue(app, "is-14cd")
-		app:take_events()
-		local button = assert(ui.find_button(app, "Start run"), "missing Start run button")
-		ui.click(app, button.id)
-		app:assert_text("Starting…")
-		app:click_xy(button.x + button.w / 2, button.y + button.h / 2)
-		local events = app:take_events()
-		t.equal(#events, 1)
-		local launch = events[1].NewRun
-		t.equal(launch.owner, nil, "a personal request cannot supply an agent identity")
-		t.equal(launch.issue, "is-14cd")
-		t.equal(type(launch.request), "string")
-
-		app:host_update({ LaunchFailed = { request = launch.request, error = "Agent unavailable" } })
-		app:assert_text("Agent unavailable")
-		ui.click_button(app, "Retry start")
-		t.equal(app:take_events(), events)
 	end)
 end
 

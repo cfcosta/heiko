@@ -26,7 +26,7 @@ impl Scenario {
         replace_catalog_owners(
             state,
             OwnerCatalog::new([
-                (heiko_ui_plugin::OwnerId::Personal, "Phone workspace A"),
+                (heiko_ui_plugin::sample::CEO, "Phone workspace A"),
                 (
                     "agent-0199b283-f06a-722b-8c75-476700ee0004"
                         .parse()
@@ -45,7 +45,7 @@ impl Scenario {
             ))),
             0,
         );
-        state.select_owner(heiko_ui_plugin::OwnerId::Personal);
+        state.select_owner(heiko_ui_plugin::sample::CEO);
         state.navigate_workspace(Route::board());
         state.switch_workspace_tab(heiko_ui_state::route::Tab::Issues);
     }

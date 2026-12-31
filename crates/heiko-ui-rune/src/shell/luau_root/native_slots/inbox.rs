@@ -72,7 +72,7 @@ impl RuneShellState {
         self.with_workspace(|ws| {
             read_overview(ws)
                 .into_iter()
-                .flat_map(|overview| overview.notice_agents(ws.owner))
+                .flat_map(|overview| &overview.agents)
                 .map(|agent| agent.notices.len())
                 .sum()
         })
@@ -462,6 +462,15 @@ impl TeamChatComposer {
                 }
                 submit_team_message(s, &submit_key, &submit_token);
             });
+        let input = if state.focus_agent_chat {
+            input.on_mount(|s: &mut RuneShellState, tx| {
+                if std::mem::take(&mut s.focus_agent_chat) {
+                    tx.focus_when_shown("team-message", false);
+                }
+            })
+        } else {
+            input
+        };
 
         let input = if self.about.is_empty() {
             input

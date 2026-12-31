@@ -2,47 +2,6 @@
 
 use serde::Serialize;
 
-// ---------------------------------------------------------------------------
-// Run chrome / new_run / steer
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum LaunchStatusView {
-    Pending,
-    Failed { reason: String },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct NewRunLaunchRow {
-    pub request: heiko_identity::RequestId,
-    pub headline: String,
-    pub model: String,
-    pub status: LaunchStatusView,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct NewRunRecentRow {
-    pub run: String,
-    pub title: String,
-    pub status: &'static str,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct NewRunReadyIssueRow {
-    pub id: String,
-    pub title: String,
-    pub priority: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct NewRunState {
-    pub headline: &'static str,
-    pub launches: Vec<NewRunLaunchRow>,
-    pub ready_issues: Vec<NewRunReadyIssueRow>,
-    pub recent_runs: Vec<NewRunRecentRow>,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RunAlertView<'a> {
     pub title: &'a str,

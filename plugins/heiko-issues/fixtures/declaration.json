@@ -392,7 +392,7 @@
     },
     {
       "name": "issue_propose",
-      "description": "Proposes a move of an issue to another column; nothing moves until the person confirms it. in_review: the work is ready for review / pull requests. done: with the reason, which is kept with it (an epic once its children are done). blocked: the reason is what it waits on, an issue's id or what outside heiko. With no id, the issue this run works on. One move waits an issue: a new one takes its place.",
+      "description": "Moves an issue to Done at once, or proposes a move to another column, which waits until the person confirms it. done: with the reason, which is kept with it (an epic once its children are done). in_review: the work is ready for review / pull requests. blocked: the reason is what it waits on, an issue's id or what outside heiko. With no id, the issue this run works on. One move waits an issue: a new one takes its place.",
       "parameters": {
         "additionalProperties": false,
         "properties": {

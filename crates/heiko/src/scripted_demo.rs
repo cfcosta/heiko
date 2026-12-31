@@ -241,7 +241,6 @@ fn build_demo_api(
                 "setup:ready" => {
                     Some(DemoEffect::StartSetup(SetupStep::Cloning))
                 }
-                "new-run" | "new" => Some(DemoEffect::Navigate(Route::NewRun)),
                 "home" => Some(DemoEffect::Navigate(Route::Home)),
                 "issues" => Some(DemoEffect::Navigate(Route::board())),
                 "models" => Some(DemoEffect::Navigate(Route::Models)),
@@ -286,42 +285,13 @@ mod tests {
                 .iter()
                 .find(|r| r.id.0.as_ref() == "demo-1")
                 .unwrap();
-            assert_eq!(run.owner, heiko_ui_plugin::OwnerId::Personal);
+            assert_eq!(run.owner, heiko_ui_plugin::sample::CEO);
             assert_eq!(
                 run.checkout.as_ref(),
                 Some(&catalog.repo("acme/api").unwrap().id)
             );
         });
         assert_eq!(state.route(), Route::run_id("demo-1"));
-
-        // Start a new run via ShellAction::SubmitPrompt and let the Luau host react.
-        state.navigate_workspace(Route::NewRun);
-        state.set_composer_text("Write integration tests".to_owned());
-        state.apply(ShellAction::SubmitPrompt);
-        assert!(host.poll(&mut state, 2), "Luau host reacts to NewRun");
-        assert_eq!(
-            state.with_workspace(|ws| {
-                ws.synced
-                    .runs
-                    .iter()
-                    .find(|run| run.id.0.as_ref() == "demo-3")
-                    .map(|run| run.owner)
-            }),
-            Some(heiko_ui_plugin::OwnerId::Personal),
-            "NewRun creates a personal session"
-        );
-        assert_eq!(state.route(), Route::run_id("demo-3"));
-        host.poll(&mut state, 2);
-        assert_eq!(
-            state.with_workspace(|ws| {
-                ws.synced
-                    .runs
-                    .iter()
-                    .filter(|run| run.id.0.starts_with("demo-"))
-                    .count()
-            }),
-            3
-        );
 
         // Steer the run via Say.
         state.set_composer_text("Include edge cases".to_owned());

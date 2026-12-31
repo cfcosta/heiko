@@ -327,7 +327,7 @@ impl Index {
 
     pub(crate) fn select_row(&self, state: &mut RuneShellState, row: &str) {
         if let Some((provider, model)) = self.choices.get(row) {
-            state.request_default_model(model, Some(provider));
+            state.request_default_model(model, provider);
         }
     }
 }

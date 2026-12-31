@@ -20,7 +20,7 @@ pub(super) fn commands(
     owner: OwnerId,
     info: Option<&OwnerInfo>,
 ) -> Vec<ListedCommand> {
-    let mut commands = available(overview, owner)
+    let mut commands = available(overview)
         .map(|(package, command)| ListedCommand {
             target: CommandTarget::Named {
                 popover: command.popover.is_some(),
@@ -66,29 +66,22 @@ pub(super) fn commands(
 /// The active plugin whose command `command` is, and the command.
 pub(super) fn command_of<'a>(
     overview: &'a Overview,
-    owner: OwnerId,
     command: &str,
 ) -> Option<(ActivePackage<'a>, &'a crate::CommandSpec)> {
-    available(overview, owner).find(|(_, spec)| spec.name == command)
+    available(overview).find(|(_, spec)| spec.name == command)
 }
 
 fn available(
     overview: &Overview,
-    owner: OwnerId,
 ) -> impl Iterator<Item = (ActivePackage<'_>, &crate::CommandSpec)> {
-    overview
-        .active()
-        .filter(move |p| {
-            owner == OwnerId::Personal || p.name != crate::names::SKILLS
-        })
-        .flat_map(|plugin| {
-            plugin
-                .declaration
-                .commands
-                .iter()
-                .chain(plugin.app.into_iter().flat_map(|app| &app.commands))
-                .map(move |spec| (plugin, spec))
-        })
+    overview.active().flat_map(|plugin| {
+        plugin
+            .declaration
+            .commands
+            .iter()
+            .chain(plugin.app.into_iter().flat_map(|app| &app.commands))
+            .map(move |spec| (plugin, spec))
+    })
 }
 
 pub(super) fn command_popover(
@@ -97,11 +90,7 @@ pub(super) fn command_popover(
     view: &mut ViewCx<'_, LuauPluginsUi>,
 ) -> Option<Node> {
     let keyed = heiko_decide::keyed(view);
-    let (plugin, spec) = command_of(
-        view.data,
-        view.run.map_or(OwnerId::Personal, |run| run.owner),
-        command,
-    )?;
+    let (plugin, spec) = command_of(view.data, command)?;
     let popover = spec.popover.as_ref()?;
     let pieces = if keyed {
         &popover.decide
@@ -157,11 +146,7 @@ pub(super) fn run_command(
     args: &str,
     view: &mut ViewCx<'_, LuauPluginsUi>,
 ) {
-    let Some((package, spec)) = command_of(
-        view.data,
-        view.run.map_or(OwnerId::Personal, |run| run.owner),
-        command,
-    ) else {
+    let Some((package, spec)) = command_of(view.data, command) else {
         return;
     };
     let drafts = drafts(package.name, spec, view);

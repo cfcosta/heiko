@@ -134,12 +134,8 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
     wait_until_done(&host, &inbox);
     assert_tools_succeeded(&model, &format!("recovered {}", change.0));
     assert_eq!(host.block_on(host.history()).unwrap().len(), 2);
-    host.block_on(host.resume(
-        &change,
-        "Write and commit it",
-        &ModelChoice::default(),
-    ))
-    .unwrap();
+    host.block_on(host.resume(&change, "Write and commit it"))
+        .unwrap();
     wait_until_done(&host, &change);
     assert_tools_succeeded(&model, "Build report");
     assert_tools_succeeded(&model, "shell-42");
@@ -153,8 +149,7 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
     // Hold a new turn open until the host has reported its active state.
     let _pending = model
         .turn(|t| t.delay(std::time::Duration::from_secs(30)).text("late"));
-    host.block_on(host.resume(&change, "Check again", &ModelChoice::default()))
-        .unwrap();
+    host.block_on(host.resume(&change, "Check again")).unwrap();
     assert_eq!(status(milo, &work).unwrap(), CheckoutStatus::Running);
     host.cancel(&change);
     wait_until_done(&host, &change);

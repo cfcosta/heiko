@@ -1,4 +1,4 @@
-//! Desktop host for Heiko’s personal workspace and named agents.
+//! Desktop host for heiko’s agents.
 //!
 //! [`host::Host`] runs sessions on Tokio, supplies the configured
 //! providers and plugin services and persists the results. A session

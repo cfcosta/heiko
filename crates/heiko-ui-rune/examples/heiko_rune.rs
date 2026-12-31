@@ -32,7 +32,7 @@ fn init_sample() -> RuneShellState {
     ];
     let catalog = Catalog {
         owners: Some(OwnerCatalog::new([
-            (heiko_ui_plugin::OwnerId::Personal, "Personal"),
+            (heiko_ui_plugin::sample::CEO, "ceo"),
             (
                 "agent-0199b283-f06a-722b-8c75-476700ee1001"
                     .parse()
@@ -167,9 +167,6 @@ fn main() {
             ("issues", |s| {
                 s.apply(ShellAction::Navigate(Route::board()));
             }),
-            ("new_run", |s| {
-                s.apply(ShellAction::Navigate(Route::NewRun));
-            }),
             ("run", |s| {
                 s.apply(ShellAction::Navigate(Route::run_id("run-1")));
             }),
@@ -181,7 +178,7 @@ fn main() {
                 s.apply(ShellAction::OpenSearch);
             }),
             ("slash", |s| {
-                s.apply(ShellAction::Navigate(Route::NewRun));
+                s.apply(ShellAction::Navigate(Route::run_id("run-1")));
                 s.set_composer_text("/g");
             }),
         ],

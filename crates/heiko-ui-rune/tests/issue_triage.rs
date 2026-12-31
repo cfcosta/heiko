@@ -5,7 +5,6 @@
 use heiko_ui_plugin::{
     Declaration,
     Manifest,
-    OwnerId,
     PluginValue,
     Registry,
     UiPlugin,
@@ -131,14 +130,19 @@ fn install_registry(expected: &[&str], build: impl FnOnce() -> Registry) {
 
 fn with_book(width: f32, book: Value) -> RuneShellState {
     install_registry(&[PLUGIN], || Registry::new().with(Issues));
-    let mut catalog = make_catalog(&[("personal", "heiko")]);
+    let mut catalog = make_catalog(&[(
+        "agent-0199b283-f06a-722b-8c75-476700ee1000",
+        "heiko",
+    )]);
     catalog.plugin_data.insert(
         PLUGIN.to_owned(),
-        PluginValue::from_json(json!({ "personal": book })),
+        PluginValue::from_json(
+            json!({ "agent-0199b283-f06a-722b-8c75-476700ee1000": book }),
+        ),
     );
     let mut state = RuneShellState::new_workspace(width);
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
-    state.select_owner(OwnerId::Personal);
+    state.select_owner(heiko_ui_plugin::sample::CEO);
     state.navigate_workspace(Route::issue("is-1"));
     state.take_workspace_events();
     install_default_root(&mut state);
@@ -174,15 +178,19 @@ fn an_issue_can_only_link_to_the_owners_own_work() {
     input["issues"][0]["runs"] = json!(["local", "foreign"]);
     input["issues"][0]["made_in"] = json!("foreign");
     let mut state = with_book(DESKTOP.0, input.clone());
-    let mut catalog =
-        make_catalog(&[("personal", "heiko"), (&peer.to_string(), "peer")]);
+    let mut catalog = make_catalog(&[
+        ("agent-0199b283-f06a-722b-8c75-476700ee1000", "heiko"),
+        (&peer.to_string(), "peer"),
+    ]);
     catalog.plugin_data.insert(
         PLUGIN.into(),
-        PluginValue::from_json(json!({"personal":input})),
+        PluginValue::from_json(
+            json!({"agent-0199b283-f06a-722b-8c75-476700ee1000":input}),
+        ),
     );
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 2);
     for (id, title, owner) in [
-        ("local", "My work", OwnerId::Personal),
+        ("local", "My work", heiko_ui_plugin::sample::CEO),
         ("foreign", "Private peer work", peer),
     ] {
         let mut run = RunView::new(RunId(id.into()), title, "coder", "model");
@@ -219,12 +227,14 @@ fn an_issue_can_only_link_to_the_owners_own_work() {
     assert_eq!(runner.state().route(), Route::run_id("local"));
     open(&mut runner, "is-1");
     let [x, y, w, h] = link(&runner).rect;
-    let mut updated =
-        make_catalog(&[("personal", "heiko"), (&peer.to_string(), "peer")]);
+    let mut updated = make_catalog(&[
+        ("agent-0199b283-f06a-722b-8c75-476700ee1000", "heiko"),
+        (&peer.to_string(), "peer"),
+    ]);
     updated.plugin_data.insert(
         PLUGIN.into(),
         PluginValue::from_json(
-            json!({"personal":book(), (peer.to_string()):input}),
+            json!({"agent-0199b283-f06a-722b-8c75-476700ee1000":book(), (peer.to_string()):input}),
         ),
     );
     runner
@@ -244,11 +254,13 @@ fn an_issue_can_only_link_to_the_owners_own_work() {
 #[test]
 fn a_board_action_cannot_jump_to_another_owners_matching_issue() {
     let peer = heiko_ui_plugin::agents::AgentId::allocate().scope();
-    for label in ["Start a run", "Honor Retry-After"] {
+    for label in ["Ask agent", "Honor Retry-After"] {
         let mut state = state(DESKTOP.0);
-        let mut catalog =
-            make_catalog(&[("personal", "heiko"), (&peer.to_string(), "peer")]);
-        let both = json!({"personal":book(), (peer.to_string()):book()});
+        let mut catalog = make_catalog(&[
+            ("agent-0199b283-f06a-722b-8c75-476700ee1000", "heiko"),
+            (&peer.to_string(), "peer"),
+        ]);
+        let both = json!({"agent-0199b283-f06a-722b-8c75-476700ee1000":book(), (peer.to_string()):book()});
         catalog
             .plugin_data
             .insert(PLUGIN.into(), PluginValue::from_json(both));
@@ -270,7 +282,7 @@ fn a_board_action_cannot_jump_to_another_owners_matching_issue() {
         assert_eq!(runner.state().route(), Route::board());
         runner.invalidate();
         runner.settle();
-        if label == "Start a run" {
+        if label == "Ask agent" {
             click_label(&mut runner, "Ask agent");
             assert_eq!(runner.state().route(), Route::Home);
             assert_eq!(runner.state().active_owner(), peer);
@@ -291,15 +303,19 @@ fn asking_an_agent_prepares_a_message_and_preserves_both_drafts() {
         let agent = heiko_ui_plugin::agents::AgentId::allocate();
         let peer = agent.scope();
         let mut state = state(size.0);
-        let mut catalog =
-            make_catalog(&[("personal", "heiko"), (&peer.to_string(), "peer")]);
+        let mut catalog = make_catalog(&[
+            ("agent-0199b283-f06a-722b-8c75-476700ee1000", "heiko"),
+            (&peer.to_string(), "peer"),
+        ]);
         catalog.plugin_data.insert(
             PLUGIN.into(),
             PluginValue::from_json(json!({(peer.to_string()):book()})),
         );
         state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 2);
-        state.navigate_workspace(Route::NewRun);
-        state.set_composer_text("Personal notes");
+        let own = heiko_ui_plugin::agents::inbox_draft_key(
+            heiko_ui_plugin::sample::CEO_AGENT,
+        );
+        state.set_plugin_input(own.clone(), "Other notes".to_owned(), false);
         state.select_owner(peer);
         let key = heiko_ui_plugin::agents::inbox_draft_key(agent);
         state.set_plugin_input(key.clone(), "Earlier note".to_owned(), false);
@@ -311,24 +327,25 @@ fn asking_an_agent_prepares_a_message_and_preserves_both_drafts() {
             assert_eq!(runner.state().route(), Route::Home);
             assert_eq!(runner.state().active_owner(), peer);
             let text = runner.state().plugin_input_draft(&key).unwrap();
-            assert!(text.starts_with(
-                "Earlier note\n\nPlease work on local issue is-1"
-            ));
+            assert!(
+                text.starts_with("Please work on local issue is-1"),
+                "{text:?}"
+            );
+            assert!(text.ends_with("Earlier note"), "{text:?}");
             assert_eq!(text.matches("is-1").count(), 1);
             assert!(!runner.state_mut().take_workspace_events().iter().any(
                 |event| matches!(
                     event,
                     WorkspaceEvent::Command(
-                        HostCommand::NewRun { .. }
-                            | HostCommand::Say { .. }
-                            | HostCommand::PluginAct { .. }
+                        HostCommand::Say { .. } | HostCommand::PluginAct { .. }
                     )
                 )
             ));
         }
-        runner.state_mut().navigate_workspace(Route::NewRun);
-        assert_eq!(runner.state().active_owner(), OwnerId::Personal);
-        assert_eq!(runner.state().composer_text(), "Personal notes");
+        assert_eq!(
+            runner.state().plugin_input_draft(&own),
+            Some("Other notes")
+        );
     }
 }
 
@@ -363,10 +380,15 @@ fn triage_uses_the_offer_drawn_even_if_the_destination_is_reused() {
     let [x, y, w, h] = button_by_label(&runner, "Close").unwrap().rect;
     let mut changed = book();
     changed["issues"][0]["triage"][1]["action"] = json!("archive");
-    let mut catalog = make_catalog(&[("personal", "heiko")]);
+    let mut catalog = make_catalog(&[(
+        "agent-0199b283-f06a-722b-8c75-476700ee1000",
+        "heiko",
+    )]);
     catalog.plugin_data.insert(
         PLUGIN.into(),
-        PluginValue::from_json(json!({"personal":changed})),
+        PluginValue::from_json(
+            json!({"agent-0199b283-f06a-722b-8c75-476700ee1000":changed}),
+        ),
     );
     runner
         .state_mut()
@@ -400,10 +422,15 @@ fn a_proposal_click_belongs_to_the_offer_drawn() {
             .rect;
         // Keep the same move id, column and button label. Only the action changes.
         before["moves"][0]["confirm"]["args"]["move"] = json!("new");
-        let mut catalog = make_catalog(&[("personal", "heiko")]);
+        let mut catalog = make_catalog(&[(
+            "agent-0199b283-f06a-722b-8c75-476700ee1000",
+            "heiko",
+        )]);
         catalog.plugin_data.insert(
             PLUGIN.into(),
-            PluginValue::from_json(json!({"personal":before})),
+            PluginValue::from_json(
+                json!({"agent-0199b283-f06a-722b-8c75-476700ee1000":before}),
+            ),
         );
         runner
             .state_mut()
@@ -595,12 +622,14 @@ fn issue_forms_are_private_even_for_identical_ids_and_late_replies() {
     use crate::common::{has_key, text_of};
     let peer = heiko_ui_plugin::agents::AgentId::allocate().scope();
     let mut state = state(DESKTOP.0);
-    let mut catalog =
-        make_catalog(&[("personal", "mine"), (&peer.to_string(), "peer")]);
+    let mut catalog = make_catalog(&[
+        ("agent-0199b283-f06a-722b-8c75-476700ee1000", "mine"),
+        (&peer.to_string(), "peer"),
+    ]);
     catalog.plugin_data.insert(
         PLUGIN.into(),
         PluginValue::from_json(
-            json!({"personal":book(),(peer.to_string()):book()}),
+            json!({"agent-0199b283-f06a-722b-8c75-476700ee1000":book(),(peer.to_string()):book()}),
         ),
     );
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 2);
@@ -620,7 +649,9 @@ fn issue_forms_are_private_even_for_identical_ids_and_late_replies() {
     fill(&mut runner, TITLE, "Peer draft");
     update(&mut runner, saved[0].1.unwrap(), None);
     assert_eq!(text_of(&runner, TITLE).as_deref(), Some("Peer draft"));
-    runner.state_mut().select_owner(OwnerId::Personal);
+    runner
+        .state_mut()
+        .select_owner(heiko_ui_plugin::sample::CEO);
     open(&mut runner, "is-1");
     assert!(!has_key(&runner, TITLE));
     runner.state_mut().select_owner(peer);

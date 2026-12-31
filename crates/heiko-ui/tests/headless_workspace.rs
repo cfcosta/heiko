@@ -9,7 +9,7 @@ use heiko_agent::{
     tool::RunId,
 };
 use heiko_crdt::{dot::ReplicaId, store::JoinSemilattice as _};
-use heiko_ui_plugin::{OwnerId, RepoId, points::SetupAt};
+use heiko_ui_plugin::{RepoId, points::SetupAt};
 use heiko_ui_state::{
     catalog::{Catalog, OwnerCatalog, Repo},
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState},
@@ -53,7 +53,7 @@ fn sample_catalog() -> Catalog {
     let mut catalog = Catalog {
         repos: vec![Repo::new("org/alpha"), Repo::new("org/beta")],
         owners: Some(OwnerCatalog::new([
-            (OwnerId::Personal, "Alpha"),
+            (heiko_ui_plugin::sample::CEO, "Alpha"),
             (
                 "agent-0199b283-f06a-722b-8c75-476700ee0004"
                     .parse()
@@ -79,7 +79,12 @@ impl NavigationModel {
     fn new() -> Self {
         let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([7; 16]));
         ws.apply(&HostUpdate::Catalog(Box::new(sample_catalog())), 1);
-        let r1 = test_run("r-1", "personal", "org/alpha", 1);
+        let r1 = test_run(
+            "r-1",
+            "agent-0199b283-f06a-722b-8c75-476700ee1000",
+            "org/alpha",
+            1,
+        );
         let r2 = test_run(
             "r-2",
             "agent-0199b283-f06a-722b-8c75-476700ee0004",
@@ -91,7 +96,6 @@ impl NavigationModel {
         let routes = vec![
             Route::Home,
             Route::board(),
-            Route::NewRun,
             Route::Conversations,
             Route::Models,
             Route::Plugins,
@@ -165,16 +169,16 @@ impl NavigationModel {
     #[rule(weight = 2)]
     fn select_owner(&mut self, tc: TestCase) {
         let id = if tc.draw(gs::booleans()) {
-            OwnerId::Personal
+            heiko_ui_plugin::sample::CEO
         } else {
             "agent-0199b283-f06a-722b-8c75-476700ee0004"
                 .parse()
                 .unwrap()
         };
         let screen_matches = match &self.route {
-            Route::NewRun => id == OwnerId::Personal,
             Route::Run(run_id) => {
-                (run_id.0.as_ref() == "r-1" && id == OwnerId::Personal)
+                (run_id.0.as_ref() == "r-1"
+                    && id == heiko_ui_plugin::sample::CEO)
                     || (run_id.0.as_ref() == "r-2"
                         && id.to_string()
                             == "agent-0199b283-f06a-722b-8c75-476700ee0004")
@@ -246,7 +250,7 @@ impl NavigationModel {
     fn navigation_and_seen_invariants_hold(&self, _tc: TestCase) {
         assert!(
             self.ws.route() != &Route::Home
-                || self.ws.owner != OwnerId::Personal,
+                || self.ws.owner != heiko_ui_plugin::OwnerId::Nobody,
             "only an agent has a home"
         );
         assert_eq!(self.ws.route(), &self.route);
@@ -458,14 +462,14 @@ fn onboarding_flow_respects_gates_and_disabled_steps(tc: TestCase) {
 // ============================================================================
 
 const DRAFT_KEYS: [&str; 3] = [
-    "draft.new.personal",
+    "draft.issue.nobody.iss-2",
     "draft.run.r-1",
-    "draft.issue.personal.iss-1",
+    "draft.issue.nobody.iss-1",
 ];
 
 fn draft_routes() -> [Route; 4] {
     [
-        Route::NewRun,
+        Route::issue("iss-2"),
         Route::Run(RunId("r-1".into())),
         Route::issue("iss-1"),
         Route::Models,
@@ -495,8 +499,8 @@ impl DraftConvergenceModel {
     fn new() -> Self {
         let mut a = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
         let mut b = HeadlessWorkspace::new(ReplicaId::from_bytes([2; 16]));
-        a.navigate(Route::NewRun);
-        b.navigate(Route::NewRun);
+        a.navigate(Route::issue("iss-2"));
+        b.navigate(Route::issue("iss-2"));
         Self {
             a,
             b,
@@ -723,8 +727,8 @@ fn two_replica_composer_drafts_converge_without_echo(tc: TestCase) {
 fn concurrent_composer_edits_merge_via_egwalker_and_never_echo() {
     let mut desktop = HeadlessWorkspace::new(ReplicaId::from_bytes([10; 16]));
     let mut phone = HeadlessWorkspace::new(ReplicaId::from_bytes([20; 16]));
-    desktop.navigate(Route::NewRun);
-    phone.navigate(Route::NewRun);
+    desktop.navigate(Route::issue("iss-2"));
+    phone.navigate(Route::issue("iss-2"));
 
     // Desktop seeds the shared draft epoch with "hello".
     let seed =
@@ -761,7 +765,7 @@ fn concurrent_composer_edits_merge_via_egwalker_and_never_echo() {
         desktop
             .synced
             .crdt
-            .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new.personal"),
+            .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.issue.nobody.iss-2"),
         Some(Some("well, hello world!"))
     );
     assert_eq!(
@@ -780,7 +784,7 @@ fn concurrent_composer_edits_merge_via_egwalker_and_never_echo() {
         desktop
             .synced
             .crdt
-            .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new.personal"),
+            .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.issue.nobody.iss-2"),
         Some(None)
     );
     assert_eq!(desktop.composer_changed(320), None);

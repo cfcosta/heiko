@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use heiko_agent::{agent::Agent, event::RunEvent};
 use heiko_testing::scripted::ScriptedModel;
-use heiko_ui_state::{models::ModelChoice, view::Item};
+use heiko_ui_state::view::Item;
 
 use crate::common::host::{
     WAIT,
@@ -242,9 +242,7 @@ fn a_message_stops_an_idle_compaction() {
             while llm.requests().len() < 3 {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
-            host.resume(&chat, "go on", &ModelChoice::default())
-                .await
-                .unwrap();
+            host.resume(&chat, "go on").await.unwrap();
         };
         tokio::join!(compacting, message).0
     });

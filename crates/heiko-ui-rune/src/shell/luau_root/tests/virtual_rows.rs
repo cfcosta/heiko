@@ -155,7 +155,7 @@ fn add_revision(state: &mut RuneShellState, number: usize) {
                 "coder",
                 "model",
             )
-            .in_owner(heiko_ui_plugin::OwnerId::Personal, "work"),
+            .in_owner(heiko_ui_plugin::sample::CEO, "work"),
         )),
         0,
     );

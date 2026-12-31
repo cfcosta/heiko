@@ -1,4 +1,4 @@
--- Public replaceable composer field across New run, existing run, and Inbox preview.
+-- Public replaceable composer field of a session.
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -18,17 +18,17 @@ local function count_composer_inputs(app)
 	return count
 end
 
-local function say_or_new_run(events)
+local function sent(events)
 	local out = {}
 	for _, ev in ipairs(events) do
-		if type(ev) == "table" and (ev.Say ~= nil or ev.NewRun ~= nil) then
+		if type(ev) == "table" and ev.Say ~= nil then
 			table.insert(out, ev)
 		end
 	end
 	return out
 end
 
-t.screen("client_composer_field mounts real editor across preview, run, and new run on desktop and phone", function(app)
+t.screen("client_composer_field mounts real editor on desktop and phone", function(app)
 	app:desktop()
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
@@ -41,14 +41,12 @@ t.screen("client_composer_field mounts real editor across preview, run, and new 
 	click_button(app, "Alpha question", 244)
 	app:assert_route('Run(RunId("run-a"))')
 
-	-- 1. Existing run mode: single composer-input, Unicode text, Send integrated in composer.
 	t.equal(count_composer_inputs(app), 1, "existing run mounts exactly one composer-input")
 	app:assert_visible("composer-submit")
 	app:click("composer-input")
 	app:type("héllo 並行")
 	t.equal(composer_text(app), "héllo 並行")
-	t.equal(#say_or_new_run(app:take_events()), 0, "typing in run must not auto-submit")
-	app:assert_visible("composer-model-picker")
+	t.equal(#sent(app:take_events()), 0, "typing in run must not auto-submit")
 	app:assert_visible("composer-slash-btn")
 	app:assert_visible("composer-submit")
 
@@ -60,29 +58,5 @@ t.screen("client_composer_field mounts real editor across preview, run, and new 
 	app:click("composer-input")
 	app:type("語")
 	t.equal(composer_text(app), "héllo 並行語")
-	t.equal(#say_or_new_run(app:take_events()), 0, "typing on phone must not auto-submit")
-
-	-- 3. New run mode: isolated draft namespace and clean layout.
-	app:desktop()
-	app:open("client-home")
-	click_button(app, "New run")
-	app:assert_route("NewRun")
-	t.equal(count_composer_inputs(app), 1, "new run mounts exactly one composer-input")
-	t.equal(composer_text(app), "", "new run has its own draft namespace")
-	app:click("composer-input")
-	app:type("Draft for α")
-	t.equal(composer_text(app), "Draft for α")
-	app:assert_visible("composer-submit")
-	app:assert_layout_clean()
-end)
-
-t.screen("client_composer_field opens directly on bundled client root without emitting run events on draft edits", function(app)
-	app:desktop()
-	app:open("new")
-	ui.assert_default_root(app, "NewRun")
-	t.equal(count_composer_inputs(app), 1, "new run mounts one composer-input")
-	app:click("composer-input")
-	app:type("Draft text")
-	t.equal(composer_text(app), "Draft text")
-	t.equal(#say_or_new_run(app:take_events()), 0)
+	t.equal(#sent(app:take_events()), 0, "typing on phone must not auto-submit")
 end)

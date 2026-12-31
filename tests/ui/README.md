@@ -40,7 +40,7 @@ The GitHub revocation test covers a synced grant without a local checkout.
 
 - `screen_<feature>.luau` owns its selectors, viewport cases, and regressions.
   Put shell navigation and search in `screen_navigation.luau` and
-  `screen_search.luau`. Keep new-run pickers and submit in
+  `screen_search.luau`. Keep the composer in
   `screen_composer.luau`, and transcript and run actions in `screen_chat.luau`.
 - `journeys.luau` runs scenarios that start from a fresh workspace and cross
   screen boundaries. Desktop and phone use the same scripted host.
@@ -131,8 +131,7 @@ end, { cases = 25 })
 
 Plugins can also mount their own `heiko.ui` trees directly via
 `app:render_tree(node)` and assert emitted click actions via
-`app:take_tree_actions()` (see `plugins/heiko-ask/tests/ui.luau`,
-`plugins/heiko-issues/tests/ui.luau`,
+`app:take_tree_actions()` (see `plugins/heiko-issues/tests/ui.luau`
 and `plugins/heiko-constitution/tests/ui.luau`).
 
 ## Stateful Rune workflows
@@ -146,15 +145,9 @@ before touching the UI to reject an inapplicable rule. The invariant runs
 at initialization and after every accepted step. The driver captures
 commands, so a rule can delay a reply while other actions run.
 
-[launch_workflow.luau](launch_workflow.luau) uses the same steps for two checks.
-
-- A breadth-first traversal replays the shortest path to each of six
-  modeled states, then tests every outgoing transition on desktop and
-  phone. The counts guard against accidentally losing a path. Several
-  states share a route, so the model also checks launch IDs and status.
-- Hegel explores longer histories, including repeated taps, resize, an
-  unrelated run with the same prompt, retries and late replies. Every
-  submission needs a new ID. A retry must reuse the complete payload.
+[slash_workflow.luau](slash_workflow.luau) is one: it writes, opens the
+command menu, resizes, changes session and sends in any order, and checks
+that each session keeps its own draft.
 
 Run the regular checks or stress just the generated machine from a checkout
 inside the dev shell. Use a matching binary because the test library is
@@ -163,8 +156,8 @@ compiled into the runner.
 ```sh
 cargo build --release -p heiko-plugin
 export HEIKO_PLUGINS_DIR="$PWD/plugins"
-target/release/heiko-plugin test tests/ui --filter 'launch workflow'
-target/release/heiko-plugin test tests/ui --filter 'preserves intent' --seed 42 --cases 50
+target/release/heiko-plugin test tests/ui --filter 'slash toolbar'
+target/release/heiko-plugin test tests/ui --filter 'preserves drafts' --seed 42 --cases 50
 ```
 
 For a failure, keep the filter and replace the seed and case options with
@@ -193,21 +186,14 @@ generated cases per machine. Its seed is the GitHub run ID. To repeat a
 night locally use the same revision, the runner built above and the logged
 seed in `target/release/heiko-plugin test tests/ui --filter workflow --cases 100 --timeout 600 --seed <run-id>`.
 
-[Personal drafts](personal_workflow.luau) tracks the draft while the user
-visits agents on desktop and phone. Only an explicit submit can start work.
-The request carries the text and has no agent identity.
-
 [fixture_workflow.luau](fixture_workflow.luau) assigns each registered demo
 fixture to a route family. Both viewports exercise search, cancellation and
 submission or the corresponding onboarding action. Add new fixtures to the
 family table. [fault_workflow.luau](fault_workflow.luau) injects unrelated
 and matching shipping failures and repeated repository fetch failures.
 
-[Run entry](run_entry_workflow.luau) checks that personal requests stay
-personal after visiting agent sessions through five entry paths.
 [Import](onboarding_workflow.luau) varies clone completion order, early
-exits and late replies. [Model retries](model_workflow.luau)
-check the original model and effort after a default change.
+exits and late replies.
 [Plugin workflows](plugin_workflow.luau) exercise agent configuration,
 failed creation, retry and delayed scheduling.
 [Conversations](client_conversations.luau) checks owner isolation,

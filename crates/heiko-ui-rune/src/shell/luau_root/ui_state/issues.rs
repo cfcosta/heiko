@@ -24,11 +24,7 @@ use heiko_ui_plugin::{
     client_surface::display_multiline_capped,
     points::{IssueBook, IssueHead, ProposedMove},
 };
-use heiko_ui_state::{
-    launch::LaunchState,
-    route::Route,
-    run_display::RunDisplay,
-};
+use heiko_ui_state::{route::Route, run_display::RunDisplay};
 use serde_json::{Map, Value};
 
 use super::{
@@ -51,19 +47,12 @@ pub(super) fn insert(
         insert_view(map, "issues_board", board);
         return editor;
     }
-    let (issue_id, owner, launch_state_raw) =
-        state.with_workspace(|workspace| {
-            let Route::Issue { issue } = workspace.route() else {
-                return None;
-            };
-            Some((
-                issue.clone(),
-                workspace.owner,
-                workspace
-                    .issue_launch(issue)
-                    .map(|launch| launch.state.clone()),
-            ))
-        })?;
+    let (issue_id, owner) = state.with_workspace(|workspace| {
+        let Route::Issue { issue } = workspace.route() else {
+            return None;
+        };
+        Some((issue.clone(), workspace.owner))
+    })?;
 
     let found = tracker(state, owner).and_then(|(plugin, book)| {
         let issue = book.issue(&issue_id)?.clone();
@@ -72,13 +61,7 @@ pub(super) fn insert(
     insert_view(
         map,
         "issue_detail",
-        capture_issue_detail(
-            state,
-            &issue_id,
-            owner,
-            launch_state_raw,
-            found.as_ref(),
-        ),
+        capture_issue_detail(state, &issue_id, owner, found.as_ref()),
     );
     let (plugin, book, issue) = found?;
     let editor = Editor::capture(state, plugin, &book);
@@ -231,19 +214,6 @@ fn capture_issues_board(
         .collect();
 
     let can_create_issue = book.save.is_some();
-    let pending_issue_launches: BTreeSet<String> = state.with_workspace(|ws| {
-        visible_issues
-            .iter()
-            .filter(|issue| {
-                matches!(
-                    ws.issue_launch(&issue.id).map(|launch| &launch.state),
-                    Some(LaunchState::Pending)
-                )
-            })
-            .map(|issue| issue.id.clone())
-            .collect()
-    });
-
     let issues: Vec<IssueCardView> = visible_issues
         .iter()
         .map(|issue| {
@@ -261,9 +231,7 @@ fn capture_issues_board(
                 .unwrap_or(issue.column.as_str());
             // A linked run takes precedence over a blocker on the card.
             // The detail view still lists every dependency.
-            let activity = if issue.can_start_change()
-                && !pending_issue_launches.contains(&issue.id)
-            {
+            let activity = if issue.can_start_change() {
                 Some(IssueActivity::Start)
             } else if let Some(run) =
                 issue.runs.iter().rev().find_map(|id| ws_runs.get(id))
@@ -327,7 +295,6 @@ fn capture_issue_detail(
     state: &RuneShellState,
     issue_id: &str,
     owner: OwnerId,
-    launch_state_raw: Option<LaunchState>,
     found: Option<&(&'static str, IssueBook, IssueHead)>,
 ) -> IssueDetailState {
     let found_issue = found.map(|(_, _, issue)| issue);
@@ -415,19 +382,8 @@ fn capture_issue_detail(
         })
         .unwrap_or_default();
 
-    let (launch_state, launch_error) = match launch_state_raw {
-        Some(LaunchState::Pending) => ("pending", None),
-        Some(LaunchState::Failed(error)) => {
-            ("failed", Some(display(&error, 240)))
-        }
-        None => ("idle", None),
-    };
-
     let is_found = found_issue.is_some();
-    let can_launch = launch_state != "pending"
-        && found_issue.is_some_and(|issue| {
-            owner == OwnerId::Personal || issue.can_start_change()
-        });
+    let can_ask = found_issue.is_some_and(IssueHead::can_start_change);
     let can_edit =
         is_found && found_book.is_some_and(|book| book.edit.is_some());
     IssueDetailState {
@@ -445,9 +401,7 @@ fn capture_issue_detail(
         waits_on,
         blocks,
         prs,
-        launch_state,
-        launch_error,
-        can_launch,
+        can_ask,
         can_edit,
     }
 }
@@ -537,8 +491,7 @@ mod tests {
         let detail = capture_issue_detail(
             &state,
             "is-1",
-            heiko_ui_plugin::OwnerId::Personal,
-            None,
+            heiko_ui_plugin::sample::CEO,
             Some(&("test-issues", book, issue)),
         );
         assert_eq!(detail.tags, ["reliability", "http"]);

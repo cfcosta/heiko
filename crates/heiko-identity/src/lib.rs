@@ -138,9 +138,6 @@ pub struct Delegation {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionOrigin {
-    Personal {
-        checkout: Option<RepoId>,
-    },
     Inbox {
         agent: AgentId,
     },
@@ -154,7 +151,6 @@ pub enum SessionOrigin {
 impl SessionOrigin {
     pub fn owner(&self) -> OwnerId {
         match self {
-            Self::Personal { .. } => OwnerId::Personal,
             Self::Inbox { agent } | Self::Checkout { agent, .. } => {
                 agent.scope()
             }
@@ -163,7 +159,6 @@ impl SessionOrigin {
 
     pub fn checkout(&self) -> Option<&RepoId> {
         match self {
-            Self::Personal { checkout } => checkout.as_ref(),
             Self::Checkout { checkout, .. } => Some(checkout),
             Self::Inbox { .. } => None,
         }
@@ -201,10 +196,9 @@ impl SessionOrigin {
     }
 }
 
-/// A local tracker, its files and preferences belong to the person
-/// or to one registered agent. Labels and checkout paths carry no
-/// authority. JSON keys, stored records and phone messages all use
-/// the same canonical spelling.
+/// Every session, tracker, file and preference belongs to one registered
+/// agent. Labels and checkout paths carry no authority. JSON keys, stored
+/// records and phone messages all use the same canonical spelling.
 #[derive(
     Debug,
     Clone,
@@ -214,30 +208,32 @@ impl SessionOrigin {
     PartialOrd,
     Ord,
     Hash,
+    Default,
     Serialize,
     Deserialize,
 )]
 #[serde(try_from = "String", into = "String")]
 pub enum OwnerId {
-    Personal,
+    /// No agent in particular, such as before an interface knows the team.
+    /// It owns nothing: no catalog lists it and no store opens for it.
+    #[default]
+    Nobody,
     Agent(AgentId),
 }
 
 impl OwnerId {
     pub fn agent(self) -> Option<AgentId> {
         match self {
-            Self::Personal => None,
+            Self::Nobody => None,
             Self::Agent(id) => Some(id),
         }
     }
-
-    pub const PERSONAL_LABEL: &'static str = "Personal";
 }
 
 impl std::fmt::Display for OwnerId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Personal => f.write_str("personal"),
+            Self::Nobody => f.write_str("nobody"),
             Self::Agent(id) => write!(f, "agent-{id}"),
         }
     }
@@ -248,7 +244,7 @@ impl std::str::FromStr for OwnerId {
 
     fn from_str(key: &str) -> Result<Self, Self::Err> {
         match key {
-            "personal" => Ok(Self::Personal),
+            "nobody" => Ok(Self::Nobody),
             _ => key
                 .strip_prefix("agent-")
                 .ok_or("invalid owner")?
@@ -366,6 +362,16 @@ impl NoticeId {
     pub fn request_id(self) -> RequestId {
         self.0.into()
     }
+}
+
+/// The agent that demos and tests work as.
+pub mod sample {
+    use super::{AgentId, OwnerId};
+
+    pub const CEO_AGENT: AgentId = AgentId(uuid::Uuid::from_u128(
+        0x0199b283_f06a_722b_8c75_476700ee1000,
+    ));
+    pub const CEO: OwnerId = OwnerId::Agent(CEO_AGENT);
 }
 
 impl AgentId {
@@ -562,7 +568,7 @@ mod identity_tests {
     #[test]
     fn every_transport_uses_the_same_owner_key() {
         let agent = AgentId::allocate().scope();
-        for owner in [OwnerId::Personal, agent] {
+        for owner in [OwnerId::Nobody, agent] {
             let key = owner.to_string();
             assert_eq!(key.parse::<OwnerId>(), Ok(owner));
             assert_eq!(
@@ -579,7 +585,8 @@ mod identity_tests {
             "../other",
             "triage",
             "agent-triage",
-            "personal/..",
+            "personal",
+            "nobody/..",
         ] {
             assert!(invalid.parse::<OwnerId>().is_err());
             assert!(

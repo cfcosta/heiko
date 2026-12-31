@@ -58,9 +58,9 @@ local function activity_cell(item: Card, layout: "card" | "list"): heiko.Piece?
 	end
 
 	local start = kit.button(
-		if item.target.owner == "personal" then "Start a run" else "Ask agent",
-		kit.dispatch({ kind = "issues_board_start_run", target = item.target }),
-		"issue-start-run-" .. item.target.id,
+		"Ask agent",
+		kit.dispatch({ kind = "issues_board_ask_agent", target = item.target }),
+		"issue-ask-agent-" .. item.target.id,
 		"secondary"
 	)
 	return if layout == "card" then ui.style(ui.row({ start }), { justify = "end", align = "center" }) else start

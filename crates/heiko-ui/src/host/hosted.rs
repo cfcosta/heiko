@@ -345,18 +345,11 @@ impl Host {
     pub(super) fn conversation_choice(
         &self,
         owner: OwnerId,
-        run: Option<&RunId>,
     ) -> anyhow::Result<ModelChoice> {
-        let OwnerId::Agent(id) = owner else {
-            return Ok(run.map_or_else(
-                || self.default_choice(),
-                |run| self.choice_of(run),
-            ));
-        };
         let settings = self
             .agent_directory()
-            .and_then(|directory| directory.settings(id))
-            .ok_or_else(|| anyhow::anyhow!("No registered agent {id}"))?;
+            .and_then(|directory| directory.settings(owner.agent()?))
+            .ok_or_else(|| anyhow::anyhow!("No registered agent {owner}"))?;
         Ok(ModelChoice::new(
             settings.model_in(&self.plugin_model().models()),
             Effort::Exact(settings.effort),
@@ -381,7 +374,7 @@ impl Host {
         self.host_cx().plugin_dir(plugin)
     }
 
-    /// Combine the personal checkout's launchers in registration order.
+    /// Combine the checkout's launchers in registration order.
     pub(super) async fn launcher_of(
         &self,
         repo: &Listed,
@@ -569,17 +562,12 @@ impl Registered {
     /// Keep the same identity and work scope on a turn and its compaction.
     /// Enabled plugins supply the guidance for their own capabilities.
     fn instructions(&self) -> String {
-        use heiko_ui_plugin::agents::SessionOwner;
-
-        let identity = match &self.owner {
-            SessionOwner::Personal => "You are heiko.".to_owned(),
-            SessionOwner::Agent { name, purpose, .. } => format!(
-                "Your name is {}. Your purpose is {}. Your workspace, inbox \
-                 and local issues persist across work sessions.",
-                name.as_str(),
-                purpose.as_str(),
-            ),
-        };
+        let identity = format!(
+            "Your name is {}. Your purpose is {}. Your workspace, inbox \
+             and local issues persist across work sessions.",
+            self.owner.name.as_str(),
+            self.owner.purpose.as_str(),
+        );
         let mut parts = vec![identity.as_str()];
         if self.owner.is_inbox() {
             parts.push("This is your Inbox. Ordinary file edits are private to this session.");
@@ -591,9 +579,7 @@ impl Registered {
                     .filter_map(|(hosted, _)| hosted.checkout_instructions()),
             );
         } else {
-            if self.owner.actor().is_some() {
-                parts.push("This is a direct chat.");
-            }
+            parts.push("This is a direct chat.");
             parts.push("Ordinary file edits are private to this session.");
         }
         parts.push(

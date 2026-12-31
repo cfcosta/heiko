@@ -229,27 +229,22 @@ fn an_answer_reaches_the_agent_as_an_event_in_a_turn_of_its_own() {
 }
 
 #[test]
-fn only_an_agents_runs_have_its_tools() {
+fn an_agent_has_its_tools_in_its_chat_and_its_changes() {
     let f = Fixture::new();
-    let run_in = |named: bool| {
+    let run_in = |change: bool| {
         let services = Services::default().offer(
             heiko_ui_plugin::services::names::AGENTS,
             Arc::new(f.agents.downgrade())
                 as Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
         );
-        let owner = if named {
-            f.agents.identity("triage").unwrap().into()
-        } else {
-            heiko_ui_plugin::agents::SessionOwner::Personal
-        };
         RunCtx {
-            checkout: (!named).then(|| RepoCtx {
+            checkout: change.then(|| RepoCtx {
                 id: heiko_ui_plugin::RepoId("repo".into()),
                 name: "triage".into(),
                 checkout: f.home.path().join("agents/triage"),
                 dir: f.home.path().join("dir"),
             }),
-            owner,
+            owner: f.agents.identity("triage").unwrap().into(),
             model: "gpt-6-luna".into(),
             tier: Some(heiko_ui_plugin::provider::ModelTier::Fast),
             effort: None,
@@ -268,11 +263,11 @@ fn only_an_agents_runs_have_its_tools() {
         },
     );
     block_on_io(registry.load_built_in());
-    let tools = |named: bool| -> Vec<String> {
+    let tools = |change: bool| -> Vec<String> {
         let mut names: Vec<String> =
             block_on_io(heiko_luau_plugins::LuauPluginsHost.agent_plugins(
                 &registry,
-                &run_in(named),
+                &run_in(change),
                 &heiko_luau_plugins::LuauSettings::default(),
             ))
             .unwrap()
@@ -283,48 +278,36 @@ fn only_an_agents_runs_have_its_tools() {
         names.sort();
         names
     };
-    let agent_tools = tools(true);
-    let repo_tools = tools(false);
-    for tools in [&agent_tools, &repo_tools] {
-        assert_eq!(
-            tools.iter().filter(|name| *name == "ask").count(),
-            1,
-            "{tools:?}"
-        );
-    }
-    for scoped in ["agent_report", "agent_change_status", "agent_review_change"]
-    {
-        assert!(
-            !repo_tools.iter().any(|name| name == scoped),
-            "ordinary repo run must not expose scoped tool {scoped}"
-        );
-    }
-    for agent_only in [
-        "notify",
-        "pending_asks",
-        "agent_send",
-        "schedule",
-        "scheduled",
-        "unschedule",
-        "app_list",
-        "app_read",
-        "app_publish",
-        "app_press",
-        "app_revert",
-        "app_guide",
-    ] {
-        assert_eq!(
-            agent_tools
-                .iter()
-                .filter(|name| *name == agent_only)
-                .count(),
-            1,
-            "missing or duplicate {agent_only}: {agent_tools:?}"
-        );
-        assert!(
-            !repo_tools.iter().any(|name| name == agent_only),
-            "ordinary repo run must not expose agent-only tool `{agent_only}`"
-        );
+    for tools in [tools(false), tools(true)] {
+        for scoped in
+            ["agent_report", "agent_change_status", "agent_review_change"]
+        {
+            assert!(
+                !tools.iter().any(|name| name == scoped),
+                "{scoped} belongs to the change it is about"
+            );
+        }
+        for tool in [
+            "ask",
+            "notify",
+            "pending_asks",
+            "agent_send",
+            "schedule",
+            "scheduled",
+            "unschedule",
+            "app_list",
+            "app_read",
+            "app_publish",
+            "app_press",
+            "app_revert",
+            "app_guide",
+        ] {
+            assert_eq!(
+                tools.iter().filter(|name| *name == tool).count(),
+                1,
+                "missing or duplicate {tool}: {tools:?}"
+            );
+        }
     }
 }
 

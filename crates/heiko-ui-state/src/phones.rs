@@ -99,9 +99,6 @@ impl HostCommand {
             Self::Say { run, text, .. } => {
                 (format!("Message {}", quoted(text)), Some(run.clone()))
             }
-            Self::NewRun { prompt, .. } => {
-                (format!("New run {}", quoted(prompt)), None)
-            }
             Self::CloseRun { run, .. } => on("Close the run", run),
             Self::Cancel { run } => on("Stop the run", run),
             Self::ResumeCutOff { run } => on("Resume the run", run),
@@ -163,7 +160,7 @@ impl HostCommand {
                 (format!("{action} {permission}"), None)
             }
             Self::CloneRepo { name, .. } => (format!("Clone {name}"), None),
-            Self::SetDefaultModel { .. } => ("Composer model".into(), None),
+            Self::SetDefaultModel { .. } => ("Default model".into(), None),
             Self::SetInference { target, .. } => (
                 match target.plugin() {
                     None => "App background model".to_owned(),

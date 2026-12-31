@@ -51,12 +51,12 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 		{ id = fixtures.scope("beta"), name = "other-owner" },
 	}))
 	app:host_update({
-		Run = make_run("run-alpha", "personal", {
+		Run = make_run("run-alpha", "agent-0199b283-f06a-722b-8c75-476700ee1000", {
 			make_output("run-alpha", "reports/summary.md", "Summary report", "Alpha note", 200, 2, nil),
 		}),
 	})
 	app:host_update({
-		Run = make_run("run-beta", "personal", {
+		Run = make_run("run-beta", "agent-0199b283-f06a-722b-8c75-476700ee1000", {
 			make_output(
 				"run-beta",
 				"reports/summary.md",
@@ -89,7 +89,7 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 		{ id = fixtures.scope("beta"), name = "other-owner" },
 	}))
 	app:host_update({
-		Run = make_run("run-beta", "personal", {
+		Run = make_run("run-beta", "agent-0199b283-f06a-722b-8c75-476700ee1000", {
 			make_output(
 				"run-beta",
 				"reports/summary.md",
@@ -133,7 +133,7 @@ t.screen("client_outputs_read: stale click after owner switch or revoked access 
 		{ id = fixtures.scope("beta"), name = "other-owner" },
 	}))
 	app:host_update({
-		Run = make_run("run-alpha", "personal", {
+		Run = make_run("run-alpha", "agent-0199b283-f06a-722b-8c75-476700ee1000", {
 			make_output("run-alpha", "reports/summary.md", "Summary report", nil, 200, 1, HOST_PATH_CANARY .. "/summary.md"),
 		}),
 	})
@@ -145,13 +145,15 @@ t.screen("client_outputs_read: stale click after owner switch or revoked access 
 	app:take_events()
 	require_client_root(app)
 
-	-- The current owner disappeared from the catalog. Keep other outputs private.
+	-- The agent whose page this is left the catalog: its page closes, and
+	-- another agent's outputs never take its place.
 	app:host_update(make_catalog({
 		{ id = fixtures.scope("beta"), name = "other-owner" },
 	}))
 	app:take_events()
-	t.equal(has_text(app, "Outputs are unavailable for this workspace.", 244), true, "denied state shown")
-	t.equal(#find_open_buttons(app, 244), 0, "no Open run button offered when access is denied")
+	app:assert_route("Home")
+	t.equal(app:active_owner(), fixtures.scope("beta"))
+	t.equal(has_text(app, "Summary report", 244), false, "the departed agent's output is gone")
 	t.equal(has_text(app, "Foreign output", 244), false, "foreign owner output never shown")
 	app:assert_layout_clean()
 	ui.quiet(app)
@@ -168,7 +170,7 @@ t.screen("client_outputs_read: a run cannot publish another owner's output", fun
 	}))
 	app:host_update({ Run = make_run("foreign", peer, empty) })
 	app:host_update({
-		Run = make_run("mine", "personal", {
+		Run = make_run("mine", "agent-0199b283-f06a-722b-8c75-476700ee1000", {
 			make_output("foreign", "private.md", "Mismatched session", nil, 100, 1, nil),
 			make_output("mine", "public.md", "Valid handover", nil, 200, 1, nil),
 		}),

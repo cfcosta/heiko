@@ -11,7 +11,7 @@ local empty = json.decode("[]")
 
 local function seed_owners()
 	return {
-		{ id = "personal", name = "Home" },
+		{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "Home" },
 		{
 			id = fixtures.scope("alpha"),
 			name = "alpha",

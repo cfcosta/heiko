@@ -45,7 +45,7 @@ end
 local function publish(app, agents)
 	app:host_update(fixtures.catalog({
 		owners = fixtures.owners({
-			{ id = "personal", name = "Home" },
+			{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "Home" },
 		}),
 		plugin_data = {
 			["heiko-agents"] = { agents = agents },
@@ -78,6 +78,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen("client_agents_notices " .. mode .. " binds repository access to the requested checkout and agent", function(app)
 		app[mode](app)
 		app:open("client-home")
+		app:open("agents")
 		local reason = "Allow local changes to fix login?"
 		local function request(name, repo, listing)
 			return agent_entry(name, { {

@@ -25,7 +25,7 @@ t.screen("desktop sidebar navigates cleanly across every core route", function(a
 	app:open("issues")
 
 	local cases = {
-		{ label = "New run", route = "NewRun" },
+		{ label = "Message your agent", route = "Home" },
 		{ label = "Repositories", route = "Repositories" },
 		{ label = "Issues", prefix = "Issues" },
 		{ label = "Plugins", route = "Plugins" },
@@ -89,7 +89,7 @@ t.screen("desktop sidebar switches workspaces without a workspace dialog", funct
 	local peer = app:active_owner()
 	app:assert_layout_clean()
 	t.equal(rail_button(app, "Add owner"), nil)
-	click_rail_button(app, "Personal")
+	click_rail_button(app, "ceo")
 	t.equal(peer ~= nil and app:active_owner() ~= peer, true, "the active tracker changed")
 	app:assert_layout_clean()
 end)
@@ -124,9 +124,9 @@ t.screen("phone navigation uses drawer, bottom tabs, and back button", function(
 	t.equal(app:route(), "Active", "Active tab returns to Active")
 	app:assert_layout_clean()
 
-	-- Phone top-bar `+` ("New run") opens NewRun.
-	ui.click_button(app, "New run")
-	t.equal(app:route(), "NewRun", "phone + button opens NewRun")
+	-- The pencil in the phone's top bar opens the agent's chat.
+	ui.click_button(app, "Message your agent")
+	t.equal(app:route(), "Home", "the pencil opens the agent's chat")
 	app:assert_layout_clean()
 end)
 
@@ -160,12 +160,12 @@ t.screen("independent sidebar runs open their own conversations", function(app)
 		models = {
 			{ id = "gpt-6.2-sol", name = "GPT-6.2 Sol", provider = "ChatGPT", context = 272000 },
 		},
-		owners = fixtures.owners({ { id = "personal", name = "Personal" } }),
+		owners = fixtures.owners({ { id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "ceo" } }),
 		repos = { { id = "repo-1", name = "demo-repo" } },
 	})
 	app:seed_run({
 		id = "run-orig",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		checkout = "repo-1",
 		title = "Review input",
 		model = "gpt-6.2-sol",
@@ -173,7 +173,7 @@ t.screen("independent sidebar runs open their own conversations", function(app)
 	})
 	app:seed_run({
 		id = "run-issue",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		checkout = "repo-1",
 		title = "Test local issue creation",
 		model = "gpt-6.2-sol",
@@ -406,7 +406,7 @@ t.screen("client_phone_lists opens the exact More destinations and updates owner
 		t.equal(app:route(), 'Plugin { plugin: "heiko-luau-plugins", page: "luau-plugins", params: {"entry": "heiko-memory", "owner": "' .. workspace .. '", "page": "notes"} }')
 	end
 	if app:root().platform == "desktop" then
-		open_memory("personal")
+		open_memory("agent-0199b283-f06a-722b-8c75-476700ee1000")
 		press_phone_nav(app, "Back")
 	end
 	app:open("client-phone-lists-other-owner")

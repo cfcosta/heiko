@@ -65,7 +65,7 @@ end
 
 local function seed_owners()
 	return {
-		{ id = "personal", name = "Home" },
+		{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "Home" },
 		{
 			id = fixtures.scope("triage-bot-alpha"),
 			name = "triage-bot-alpha",
@@ -189,7 +189,7 @@ t.screen("client_agents_overview renders empty state and omits removed agent wit
 	app:desktop()
 	app:open("client-home")
 	app:open("agents")
-	publish(app, { { id = "personal", name = "Home" } }, empty)
+	publish(app, { { id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "Home" } }, empty)
 	app:take_events()
 
 	require_client_root(app)

@@ -180,8 +180,6 @@ struct StartAnswer {
     #[serde(default)]
     fail: Option<String>,
     #[serde(default)]
-    assignment: Option<Value>,
-    #[serde(default)]
     input: Option<String>,
     #[serde(default)]
     context: Option<Vec<Value>>,
@@ -690,15 +688,6 @@ impl Plugin for LuauPlugins {
             if let Some(why) = answer.fail {
                 let name = &active.loaded.declaration.name;
                 return Err(PluginError::Message(format!("{name}: {why}")));
-            }
-            if active.loaded.declaration.name == crate::names::ISSUES
-                && let Some(link) = &self.0.issue_link
-                && let Some(assignment) = answer.assignment.as_ref()
-            {
-                let issue = serde_json::from_value(assignment.clone())
-                    .map_err(|error| PluginError::Message(error.to_string()))?;
-                link.attach(issue)
-                    .map_err(|error| PluginError::Message(error.to_owned()))?;
             }
             apply_start(plan, answer, &mut replaced);
         }

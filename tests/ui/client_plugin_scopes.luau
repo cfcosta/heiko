@@ -16,7 +16,7 @@ local function publish(app)
 		owners = fixtures.owners({
 			{ id = fixtures.scope("alpha"), name = "Acme" },
 			{ id = fixtures.scope("beta"), name = "Acme API" },
-			{ id = "personal", name = "Plugins" },
+			{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "Plugins" },
 		}),
 		plugin_data = {
 			["heiko-luau-plugins"] = {

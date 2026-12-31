@@ -64,7 +64,7 @@ impl Plugin {
             settings: json!({}),
             state: json!({}),
             site: crate::turn(
-                heiko_ui_plugin::OwnerId::Personal,
+                heiko_ui_plugin::sample::CEO,
                 run,
                 heiko_luau_plugins::runtime::Data {
                     store: Some(store.clone()),
@@ -104,12 +104,14 @@ pub fn plain(value: &Value) -> Value {
 }
 
 /// What a store keeps of issues: each issue by id, the ids retired,
-/// and the moves that wait for the person, by issue.
+/// the moves that wait for the person, by issue, and how many moves were
+/// ever asked for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Kept {
     pub issues: BTreeMap<String, Value>,
     pub retired: Vec<String>,
     pub moves: BTreeMap<String, Value>,
+    pub asked: i64,
 }
 
 /// What `store` keeps of issues.
@@ -126,5 +128,10 @@ pub async fn kept(store: &heiko_luau_plugins::store::Kv) -> Kept {
         issues: under("issue/"),
         retired: under("retired/").into_keys().collect(),
         moves: under("move/"),
+        asked: all
+            .iter()
+            .find(|(key, _)| *key == "moves")
+            .and_then(|(_, value)| plain(value).as_f64())
+            .unwrap_or_default() as i64,
     }
 }

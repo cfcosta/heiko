@@ -25,7 +25,6 @@ pub(super) enum Tracking {
         owner: OwnerId,
         issue: IssueId,
     },
-    Open(heiko_ui_plugin::IssueLink),
     Linked,
 }
 
@@ -73,31 +72,6 @@ impl PluginRun for Tracking {
                     );
                     return;
                 }
-            }
-            Self::Open(link)
-                if matches!(
-                    event,
-                    RunEvent::ToolEnd { .. }
-                        | RunEvent::TurnEnd { .. }
-                        | RunEvent::RunEnd { .. }
-                ) =>
-            {
-                let Some(issue) = link.assignment() else {
-                    return;
-                };
-                // A failed projection stays pending until the next boundary.
-                let record =
-                    serde_json::json!(heiko_ui_plugin::HostEntry::Assigned {
-                        issue: issue.to_owned()
-                    });
-                if let Err(error) = ctx.record(&record).await {
-                    eprintln!(
-                        "{}'s issue was not recorded: {error}",
-                        ctx.run.0
-                    );
-                    return;
-                }
-                ctx.report(record);
             }
             _ => return,
         }
@@ -154,13 +128,7 @@ impl Host {
                 },
                 None => Tracking::Linked,
             },
-            None if run.owner.is_inbox() => Tracking::Linked,
-            None => {
-                let link = heiko_ui_plugin::IssueLink::default();
-                run.services = std::mem::take(&mut run.services)
-                    .offer(names::ISSUE_LINK, link.clone());
-                Tracking::Open(link)
-            }
+            None => Tracking::Linked,
         }
     }
 
@@ -237,7 +205,7 @@ impl Host {
             return Ok(Opened::Existing(run));
         }
         let assignment = assignment.ready()?;
-        let model = self.conversation_choice(owner, None)?;
+        let model = self.conversation_choice(owner)?;
         let (opening, work) = entering::Reserved::from_inbox(
             self,
             self.identity(agent)?,

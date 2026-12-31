@@ -40,6 +40,7 @@ use crate::common::{
     self,
     forge::{FakeForge, bare_branch, bare_has, make_bare},
     host::{
+        StartWork as _,
         disable_memory_after_run,
         finish_run,
         host_config,
@@ -906,8 +907,7 @@ fn merge_reserves_the_session_until_the_forge_replies() {
         }
     });
     host.block_on(entered.notified());
-    let resume =
-        host.block_on(host.resume(&run, "race", &ModelChoice::default()));
+    let resume = host.block_on(host.resume(&run, "race"));
     release.notify_one();
     host.block_on(task).unwrap().unwrap();
     assert!(resume.unwrap_err().to_string().contains("still going"));
@@ -1263,8 +1263,7 @@ fn manual_review_tracks_vcs_new_without_pushing() {
             "code": "tools.vcs_describe({message='Add two'})\nreturn tools.vcs_new({})"
         })))
         .turn(|t| t.text("Ready for review."));
-    host.block_on(host.resume(&run, "add two", &ModelChoice::default()))
-        .unwrap();
+    host.block_on(host.resume(&run, "add two")).unwrap();
     wait_until_done(&host, &run);
     let head = host.block_on(host.revision(&run)).unwrap().unwrap();
     assert_ne!(head, pull.revision);
@@ -1304,8 +1303,7 @@ fn a_finish_commit_updates_the_displayed_revision_and_stays_local() {
         .turn(|t| t.text("wrote without explicit commit"))
         .turn(|t| t.text("leaving pending for finish"))
         .turn(|t| t.text("chore: commit pending file"));
-    host.block_on(host.resume(&run, "write pending", &ModelChoice::default()))
-        .unwrap();
+    host.block_on(host.resume(&run, "write pending")).unwrap();
     wait_until_done(&host, &run);
 
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -1387,12 +1385,7 @@ fn issue_48_empty_github_remote_without_base_branch_refused_before_push() {
         .block_on(host.clone_from_forge("cfcosta/empty"))
         .unwrap();
     let run = host
-        .block_on(host.start_personal(
-            "init work",
-            &ModelChoice::default(),
-            Some(repo.id.clone()),
-            None,
-        ))
+        .block_on(host.start("init work", &ModelChoice::default(), &repo.name))
         .unwrap();
     finish_run(&host, &mut events, &run.id);
 
@@ -1710,21 +1703,22 @@ fn restart_delivers_a_saved_bookmark_once_after_a_crash_before_tracker_update()
         .block_on(m.host().issue_head_of(&run))
         .unwrap()
         .unwrap();
+    let view = |m: &PrShippingMachine| {
+        let history = m.host().block_on(m.host().history()).unwrap();
+        history.into_iter().find(|view| view.id == run).unwrap()
+    };
+    let owner = view(&m).owner;
     let moves = |host: &Host| {
         let mut state = heiko_ui_rune::RuneShellState::new(1440.);
         state.apply_host_update(
             &HostUpdate::Catalog(Box::new(host.block_on(host.catalog()))),
             0,
         );
-        heiko_ui_rune::plugins::contributions_by(
-            &state,
-            ISSUES,
-            &heiko_ui_plugin::OwnerId::Personal,
-        )
-        .into_iter()
-        .flat_map(|(_, book)| book.moves)
-        .filter(|mv| mv.issue == issue.id && mv.to == "done")
-        .collect::<Vec<_>>()
+        heiko_ui_rune::plugins::contributions_by(&state, ISSUES, &owner)
+            .into_iter()
+            .flat_map(|(_, book)| book.moves)
+            .filter(|mv| mv.issue == issue.id && mv.to == "done")
+            .collect::<Vec<_>>()
     };
     let ChangeReview::Local(local) = m.prepare(&run) else {
         panic!("expected a local review")

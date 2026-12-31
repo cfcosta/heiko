@@ -15,9 +15,8 @@ use heiko_ui_plugin::agents::{
 use super::*;
 
 /// Only a change can open an agent checkout. An Inbox always runs in its
-/// own directory, and a personal request cannot supply an agent identity.
+/// own directory.
 pub(super) enum Target {
-    Personal(Option<Listed>),
     Inbox {
         profile: Identity,
         via: Option<Hop>,
@@ -45,20 +44,6 @@ pub(super) struct Reserved<I> {
     target: Target,
     session: NewSession,
     assignment: I,
-}
-
-impl Reserved<Option<issues::OpeningIssue>> {
-    pub(super) fn personal(
-        repo: Option<Listed>,
-        assignment: Option<super::issues::OpeningIssue>,
-    ) -> Self {
-        let checkout = repo.as_ref().map(|listed| listed.id.clone());
-        Self {
-            session: NewSession::owned(SessionOrigin::Personal { checkout }),
-            target: Target::Personal(repo),
-            assignment,
-        }
-    }
 }
 
 impl Reserved<issues::OpeningIssue> {
@@ -107,15 +92,14 @@ impl Host {
         &self,
         prompt: Prompt,
         choice: &ModelChoice,
-        opening: Reserved<impl Into<Option<issues::OpeningIssue>>>,
+        opening: Reserved<issues::OpeningIssue>,
     ) -> anyhow::Result<RunView> {
         let Reserved {
             target,
             session,
             assignment,
         } = opening;
-        let assignment = assignment.into();
-        let issue = assignment.as_ref().map(|claim| claim.snapshot.id.clone());
+        let issue = Some(assignment.snapshot.id.clone());
         uploads::keep_uploads(&self.uploads_dir(), &prompt.images).await;
         let choice = &self.models().fit(choice.clone());
         let built = self
@@ -143,13 +127,10 @@ impl Host {
             );
         }
         let mut view = built.view(id, &prompt);
-        if let Some(issue) = assignment {
-            view.title = issue.title();
-            if let Err(error) =
-                self.store.set_title(&view.id.0, &view.title).await
-            {
-                eprintln!("Cannot save issue title for {}: {error}", view.id.0);
-            }
+        view.title = assignment.title();
+        if let Err(error) = self.store.set_title(&view.id.0, &view.title).await
+        {
+            eprintln!("Cannot save issue title for {}: {error}", view.id.0);
         }
         Ok(view)
     }
@@ -192,45 +173,28 @@ pub(super) struct Resources {
 }
 
 impl Target {
-    fn principal(&self) -> Option<(&Identity, AgentSession)> {
-        let actor = |profile: &Identity, via| Actor {
+    pub(super) fn owner(&self) -> SessionOwner {
+        let (profile, via) = match self {
+            Self::Inbox { profile, via, .. }
+            | Self::Change { profile, via, .. } => (profile, *via),
+        };
+        let actor = Actor {
             id: profile.id,
             via,
         };
-        match self {
-            Self::Personal(_) => None,
-            Self::Inbox { profile, via, .. } => {
-                Some((profile, AgentSession::Inbox(actor(profile, *via))))
-            }
+        let session = match self {
+            Self::Inbox { .. } => AgentSession::Inbox(actor),
             Self::Change {
-                profile,
-                via,
-                admission,
+                admission: Admission::Starting { .. },
                 ..
-            } => {
-                let actor = actor(profile, *via);
-                let session = match admission {
-                    Admission::Starting { .. } => AgentSession::Assigned(actor),
-                    Admission::Resuming => AgentSession::Work(actor),
-                };
-                Some((profile, session))
-            }
-        }
-    }
-
-    pub(super) fn owner(&self) -> SessionOwner {
-        let Some((profile, session)) = self.principal() else {
-            return SessionOwner::Personal;
+            } => AgentSession::Assigned(actor),
+            Self::Change { .. } => AgentSession::Work(actor),
         };
-        SessionOwner::Agent {
+        SessionOwner {
             session,
             name: profile.name.clone(),
             purpose: profile.purpose.clone(),
         }
-    }
-
-    fn actor(&self) -> Option<Actor> {
-        self.principal().map(|(_, session)| session.actor())
     }
 
     /// Only an autonomous launch depends on the issuing Inbox and grant.
@@ -312,12 +276,11 @@ impl Target {
         else {
             return None;
         };
-        Some((self.actor()?, *request))
+        Some((self.owner().actor(), *request))
     }
 
     pub(super) fn checkout(&self) -> Option<&Listed> {
         match self {
-            Self::Personal(repo) => repo.as_ref(),
             Self::Change { repo, .. } => Some(repo),
             Self::Inbox { .. } => None,
         }
@@ -328,7 +291,7 @@ impl Target {
         plan: SessionPlan,
     ) -> heiko_ui_plugin::HostEntry {
         use heiko_ui_plugin::HostEntry;
-        let via = self.actor().and_then(|actor| actor.via);
+        let via = self.owner().actor().via;
         match self.delivery() {
             Some((_, request)) => HostEntry::Delivered { request, plan, via },
             _ => match via {
@@ -339,16 +302,12 @@ impl Target {
     }
 
     fn services(&self, host: &Host) -> anyhow::Result<Services> {
-        let services = Services::default();
-        let Some(actor) = self.actor() else {
-            return Ok(services);
-        };
-        let id = actor.id;
+        let id = self.owner().actor().id;
         let access = host
             .agent_control()?
             .server_access(id)
             .ok_or_else(|| anyhow::anyhow!("Unknown agent {id}"))?;
-        Ok(services.offer(names::AGENT_SERVERS, access))
+        Ok(Services::default().offer(names::AGENT_SERVERS, access))
     }
 
     pub(super) async fn open(
@@ -470,8 +429,12 @@ mod tests {
             );
 
             grant(false);
-            let direct =
-                Target::Personal(Some(host.checkout_by_id(&repo.id).unwrap()));
+            let direct = Target::Change {
+                profile: profile.clone(),
+                via: None,
+                repo: host.checkout_by_id(&repo.id).unwrap(),
+                admission: Admission::Resuming,
+            };
             direct.admitted(&host, || ()).unwrap();
         });
     }

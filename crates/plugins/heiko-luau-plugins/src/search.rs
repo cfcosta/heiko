@@ -1315,7 +1315,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let scopes = [
             Scope::App,
-            Scope::Owner(heiko_ui_plugin::OwnerId::Personal),
+            Scope::Owner(heiko_ui_plugin::sample::CEO),
             Scope::Owner(heiko_ui_plugin::agents::AgentId::allocate().scope()),
         ];
         {

@@ -85,7 +85,7 @@ struct View {
 }
 fn test_origin(owner: OwnerId, checkout: Option<RepoId>) -> SessionOrigin {
     match (owner, checkout) {
-        (OwnerId::Personal, checkout) => SessionOrigin::Personal { checkout },
+        (OwnerId::Nobody, _) => unreachable!("nobody owns no session"),
         (OwnerId::Agent(agent), None) => SessionOrigin::Inbox { agent },
         (OwnerId::Agent(agent), Some(checkout)) => SessionOrigin::Checkout {
             agent,
@@ -100,7 +100,7 @@ fn test_origin(owner: OwnerId, checkout: Option<RepoId>) -> SessionOrigin {
 
 fn owners() -> [OwnerId; 3] {
     [
-        OwnerId::Personal,
+        heiko_identity::sample::CEO,
         "agent-0199b283-f06a-722b-8c75-476700ee0000"
             .parse()
             .unwrap(),
@@ -1202,7 +1202,7 @@ fn a_write_stamped_at_the_time_asked_from_counts() {
     block_on_io(async {
         let clock = Arc::new(AtomicU64::new(0));
         let store = clocked(&clock).await;
-        let [personal, ours, peer] = owners();
+        let [mine, ours, peer] = owners();
         for (run, origin) in [
             ("main", test_origin(ours, Some(RepoId("lib".into())))),
             ("chat", test_origin(ours, None)),
@@ -1213,7 +1213,12 @@ fn a_write_stamped_at_the_time_asked_from_counts() {
                 },
             ),
             ("other", test_origin(peer, Some(RepoId("lib".into())))),
-            ("me", SessionOrigin::Personal { checkout: None }),
+            (
+                "me",
+                SessionOrigin::Inbox {
+                    agent: heiko_identity::sample::CEO_AGENT,
+                },
+            ),
         ] {
             store.create_run(&new_run(run)).await.unwrap();
 
@@ -1258,7 +1263,7 @@ fn a_write_stamped_at_the_time_asked_from_counts() {
             );
         }
         assert_eq!(store.tokens_since(peer, "1970").await.unwrap(), 8000);
-        assert_eq!(store.tokens_since(personal, "1970").await.unwrap(), 600);
+        assert_eq!(store.tokens_since(mine, "1970").await.unwrap(), 600);
     });
 }
 
@@ -1269,9 +1274,10 @@ fn session_ownership_commits_once_with_the_first_input() {
         let store = heiko_store_sqlite::open(dir.db_path()).await.unwrap();
         let run = "reserved";
         store.create_run(&new_run(run)).await.unwrap();
-        let origin = SessionOrigin::Personal {
-            checkout: Some(RepoId("docs".into())),
-        };
+        let origin = test_origin(
+            heiko_identity::sample::CEO,
+            Some(RepoId("docs".into())),
+        );
         let setup = |body: &str| Entry::Plugin {
             plugin: "setup".into(),
             body: body.into(),
@@ -1342,7 +1348,9 @@ fn session_ownership_commits_once_with_the_first_input() {
             store.launched(request).await.unwrap().as_ref(),
             Some(&after)
         );
-        let chat = SessionOrigin::Personal { checkout: None };
+        let chat = SessionOrigin::Inbox {
+            agent: heiko_identity::sample::CEO_AGENT,
+        };
         let retry = Append::Open {
             request: heiko_store::RequestId::fresh(),
             run,
@@ -1434,7 +1442,12 @@ fn a_run_row_the_store_never_writes_is_refused() {
             .unwrap();
         for (origin, completion) in [
             (Some(r#"{"kind":"chat"}"#), None),
-            (Some(r#"{"kind":"personal","grant":"x"}"#), None),
+            (
+                Some(
+                    r#"{"kind":"agent-0199b283-f06a-722b-8c75-476700ee1000","grant":"x"}"#,
+                ),
+                None,
+            ),
             (None, Some("{}")),
         ] {
             sqlx::query(
@@ -1517,7 +1530,9 @@ fn runs_stamped_at_once_list_by_id() {
     block_on_io(async {
         let clock = Arc::new(AtomicU64::new(0));
         let store = clocked(&clock).await;
-        let origin = SessionOrigin::Personal { checkout: None };
+        let origin = SessionOrigin::Inbox {
+            agent: heiko_identity::sample::CEO_AGENT,
+        };
         for run in ["c", "a", "b"] {
             store.create_run(&new_run(run)).await.unwrap();
             store

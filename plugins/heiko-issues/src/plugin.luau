@@ -72,7 +72,7 @@ local function atomic(f)
 end
 
 -- What a run is told of the issues, as it starts.
-local PROMPT = [[Persistent owner issues use the issue_* tools: call issue_show (no id) to check this run's issue, and propose status moves with issue_propose (the user confirms moves).]]
+local PROMPT = [[Persistent owner issues use the issue_* tools: call issue_show (no id) to check this run's issue, and move it with issue_propose. Moving an issue to done completes immediately; other moves wait for the user to confirm.]]
 
 -- One line of an issue, for the model.
 local function brief(all, issue)
@@ -542,7 +542,7 @@ local tools = {
 	},
 	issue_propose = {
 		kind = "change",
-		description = "Proposes a move of an issue to another column; nothing moves until the person confirms it. in_review: the work is ready for review / pull requests. done: with the reason, which is kept with it (an epic once its children are done). blocked: the reason is what it waits on, an issue's id or what outside heiko. With no id, the issue this run works on. One move waits an issue: a new one takes its place.",
+		description = "Moves an issue to Done at once, or proposes a move to another column, which waits until the person confirms it. done: with the reason, which is kept with it (an epic once its children are done). in_review: the work is ready for review / pull requests. blocked: the reason is what it waits on, an issue's id or what outside heiko. With no id, the issue this run works on. One move waits an issue: a new one takes its place.",
 		parameters = object({
 			id = ID,
 			to = { type = "string", enum = { "in_review", "done", "blocked" } },
@@ -585,9 +585,7 @@ local tools = {
 			if move == nil then
 				return { issue = brief(all, issue), line = why }
 			end
-			local is_agent = env.run.inbox == true
-				or (env.owner ~= nil and type(env.owner.id) == "string" and string.sub(env.owner.id, 1, 6) == "agent-")
-			if to == "done" and is_agent then
+			if to == "done" then
 				local closed = issues.confirm(store, heiko.now(env), move.id) or issue
 				store.bump()
 				fold(model, env, closed, "moved to Done")
@@ -832,12 +830,9 @@ return heiko.plugin({
 		-- The same words every turn, so the prompt's prefix stays cached:
 		-- whether the run has an issue yet changes as it works. The run
 		-- reads its issue from issue_show, with no id.
-		local start = heiko.start({ instructions = if env.run.inbox
+		return heiko.start({ instructions = if env.run.inbox
 			then "Keep local work in your tracker. Use issue_show with an explicit issue id in the Inbox. Moving an issue to done completes immediately; other moves wait for confirmation."
 			else PROMPT })
-		-- Recover an attachment committed just before a host interruption.
-		start.assignment = issues.of_run(heiko.store, env.run.id)
-		return start
 	end,
 	-- What another run or the person changed shows in the band by the
 	-- next turn.

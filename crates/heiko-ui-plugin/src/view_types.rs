@@ -168,8 +168,8 @@ impl OwnerInfo {
     }
 }
 
-/// Every connected host has exactly one personal workspace. Agent names may
-/// change, but only their stable IDs address their data.
+/// The agents of a connected host. Their names may change, but only their
+/// stable IDs address their data.
 #[derive(
     Debug,
     Clone,
@@ -181,8 +181,6 @@ impl OwnerInfo {
 )]
 pub struct OwnerCatalog {
     #[n(0)]
-    pub personal: OwnerInfo,
-    #[n(1)]
     pub agents: BTreeMap<AgentId, OwnerInfo>,
 }
 
@@ -190,65 +188,34 @@ impl OwnerCatalog {
     pub fn new<S: Into<String>>(
         names: impl IntoIterator<Item = (OwnerId, S)>,
     ) -> Self {
-        let mut personal = OwnerInfo::new(OwnerId::PERSONAL_LABEL);
-        let mut agents = BTreeMap::new();
-        for (id, name) in names {
-            match id {
-                OwnerId::Personal => personal.name = name.into(),
-                OwnerId::Agent(agent) => {
-                    agents.insert(agent, OwnerInfo::new(name));
-                }
-            }
-        }
-        Self { personal, agents }
+        let agents = names
+            .into_iter()
+            .filter_map(|(id, name)| Some((id.agent()?, OwnerInfo::new(name))))
+            .collect();
+        Self { agents }
     }
 
     pub fn get(&self, id: OwnerId) -> Option<&OwnerInfo> {
-        match id {
-            OwnerId::Personal => Some(&self.personal),
-            OwnerId::Agent(agent) => self.agents.get(&agent),
-        }
+        self.agents.get(&id.agent()?)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (OwnerId, &OwnerInfo)> {
-        std::iter::once((OwnerId::Personal, &self.personal))
-            .chain(self.agents.iter().map(|(id, info)| (id.scope(), info)))
+        self.agents.iter().map(|(id, info)| (id.scope(), info))
     }
 
     pub fn iter_mut(
         &mut self,
     ) -> impl Iterator<Item = (OwnerId, &mut OwnerInfo)> {
-        std::iter::once((OwnerId::Personal, &mut self.personal))
-            .chain(self.agents.iter_mut().map(|(id, info)| (id.scope(), info)))
+        self.agents.iter_mut().map(|(id, info)| (id.scope(), info))
     }
 
-    /// The default workspace owner: the lead agent (`ceo` if present,
-    /// otherwise the first registered agent), falling back to `Personal`
-    /// only when no agents exist on the host.
-    /// The default owner for a workspace: prefers the provisioned `ceo` lead
-    /// agent, falling back to `OwnerId::Personal` when no `ceo` lead exists
-    /// (e.g., legacy or synthetic test catalogs).
+    /// Whom an interface opens on: `ceo`, or the first agent hired.
     pub fn default_owner(&self) -> OwnerId {
-        self.agents
-            .iter()
+        self.iter()
             .find(|(_, info)| info.name.eq_ignore_ascii_case("ceo"))
-            .map(|(id, _)| id.scope())
-            .unwrap_or(OwnerId::Personal)
-    }
-
-    /// Owners displayed in the Team navigation rail. When a `ceo` lead agent
-    /// is present, it replaces the redundant `Personal` entry; otherwise
-    /// `Personal` remains listed.
-    pub fn team_owners(&self) -> impl Iterator<Item = (OwnerId, &OwnerInfo)> {
-        let has_ceo = self
-            .agents
-            .iter()
-            .any(|(_, info)| info.name.eq_ignore_ascii_case("ceo"));
-        let show_personal = !has_ceo;
-        show_personal
-            .then_some((OwnerId::Personal, &self.personal))
-            .into_iter()
-            .chain(self.agents.iter().map(|(id, info)| (id.scope(), info)))
+            .or_else(|| self.iter().next())
+            .map(|(id, _)| id)
+            .unwrap_or_default()
     }
 }
 
@@ -270,75 +237,49 @@ mod owner_tests {
     use super::*;
 
     #[test]
-    fn one_personal_workspace_and_one_record_per_agent_survive_both_transports()
-    {
+    fn one_record_per_agent_survives_both_transports() {
         let agent = AgentId::allocate();
         let mut owners = OwnerCatalog::new([
+            (OwnerId::Nobody, "nobody"),
             (agent.scope(), "triage"),
             (agent.scope(), "review"),
         ]);
-        Arc::make_mut(&mut owners.personal.data)
+        let data = &mut owners.agents.get_mut(&agent).unwrap().data;
+        Arc::make_mut(data)
             .0
             .insert("tracker".into(), serde_json::json!({"title":"private"}));
-        assert!(Arc::ptr_eq(
-            &owners.personal.data,
-            &owners.clone().personal.data
-        ));
         let json = serde_json::to_value(&owners).unwrap();
         let wire = minicbor::to_vec(&owners).unwrap();
         for decoded in [
             serde_json::from_value::<OwnerCatalog>(json.clone()).unwrap(),
             minicbor::decode(&wire).unwrap(),
         ] {
-            assert!(
-                decoded
-                    .iter()
-                    .map(|(id, _)| id)
-                    .eq([OwnerId::Personal, agent.scope()])
-            );
-            let peer = decoded.get(agent.scope()).unwrap();
-            assert_eq!(peer.name, "review");
-            assert!(peer.data.0.is_empty());
-            assert_eq!(
-                decoded.get(OwnerId::Personal).unwrap().data.0["tracker"]["title"],
-                "private"
-            );
+            assert!(decoded.iter().map(|(id, _)| id).eq([agent.scope()]));
+            assert!(decoded.get(OwnerId::Nobody).is_none());
+            let info = decoded.get(agent.scope()).unwrap();
+            assert_eq!(info.name, "review");
+            assert_eq!(info.data.0["tracker"]["title"], "private");
         }
 
-        let mut missing = json.clone();
-        missing.as_object_mut().unwrap().remove("personal");
-        assert!(serde_json::from_value::<OwnerCatalog>(missing).is_err());
         let mut invalid = json;
-        invalid["agents"]["personal"] = invalid["personal"].clone();
+        invalid["agents"]["nobody"] =
+            invalid["agents"][agent.to_string()].clone();
         assert!(serde_json::from_value::<OwnerCatalog>(invalid).is_err());
     }
 
     #[test]
-    fn default_owner_and_team_rail_prefer_ceo_and_hide_personal_when_agents_exist()
-     {
-        let empty = OwnerCatalog::new([(OwnerId::Personal, "Personal")]);
-        assert_eq!(empty.default_owner(), OwnerId::Personal);
-        assert!(
-            empty
-                .team_owners()
-                .map(|(id, _)| id)
-                .eq([OwnerId::Personal])
+    fn an_interface_opens_on_the_ceo_or_the_first_agent() {
+        let none = OwnerCatalog::new([] as [(OwnerId, &str); 0]);
+        assert_eq!(none.default_owner(), OwnerId::Nobody);
+        let first = AgentId::allocate();
+        let second = AgentId::allocate();
+        let mut team =
+            vec![(second.scope(), "ops"), (first.scope(), "billing")];
+        assert_eq!(
+            OwnerCatalog::new(team.clone()).default_owner(),
+            first.scope()
         );
-
-        let billing = AgentId::allocate();
-        let ceo = AgentId::allocate();
-        let team = OwnerCatalog::new([
-            (OwnerId::Personal, "Personal"),
-            (billing.scope(), "billing"),
-            (ceo.scope(), "ceo"),
-        ]);
-        assert_eq!(team.default_owner(), ceo.scope());
-        assert!(
-            team.team_owners().all(|(id, _)| id != OwnerId::Personal),
-            "Personal must not appear in Team rail when agents exist"
-        );
-        assert_eq!(team.team_owners().count(), 2);
-        // Persisted Personal data remains readable via get().
-        assert!(team.get(OwnerId::Personal).is_some());
+        team[0].1 = "CEO";
+        assert_eq!(OwnerCatalog::new(team).default_owner(), second.scope());
     }
 }

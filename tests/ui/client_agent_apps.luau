@@ -804,7 +804,7 @@ for _, mode in { "desktop", "phone" } do
 end
 
 for _, mode in { "desktop", "phone" } do
-	t.screen("client_agent_apps " .. mode .. " shows agent home instead of empty Personal Inbox", function(app)
+	t.screen("client_agent_apps " .. mode .. " shows agent home with nothing built yet", function(app)
 		app:desktop()
 		app:open("client-home")
 		publish(app, nil, nil, "milo-chat")
@@ -817,12 +817,10 @@ for _, mode in { "desktop", "phone" } do
 		ui.assert_default_root(app)
 		app:assert_layout_clean()
 
-		-- Agent home replaces "All caught up" and "+ New run" with agent identity, empty apps card, and actions.
+		-- The agent, its empty apps card and what you can ask for.
 		app:assert_text("Milo")
 		app:assert_text("Manage sales")
 		app:assert_text("No apps yet")
-		ui.assert_not_text(app, "All caught up")
-		ui.assert_not_text(app, "Runs waiting for your input and completed updates appear here.")
 		if mode == "desktop" then
 			-- Desktop chat rail is open, so quick suggestions prefill the chat composer.
 			ui.click_button(app, "Build an app")

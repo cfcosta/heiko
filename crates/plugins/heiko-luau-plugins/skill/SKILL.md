@@ -520,11 +520,10 @@ so far, to count steps without reading it.
   `handoff` takes `to`, a sender-owned `key` and a `brief` containing
   a title and optional description and acceptance criteria. Use
   `receipt({ key = ... })` to read its delivery status.
-  Declare `audience = "agent"` to load tools and hooks only for named
-  agents, or `audience = "interactive"` for personal sessions. The
-  default is `"all"`. A tool can narrow that audience further. For
-  example, a shared plugin can put `audience = "agent"` on one tool
-  that needs a named workspace. `env.owner.name` holds the current display name.
+  The default `audience` is `"all"`, every session of every agent. A
+  tool can narrow it: `audience = "inbox"` gives one only to the agent's
+  chat, `"assigned"` only to a change. `env.owner.name` holds the agent's
+  current display name.
 - `heiko.cmd.ask` and `heiko.cmd.answer`: typed Elm commands for tool forms
   and action answers.
 - `heiko.cmd.interface(action, args)`: typed Elm command asking the UI to
@@ -739,8 +738,7 @@ await. What it returns goes in these places:
 - `composer_answer`: `{ placeholder, action, args? }`, while the run
   goes on and waits on the person's own words: the composer stays, says
   `placeholder`, and what the person sends from it goes to the plugin's
-  `action` with `args` and `text`, not to the run (heiko-ask's own
-  answer). Only one plugin's counts, the first by name.
+  `action` with `args` and `text`, not to the run. Only one plugin's counts, the first by name.
 - `row`: `{ line, count?, tone?, icon?, phone_line?, waits? }`, the
   run's line under its title in the sidebar; `tone` is `"good"`,
   `"warn"` or `"bad"`, `icon` one of the interface's icons, and
@@ -1153,8 +1151,8 @@ local t = heiko.test
 t.case("what it checks", function()
   local run = t.run {
     now = "2026-10-09T10:00:00Z",  -- an ISO date: a Friday
-    id = "r1", owner = "personal",  -- session ID and workspace ID
-    owner_name = "Personal",       -- defaults to the workspace ID
+    id = "r1", owner = "milo",      -- session ID and the agent's key
+    owner_name = "Milo",           -- defaults to the key
     checkout = { id = "r", name = "heiko" }, -- omit for a conversation without a checkout
     settings = { ... },            -- else the defaults
     state = { ... },               -- the model, else {}
@@ -1358,8 +1356,8 @@ end)
   `model` (each turn a part or a list: `{ text }`, `{ thinking }`,
   `{ tool, args }`, `{ usage = { input, output } }`,
   `{ error = { code, message } }`, `{ stop = "length" }`), `name` (the
-  model's ID), `settings`, `agent` (a named agent identity, omitted for
-  a personal session), `files` (text,
+  model's ID), `settings`, `agent` (the agent it runs as, else one
+  of the test's own), `files` (text,
   `t.bytes(base64)` or `t.png(w, h)`), `tools` (fake tools: a name to a
   string, a failure `{ error = "reason" }`, or a list of replies
   in order). The last reply repeats. In either reply, `{path}` substitutes

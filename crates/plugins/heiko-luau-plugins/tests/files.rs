@@ -239,14 +239,14 @@ fn a_blob_is_saved_beside_never_over_a_file() {
 
 #[test]
 fn blobs_are_isolated_by_package_and_owner() {
-    use heiko_ui_plugin::{OwnerId, agents::AgentId};
+    use heiko_ui_plugin::agents::AgentId;
     let root = Path::new("/blobs");
     let agent = AgentId::allocate().scope();
     let path = blobs_dir(root, "my notes", agent).unwrap();
     assert_eq!(path, root.join("my notes").join(agent.to_string()));
     assert_ne!(
         path,
-        blobs_dir(root, "my notes", OwnerId::Personal).unwrap()
+        blobs_dir(root, "my notes", heiko_ui_plugin::sample::CEO).unwrap()
     );
     assert_ne!(path, blobs_dir(root, "other", agent).unwrap());
     for invalid in [".app", "../other", "/tmp", "a/b"] {

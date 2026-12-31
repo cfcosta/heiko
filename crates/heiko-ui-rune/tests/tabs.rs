@@ -1,6 +1,6 @@
 //! The open apps and runs as tabs (ADR 0093), in the real window.
 
-use heiko_ui_plugin::{OwnerId, agents::NAME};
+use heiko_ui_plugin::agents::NAME;
 use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
     route::Route,
@@ -38,7 +38,10 @@ fn app(id: &str) -> Value {
 }
 
 fn catalog(apps: &[&str]) -> HostUpdate {
-    let mut catalog = make_catalog(&[("personal", "heiko"), (SALES, "sales")]);
+    let mut catalog = make_catalog(&[
+        ("agent-0199b283-f06a-722b-8c75-476700ee1000", "heiko"),
+        (SALES, "sales"),
+    ]);
     let apps: Vec<_> = apps.iter().map(|id| app(id)).collect();
     catalog.plugin_data.insert(
         NAME.into(),
@@ -64,12 +67,12 @@ fn runner(size: (f32, f32), runs: usize) -> RuneScreenRunner {
         let run = make_run(
             &format!("run-{n}"),
             &title,
-            "personal",
+            "agent-0199b283-f06a-722b-8c75-476700ee1000",
             RunStatus::Running,
         );
         state.apply_host_update(&HostUpdate::Run(Box::new(run)), 2);
     }
-    state.select_owner(OwnerId::Personal);
+    state.select_owner(heiko_ui_plugin::sample::CEO);
     state.navigate_workspace(Route::Active);
     state.take_workspace_events();
     install_default_root(&mut state);
@@ -134,7 +137,7 @@ fn an_agents_app_opens_from_any_workspace_in_a_tab_that_can_close() {
     let run = tabs(&runner)[0].key.clone().unwrap();
     runner.click(&run).unwrap();
     assert_eq!(route(&runner), Route::run_id("run-0"));
-    assert_eq!(runner.state().active_owner(), OwnerId::Personal);
+    assert_eq!(runner.state().active_owner(), heiko_ui_plugin::sample::CEO);
     assert_eq!(saved_tabs(&mut runner), 0);
 
     click_label(&mut runner, "Close A run with a long title 0");

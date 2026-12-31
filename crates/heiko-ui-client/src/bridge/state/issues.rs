@@ -91,10 +91,8 @@ pub struct IssueDetailState {
     pub waits_on: Vec<IssueDepLink>,
     pub blocks: Vec<IssueDepLink>,
     pub prs: Vec<IssuePrLink>,
-    pub launch_state: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub launch_error: Option<String>,
-    pub can_launch: bool,
+    /// Whether the agent can be asked to work on it.
+    pub can_ask: bool,
     pub can_edit: bool,
 }
 

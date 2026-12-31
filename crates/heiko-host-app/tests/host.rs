@@ -30,6 +30,7 @@ use crate::common::{
     forge::FakeForge,
     host::{
         REPO,
+        StartWork as _,
         WAIT,
         checkout_of,
         checkout_with_readme,
@@ -43,8 +44,10 @@ use crate::common::{
         host_over,
         host_with_store,
         jj_repo,
+        open_change,
         own_dir,
         runtime,
+        tester,
         top_level,
         until_end,
         wait_until_done,
@@ -76,12 +79,8 @@ fn sessions_share_neither_their_conversations_nor_their_edits() {
         .unwrap();
     finish_run(&host, &mut events, &first.id);
 
-    host.block_on(host.resume(
-        &first.id,
-        "hello first",
-        &ModelChoice::default(),
-    ))
-    .unwrap();
+    host.block_on(host.resume(&first.id, "hello first"))
+        .unwrap();
     finish_run(&host, &mut events, &first.id);
     let second = host
         .block_on(host.start("two", &ModelChoice::default(), REPO))
@@ -122,7 +121,6 @@ fn written_titles_come_back_in_history() {
             REPO,
         ))
         .unwrap();
-    assert_eq!(view.title, "Say hello");
     finish_run(&host, &mut events, &view.id);
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -136,8 +134,8 @@ fn written_titles_come_back_in_history() {
     assert_eq!(history[0].title, "Greet everyone");
 }
 
-/// A run read back from history shows the plan it showed live: its
-/// model, effort, access and workspace, and the workspace's line.
+/// A run read back from history shows the plan it ran with: its model,
+/// effort, access and workspace, and the workspace's line.
 #[test]
 fn a_stored_run_shows_the_plan_it_ran_with() {
     let llm = ScriptedModel::new().turn(|t| t.text("done"));
@@ -148,17 +146,20 @@ fn a_stored_run_shows_the_plan_it_ran_with() {
     finish_run(&host, &mut events, &live.id);
     let history = host.block_on(host.history()).unwrap();
     let stored = history.iter().find(|view| view.id == live.id).unwrap();
-    assert_eq!(stored.plan, live.plan);
+    let field = |name| {
+        let field = stored.plan.iter().find(|field| field.name == name);
+        field.unwrap_or_else(|| panic!("no {name}")).value.clone()
+    };
+    assert_eq!(field("model"), host.choice_of(&live.id).model);
+    for name in ["reasoning", "access", "workspace"] {
+        assert!(!field(name).is_empty(), "{name}");
+    }
     assert!(
         stored
-            .plan
+            .plugins
             .iter()
-            .any(|field| field.name == "workspace" && !field.value.is_empty())
+            .any(|status| status.name == "workspace")
     );
-    let workspace = |view: &heiko_ui_state::view::RunView| {
-        view.plugins.iter().any(|status| status.name == "workspace")
-    };
-    assert_eq!(workspace(stored), workspace(&live));
 }
 
 #[test]
@@ -167,14 +168,17 @@ fn an_empty_chat_remembers_the_plan_of_its_latest_accepted_message() {
         .turn(|t| t.text("one"))
         .turn(|t| t.text("two"));
     let (host, mut events) = host(llm);
-    let chat = host.block_on(host.new_conversation(REPO)).unwrap();
+    let agent = host
+        .block_on(tester(&host, &ModelChoice::default()))
+        .unwrap();
+    let chat = host.block_on(open_change(&host, agent, REPO)).unwrap();
     for effort in [
-        Effort::Auto,
+        Effort::Exact(heiko_ai::responses::request::ReasoningEffort::Low),
         Effort::Exact(heiko_ai::responses::request::ReasoningEffort::High),
     ] {
         let choice = ModelChoice::new("gpt-5.5", effort);
-        host.block_on(host.resume(&chat.id, "continue", &choice))
-            .unwrap();
+        host.block_on(tester(&host, &choice)).unwrap();
+        host.block_on(host.resume(&chat.id, "continue")).unwrap();
         finish_run(&host, &mut events, &chat.id);
         let stored = host
             .block_on(host.history())
@@ -225,12 +229,19 @@ fn images_go_to_the_model_and_come_back_by_reference() {
         .turn(|t| t.text("And a wider one."));
     let (host, mut events) = host(llm.clone());
     let (first, second) = (png(3), png(5));
-    let mut view = host
+    let run = host
         .block_on(host.start(
             Prompt::new("what is this?").images(vec![first.clone()]),
             &ModelChoice::default(),
             REPO,
         ))
+        .unwrap();
+    finish_run(&host, &mut events, &run.id);
+    let view = host
+        .block_on(host.history())
+        .unwrap()
+        .into_iter()
+        .find(|view| view.id == run.id)
         .unwrap();
     let picture = Picture::of(&first);
     assert_eq!(
@@ -240,11 +251,6 @@ fn images_go_to_the_model_and_come_back_by_reference() {
             Item::Pictures(vec![picture.clone()]),
         ]
     );
-    for event in until_end(&mut events) {
-        view.apply(&event);
-    }
-    wait_until_done(&host, &view.id);
-    // The reply streamed into the run's view.
     assert_eq!(view.status, RunStatus::Finished(StopReason::Stop));
     assert_eq!(view.last_text(), Some("A red square."));
     let sent = serde_json::to_string(&llm.requests()[0].transcript).unwrap();
@@ -264,7 +270,6 @@ fn images_go_to_the_model_and_come_back_by_reference() {
     host.block_on(host.resume(
         &view.id,
         Prompt::new("and this?").images(vec![second.clone()]),
-        &ModelChoice::default(),
     ))
     .unwrap();
     finish_run(&host, &mut events, &view.id);
@@ -342,7 +347,6 @@ fn a_steered_message_goes_with_its_images() {
             text: "this one".into(),
             images: vec![shot.clone()],
             request,
-            model: ModelChoice::default(),
             class_a: None,
         }));
     let pictures = host.block_on(async {
@@ -446,8 +450,7 @@ fn an_unread_background_result_cannot_silence_a_person() {
         details: serde_json::json!({"exit": 0}),
     };
     host.block_on(host.record_call_end(&run, &end)).unwrap();
-    host.block_on(host.resume(&run, words, &ModelChoice::default()))
-        .unwrap();
+    host.block_on(host.resume(&run, words)).unwrap();
     finish_run(&host, &mut events, &run);
 
     let history = host.block_on(host.history()).unwrap();
@@ -474,12 +477,10 @@ fn heiko_s_message_is_heiko_s_in_a_stored_run() {
     let main = top_level(&host, "hello");
     finish_run(&host, &mut events, &main);
     let report = "Two chats landed on main.";
-    host.block_on(host.resume_by_heiko(&main, report, &ModelChoice::default()))
-        .unwrap();
+    host.block_on(host.resume_by_heiko(&main, report)).unwrap();
     finish_run(&host, &mut events, &main);
     // The person's words, even the same ones, stay theirs.
-    host.block_on(host.resume(&main, report, &ModelChoice::default()))
-        .unwrap();
+    host.block_on(host.resume(&main, report)).unwrap();
     finish_run(&host, &mut events, &main);
 
     let history = host.block_on(host.history()).unwrap();
@@ -509,11 +510,10 @@ fn two_resumes_of_an_idle_chat_start_one_turn() {
     let main = top_level(&host, "hello");
     finish_run(&host, &mut events, &main);
 
-    let choice = ModelChoice::default();
     let (person, heiko) = host.block_on(async {
         tokio::join!(
-            host.resume(&main, "from the person", &choice),
-            host.resume_by_heiko(&main, "from heiko", &choice),
+            host.resume(&main, "from the person"),
+            host.resume_by_heiko(&main, "from heiko"),
         )
     });
     assert!(
@@ -523,33 +523,6 @@ fn two_resumes_of_an_idle_chat_start_one_turn() {
     assert!(host.is_running(&main));
     finish_run(&host, &mut events, &main);
     assert_eq!(llm.requests().len(), 2, "one turn after the first");
-}
-
-#[test]
-fn a_personal_chat_continues_without_a_repository() {
-    let llm = ScriptedModel::new()
-        .turn(|t| t.text("hi"))
-        .turn(|t| t.text("again"));
-    let (host, mut events) = host(llm.clone());
-    let owner = heiko_ui_plugin::OwnerId::Personal;
-    let view = host
-        .block_on(host.start_personal(
-            "hello",
-            &ModelChoice::default(),
-            None,
-            None,
-        ))
-        .unwrap();
-    finish_run(&host, &mut events, &view.id);
-    host.block_on(host.resume(&view.id, "and more", &ModelChoice::default()))
-        .unwrap();
-    finish_run(&host, &mut events, &view.id);
-    llm.assert_exhausted();
-    let history = host.block_on(host.history()).unwrap();
-    let stored = history.iter().find(|run| run.id == view.id).unwrap();
-    assert_eq!(stored.owner, owner);
-    assert!(stored.checkout.is_none());
-    assert!(stored.items.contains(&Item::User("and more".into())));
 }
 
 #[test]
@@ -572,7 +545,6 @@ fn runs_come_back_under_their_repository() {
         .block_on(host.start("in the other", &ModelChoice::default(), "other"))
         .unwrap();
     assert_eq!(home_of(&host, &there), "other");
-    assert_eq!(here.owner, heiko_ui_plugin::OwnerId::Personal);
     assert_eq!(here.owner, there.owner);
     assert_ne!(here.checkout, there.checkout);
     finish_run(&host, &mut events, &there.id);
@@ -1068,8 +1040,8 @@ fn a_finished_run_goes_on_in_its_workspace() {
 
     // The same session continues on another model.
     let other = ModelChoice::new("gpt-6-sol", Effort::Auto);
-    host.block_on(host.resume(&chat.id, "now b.txt", &other))
-        .unwrap();
+    host.block_on(tester(&host, &other)).unwrap();
+    host.block_on(host.resume(&chat.id, "now b.txt")).unwrap();
     let turns: Vec<u32> = until_end(&mut events)
         .into_iter()
         .filter_map(|event| match event {
@@ -1126,7 +1098,9 @@ fn an_effort_the_model_does_not_take_runs_at_auto() {
         .unwrap();
     finish_run(&host, &mut events, &run.id);
     assert_eq!(llm.requests()[0].settings.reasoning, None);
-    let reasoning = run.plan.iter().find(|field| field.name == "reasoning");
+    let history = host.block_on(host.history()).unwrap();
+    let stored = history.iter().find(|view| view.id == run.id).unwrap();
+    let reasoning = stored.plan.iter().find(|field| field.name == "reasoning");
     assert_eq!(reasoning.unwrap().value, "auto");
 }
 
@@ -1179,12 +1153,16 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
         .turn(|t| t.text("changed"));
     let (host, mut events) =
         common::host::host_in_dir(repos.path(), llm, checkout);
+    let owner = host
+        .block_on(tester(&host, &ModelChoice::default()))
+        .unwrap()
+        .scope();
     // What memory keeps of the workspace, and its notes page as text.
     let kept = |host: &Host| {
         let catalog = host.block_on(host.catalog());
         catalog
-            .owner(heiko_ui_plugin::OwnerId::Personal)
-            .expect("the personal tracker is available")
+            .owner(owner)
+            .expect("the agent's memory is available")
             .data
             .0
             .get(heiko_luau_plugins::names::MEMORY)
@@ -1192,7 +1170,6 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
             .unwrap_or_default()
     };
     let page = |host: &Host, note_id: Option<&str>| {
-        let owner = heiko_ui_plugin::OwnerId::Personal;
         let mut params = std::collections::BTreeMap::new();
         if let Some(id) = note_id {
             params.insert("note".to_owned(), id.to_owned());
@@ -1340,11 +1317,9 @@ fn a_run_reads_the_repository_s_agents_file() {
         .block_on(host.start("change the rules", &ModelChoice::default(), REPO))
         .unwrap();
     finish_run(&host, &mut events, &chat.id);
-    host.block_on(host.resume(&chat.id, "and now?", &ModelChoice::default()))
-        .unwrap();
+    host.block_on(host.resume(&chat.id, "and now?")).unwrap();
     finish_run(&host, &mut events, &chat.id);
-    host.block_on(host.resume(&main, "and main?", &ModelChoice::default()))
-        .unwrap();
+    host.block_on(host.resume(&main, "and main?")).unwrap();
     finish_run(&host, &mut events, &main);
 
     let asked: Vec<String> =
@@ -1437,19 +1412,13 @@ fn conversations_go_back_to_their_connections() {
     let main = top_level(&host, "hi");
     finish_run(&host, &mut events, &main);
     const PRIVATE: &str = "main-thread-only-c2e38546";
-    host.block_on(host.resume(&main, PRIVATE, &ModelChoice::default()))
-        .unwrap();
+    host.block_on(host.resume(&main, PRIVATE)).unwrap();
     finish_run(&host, &mut events, &main);
     let chat = host
         .block_on(host.start("a chat", &ModelChoice::default(), REPO))
         .unwrap();
     finish_run(&host, &mut events, &chat.id);
-    host.block_on(host.resume(
-        &main,
-        "main once more",
-        &ModelChoice::default(),
-    ))
-    .unwrap();
+    host.block_on(host.resume(&main, "main once more")).unwrap();
     finish_run(&host, &mut events, &main);
 
     let received = fake.received();
@@ -1817,14 +1786,14 @@ fn local_issue_forms_survive_restart_without_a_session_or_checkout() {
     }
     let data = tempfile::tempdir().unwrap();
     let model = ScriptedModel::new();
-    let mine = OwnerId::Personal;
-    let (agent, issue) = {
+    let (mine, agent, issue) = {
         let (host, _events) = reopen(data.path(), model.clone());
+        let mine = register(&host, "writer").scope();
         let agent = register(&host, "triage").scope();
         act(&host,mine,"save",json!({"title":"Private checklist","description":"Keep out of chat"})).unwrap();
-        let personal = issues(&host, mine);
-        assert_eq!(personal.len(), 1);
-        let id = personal[0]["id"].as_str().unwrap().to_owned();
+        let ours = issues(&host, mine);
+        assert_eq!(ours.len(), 1);
+        let id = ours[0]["id"].as_str().unwrap().to_owned();
         assert!(
             act(
                 &host,
@@ -1841,100 +1810,22 @@ fn local_issue_forms_survive_restart_without_a_session_or_checkout() {
             json!({"title":"Release checklist","description":""}),
         )
         .unwrap();
-        act(&host,mine,"edit",json!({"issue":id,"title":"Personal checklist","description":"First line\n\nSecond line"})).unwrap();
-        (agent, id)
+        act(&host,mine,"edit",json!({"issue":id,"title":"Our checklist","description":"First line\n\nSecond line"})).unwrap();
+        (mine, agent, id)
     };
     let (host, _events) = reopen(data.path(), model.clone());
-    let personal = issues(&host, mine);
+    let ours = issues(&host, mine);
     let theirs = issues(&host, agent);
-    assert_eq!(personal.len(), 1);
-    assert_eq!(personal[0]["id"], issue);
-    assert_eq!(personal[0]["title"], "Personal checklist");
-    assert_eq!(personal[0]["description"], "First line\n\nSecond line");
-    assert_eq!(personal[0]["column"], "ready");
-    assert_eq!(personal[0]["runs"], json!([]));
+    assert_eq!(ours.len(), 1);
+    assert_eq!(ours[0]["id"], issue);
+    assert_eq!(ours[0]["title"], "Our checklist");
+    assert_eq!(ours[0]["description"], "First line\n\nSecond line");
+    assert_eq!(ours[0]["column"], "ready");
+    assert_eq!(ours[0]["runs"], json!([]));
     assert_eq!(theirs.len(), 1);
     assert_eq!(theirs[0]["title"], "Release checklist");
     assert!(host.block_on(host.history()).unwrap().is_empty());
     assert!(model.requests().is_empty());
-}
-
-#[test]
-fn a_shared_checkout_keeps_my_tracker_private_after_agent_rename_and_restart() {
-    let data = tempfile::tempdir().unwrap();
-    let llm = ScriptedModel::new()
-        .turn(|t| {
-            t.tool_call(
-                "codemode",
-                common::script_call(
-                    "issue_open",
-                    &serde_json::json!({"title":"Private checklist"}),
-                ),
-            )
-        })
-        .turn(|t| t.text("saved"))
-        .turn(|t| t.text("continue"));
-    let choice = ModelChoice::default();
-    let (id, repo, issue) = {
-        let (host, mut events) = reopen(data.path(), llm.clone());
-        let host = host
-            .with_repository(REPO, jj_repo(fresh_checkout()))
-            .unwrap();
-        let id = register(&host, "dev");
-        let mine = host
-            .block_on(host.start("checklist", &choice, REPO))
-            .unwrap();
-        finish_run(&host, &mut events, &mine.id);
-        assert_eq!(mine.owner, heiko_ui_plugin::OwnerId::Personal);
-        let issue = host
-            .block_on(host.issue_head_of(&mine.id))
-            .unwrap()
-            .unwrap();
-        assert_eq!(issue.title, "Private checklist");
-        host.block_on(host.plugin_act(
-            heiko_agents::NAME,
-            serde_json::json!({"act":"for","agent":id,"operation":{"rename":"build"}}),
-        ))
-        .unwrap();
-        (id, mine.checkout.unwrap(), issue)
-    };
-    let (host, mut events) = reopen(data.path(), llm.clone());
-    let catalog = host.block_on(host.catalog());
-    assert_eq!(catalog.owner(id.scope()).unwrap().name, "build");
-    assert_eq!(
-        agent_names(&host),
-        ["build", heiko_agents::DEFAULT_LEAD_NAME]
-    );
-    assert_eq!(catalog.repo(REPO).unwrap().id, repo);
-    let issue_id = || Some(issue.id.clone().try_into().unwrap());
-    assert_eq!(llm.requests().len(), 2);
-    let next = host
-        .block_on(host.start_on("resume checklist", &choice, REPO, issue_id()))
-        .unwrap();
-    finish_run(&host, &mut events, &next.id);
-    assert_eq!(
-        host.block_on(host.issue_head_of(&next.id))
-            .unwrap()
-            .unwrap()
-            .id,
-        issue.id
-    );
-    llm.assert_exhausted();
-}
-
-#[test]
-fn direct_checkout_starts_refuse_unowned_issues_before_the_first_model_call() {
-    let llm = ScriptedModel::new().turn(|t| t.text("must not reach the model"));
-    let (host, _events) = host(llm.clone());
-    let result = host.block_on(host.start_on(
-        "start",
-        &ModelChoice::default(),
-        REPO,
-        Some("is-missing".to_owned().try_into().unwrap()),
-    ));
-    assert!(result.is_err(), "an unverified issue acquired a checkout");
-    assert!(host.block_on(host.history()).unwrap().is_empty());
-    assert!(llm.requests().is_empty());
 }
 
 #[test]
@@ -2015,11 +1906,9 @@ impl heiko_agent::tool::AgentTool for ProbeHttp {
     }
 }
 
-/// Only an agent's runs reach the network with `http` (ADR 0037): a
-/// run in the agent's repository finds the tool; one in the person's
-/// repository does not.
+/// An agent reaches the network with `http` in its Inbox and in a change.
 #[test]
-fn only_an_agent_s_runs_have_http() {
+fn an_agents_inbox_and_changes_have_http() {
     let came = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let probe = common::script_call("probe_http", &serde_json::json!({}));
     let probe_again = probe.clone();
@@ -2045,7 +1934,7 @@ fn only_an_agent_s_runs_have_http() {
     let came = came.lock().unwrap().clone();
     assert_eq!(came.len(), 2, "{came:?}");
     assert!(came[0].contains("could not connect"), "{came:?}");
-    assert!(came[1].contains("Tool http not found"), "{came:?}");
+    assert!(came[1].contains("could not connect"), "{came:?}");
 }
 
 /// Only a checkout has a shell (ADR 0094): an agent's Inbox has none.
@@ -2058,8 +1947,8 @@ fn agents_without_checkouts_have_no_shell_or_checkout_tools() {
     let id = register(&host, "triage");
     let (host, channels) = host.drive(events);
     team::first_message(&host, id, "hello");
-    let theirs = top_level(&host, "hello");
-    wait_until_done(&host, &theirs);
+    let change = top_level(&host, "hello");
+    wait_until_done(&host, &change);
     channels.closed.cancel();
     drop(channels);
     host.detach();
@@ -2072,27 +1961,23 @@ fn agents_without_checkouts_have_no_shell_or_checkout_tools() {
             requests[n].settings.tools, requests[n].transcript
         )
     };
-    let agent = available(0);
-    let person = available(1);
-    assert!(agent.contains("codemode"));
+    let inbox = available(0);
+    let change = available(1);
+    assert!(inbox.contains("codemode"));
     for tool in [
         "agent_peers",
         "agent_handoff",
         "app_publish",
         "workspace_read",
     ] {
-        assert!(agent.contains(tool), "Agent lacks {tool}");
-        assert!(!person.contains(tool), "Personal session received {tool}");
+        assert!(inbox.contains(tool), "The Inbox lacks {tool}");
     }
     for tool in ["exec_command", "write_stdin", "vcs_commit"] {
         assert!(
-            !agent.contains(tool),
+            !inbox.contains(tool),
             "{tool} was offered to an agent without a checkout"
         );
-        assert!(
-            person.contains(tool),
-            "{tool} is missing in a local checkout"
-        );
+        assert!(change.contains(tool), "{tool} is missing in a checkout");
     }
 }
 
@@ -2128,8 +2013,7 @@ fn a_command_left_running_goes_on_in_the_next_turn() {
     let (host, mut events) = host_on(llm.clone(), dir.path());
     let main = top_level(&host, "start cat");
     finish_run(&host, &mut events, &main);
-    host.block_on(host.resume(&main, "type to it", &ModelChoice::default()))
-        .unwrap();
+    host.block_on(host.resume(&main, "type to it")).unwrap();
     finish_run(&host, &mut events, &main);
     // What `write_stdin` answered: cat's echo of what it was typed. The
     // model's own call holds "hello" too, so only the result counts.
@@ -2387,7 +2271,6 @@ fn assert_sequential_say_burst(messages: &[String], hide: bool) {
             .send(WorkspaceEvent::Command(HostCommand::Say {
                 run: seed.id.clone(),
                 text: text.clone(),
-                model: ModelChoice::default(),
                 images: Vec::new(),
                 request: heiko_ui_state::RequestId::fresh(),
                 class_a: None,
@@ -2599,12 +2482,10 @@ fn a_session_without_a_checkout_keeps_private_files_and_recursive_tools() {
             )
         })
         .turn(|t| t.text("finished"));
-    let (host, mut events) = host(llm.clone());
-    let choice = ModelChoice::default();
-    let view = host
-        .block_on(host.start_personal("Take notes", &choice, None, None))
-        .unwrap();
-    finish_run(&host, &mut events, &view.id);
+    let (host, events) = host(llm.clone());
+    let agent = register(&host, "scribe");
+    let (host, channels) = host.drive(events);
+    let view = team::first_message(&host, agent, "Take notes");
     let requests = llm.requests();
     let settings = format!(
         "{:?} {:?}",
@@ -2628,14 +2509,14 @@ fn a_session_without_a_checkout_keeps_private_files_and_recursive_tools() {
     let note = dir.join("note.txt");
     assert_eq!(std::fs::read_to_string(&note).unwrap().trim(), "lilac-883");
     std::fs::write(&note, "spring-246").unwrap();
-    host.block_on(host.resume(&view.id, "What was my note?", &choice))
-        .unwrap();
-    finish_run(&host, &mut events, &view.id);
+    team::say(&host, agent, "What was my note?");
+    wait_until_done(&host, &view.id);
     let requests = llm.requests();
     assert_eq!(requests.len(), 6);
     let result = serde_json::to_string(&requests[5].transcript).unwrap();
     assert!(result.contains("spring-246"), "{result}");
     llm.assert_exhausted();
+    common::host::close(host, channels);
 }
 
 #[cfg(unix)]
@@ -2646,12 +2527,7 @@ fn resuming_keeps_unsaved_files_and_broken_symlinks() {
         .turn(|t| t.text("resumed"));
     let (host, mut events) = host(llm);
     let view = host
-        .block_on(host.start_personal(
-            "capture",
-            &ModelChoice::default(),
-            None,
-            None,
-        ))
+        .block_on(host.start("capture", &ModelChoice::default(), REPO))
         .unwrap();
     finish_run(&host, &mut events, &view.id);
     let dir = host.block_on(host.workspace(&view.id)).unwrap();
@@ -2662,8 +2538,7 @@ fn resuming_keeps_unsaved_files_and_broken_symlinks() {
     let path = dir.join("observations");
     std::fs::write(&path, "unsaved").unwrap();
     std::os::unix::fs::symlink("missing", dir.join("reference")).unwrap();
-    host.block_on(host.resume(&view.id, "resume", &ModelChoice::default()))
-        .unwrap();
+    host.block_on(host.resume(&view.id, "resume")).unwrap();
     finish_run(&host, &mut events, &view.id);
     assert_eq!(std::fs::read_to_string(path).unwrap(), "unsaved");
     assert!(dir.join("reference").is_symlink());
@@ -2676,7 +2551,7 @@ fn rejected_resume_emits_no_turn_and_keeps_the_last_model() {
     let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
     let faulty = FaultyStore::wrap(store.clone()).fail_op(
         StoreOp::ReopenRun,
-        0,
+        1,
         FaultKind::Database("resume refused".into()),
     );
     let root = tempfile::tempdir().unwrap();
@@ -2688,11 +2563,7 @@ fn rejected_resume_emits_no_turn_and_keeps_the_last_model() {
     let id = crate::common::host::start_and_finish(&host, &mut events, "hello");
     let before = host.block_on(store.run(&id.0)).unwrap().unwrap();
     let choice = host.choice_of(&id);
-    let retry = ModelChoice::new(
-        "different-model",
-        Effort::Exact(heiko_ai::responses::request::ReasoningEffort::High),
-    );
-    let result = host.block_on(host.resume(&id, "try once", &retry));
+    let result = host.block_on(host.resume(&id, "try once"));
     assert!(result.is_err());
     assert_eq!(faulty.injected_faults(), 1);
     assert_eq!(host.block_on(store.run(&id.0)).unwrap().unwrap(), before);
@@ -2703,8 +2574,7 @@ fn rejected_resume_emits_no_turn_and_keeps_the_last_model() {
         Err(tokio::sync::mpsc::error::TryRecvError::Empty)
     ));
     faulty.clear_fault();
-    host.block_on(host.resume(&id, "try again", &choice))
-        .unwrap();
+    host.block_on(host.resume(&id, "try again")).unwrap();
     assert!(
         matches!(events.try_recv(),Ok(heiko_ui::host::SessionEvent::Resumed(resume)) if resume.run==id)
     );
@@ -2748,6 +2618,9 @@ fn scheduled_inbox(
         id
     };
     let (host, events) = reopen(data, model);
+    let host = host
+        .with_repository(REPO, jj_repo(fresh_checkout()))
+        .unwrap();
     let (host, channels) = host.drive(events);
     let chat = host
         .block_on(host.plugin_act(
@@ -2820,19 +2693,14 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
             serde_json::json!({"act":"for","agent":id,"operation":{"delivery":"pause"}}),
         )).unwrap();
         // Identical words from the person must stay an ordinary message.
-        host.block_on(host.resume(
-            &run,
-            event.input.text.clone(),
-            &ModelChoice::default(),
-        ))
-        .unwrap();
+        host.block_on(host.resume(&run, event.input.text.clone()))
+            .unwrap();
         wait_until_done(&host, &run);
         let direct = host
-            .block_on(host.start_personal(
+            .block_on(host.start(
                 "Work separately",
                 &ModelChoice::default(),
-                None,
-                None,
+                REPO,
             ))
             .unwrap()
             .id
@@ -2881,7 +2749,7 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
         host.block_on(service.received(peer, &event.run, event.request))
             .is_err()
     );
-    // A personal session cannot become an agent Inbox,
+    // A change cannot become an agent Inbox,
     // accept a pending delivery or acknowledge its receipt.
     let agent = event.actor.id;
     assert!(host.block_on(service.chat(agent, Some(&direct))).is_err());
@@ -2934,7 +2802,10 @@ fn plugin_steering_reaches_idle_and_live_sessions_without_a_frontend() {
     let (host, mut events) = host(model.clone());
     let id = crate::common::host::start_and_finish(&host, &mut events, "hello");
     host.take_unshown(&id);
-    let owner = heiko_ui_plugin::OwnerId::Personal;
+    let owner = host
+        .block_on(tester(&host, &ModelChoice::default()))
+        .unwrap()
+        .scope();
     let peer = register(&host, "nudge");
     let (host, channels) = host.drive(events);
     let service = host.conversations();
@@ -3003,7 +2874,7 @@ fn saving_an_output_after_restart_uses_its_owner_and_handed_version() {
         .turn(|t| t.tool_call("write", json!({"path":FILE,"content":"new"})))
         .turn(move |t| t.tool_call("codemode", publish()))
         .turn(|t| t.text("ready"));
-    let (other, run) = {
+    let (other, owner, run) = {
         let (host, mut events) = reopen(data.path(), llm.clone());
         let host = host
             .with_repository(REPO, jj_repo(fresh_checkout()))
@@ -3017,7 +2888,7 @@ fn saving_an_output_after_restart_uses_its_owner_and_handed_version() {
             ))
             .unwrap();
         finish_run(&host, &mut events, &start.id);
-        (agent.scope(), start.id)
+        (agent.scope(), start.owner, start.id)
     };
     llm.assert_exhausted();
     let (host, _events) = reopen(data.path(), llm);
@@ -3026,7 +2897,6 @@ fn saving_an_output_after_restart_uses_its_owner_and_handed_version() {
             [OUTPUTS]["outputs"]
             .clone()
     };
-    let owner = OwnerId::Personal;
     assert_eq!(outputs(other), json!([]));
     let rows = outputs(owner);
     assert_eq!(rows[0]["path"], FILE, "{rows}");
@@ -3222,7 +3092,7 @@ fn concurrent_agent_defaults_preserve_both_fields_after_reopening() {
 
 #[test]
 fn an_owner_override_is_visible_only_after_save_and_can_return_to_defaults() {
-    use heiko_ui_plugin::{OwnerId, Scope, SettingsEdit};
+    use heiko_ui_plugin::{Scope, SettingsEdit};
     let data = tempfile::tempdir().unwrap();
     heiko_host_app::install();
     let open = || {
@@ -3263,14 +3133,14 @@ fn an_owner_override_is_visible_only_after_save_and_can_return_to_defaults() {
 
         host.block_on(host.save_plugin_settings(name, edit()))
             .unwrap();
-        assert_eq!(read(&host, OwnerId::Personal), defaults);
+        assert_eq!(read(&host, heiko_ui_plugin::sample::CEO), defaults);
         assert_eq!(read(&host, agent), custom);
         agent
     };
     {
         let (host, _events) = open();
         assert_eq!(read(&host, agent), custom);
-        assert_eq!(read(&host, OwnerId::Personal), defaults);
+        assert_eq!(read(&host, heiko_ui_plugin::sample::CEO), defaults);
         host.block_on(
             host.save_plugin_settings(name, SettingsEdit::Inherit(agent)),
         )

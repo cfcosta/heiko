@@ -66,10 +66,7 @@ impl Command {
 impl RuneShellState {
     fn commands(&self) -> Vec<Command> {
         // Local commands can open controls before the catalog allows a launch.
-        if !self.with_workspace(|ws| {
-            matches!(ws.route(), Route::NewRun)
-                || ws.composer_target().is_some()
-        }) {
+        if !self.with_workspace(|ws| ws.composer_target().is_some()) {
             return Vec::new();
         }
         let mut choices = vec![
@@ -80,10 +77,7 @@ impl RuneShellState {
             choices.iter().map(|item| item.name.clone()).collect();
         self.with_workspace(|ws| {
             let catalog = &ws.synced.catalog;
-            let owner = ws
-                .composer_target()
-                .and_then(|target| target.run())
-                .map_or(ws.owner, |run| run.owner);
+            let owner = ws.composer_target().map_or(ws.owner, |run| run.owner);
             for plugin in registry().plugins() {
                 let id = plugin.name();
                 if plugin_scope_denied(self, ws, id)
@@ -269,11 +263,7 @@ impl RuneShellState {
         let Some(registered) = registry().get(plugin) else {
             return false;
         };
-        let run = self.with_workspace(|ws| {
-            ws.composer_target()
-                .and_then(|target| target.run())
-                .cloned()
-        });
+        let run = self.with_workspace(|ws| ws.composer_target().cloned());
         let (handled, requests) = plugins::with_plugin(
             self,
             registered.as_ref(),

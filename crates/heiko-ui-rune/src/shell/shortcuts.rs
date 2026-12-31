@@ -151,14 +151,12 @@ pub(super) fn handle(
     let Some(action) = bundled(event) else {
         return false;
     };
-    let focus = if matches!(
-        action,
-        ShellAction::Navigate(heiko_ui_state::route::Route::NewRun)
-    ) {
-        state.open_new_work()
-    } else {
-        state.apply(action);
-        None
+    let focus = match action {
+        Bundled::Chat => state.open_agent_chat(),
+        Bundled::Do(action) => {
+            state.apply(action);
+            None
+        }
     };
     if let Some(key) = focus
         && let Some(tx) = tx
@@ -188,13 +186,19 @@ fn reserved(event: &KeyEvent) -> bool {
             .any(|key| command(event, key))
 }
 
-fn bundled(event: &KeyEvent) -> Option<ShellAction> {
+enum Bundled {
+    /// Opens the chat of the agent on show and focuses its message.
+    Chat,
+    Do(ShellAction),
+}
+
+fn bundled(event: &KeyEvent) -> Option<Bundled> {
     if command(event, 'k') {
-        Some(ShellAction::ToggleSearch)
+        Some(Bundled::Do(ShellAction::ToggleSearch))
     } else if command(event, 'n') {
-        Some(ShellAction::Navigate(heiko_ui_state::route::Route::NewRun))
+        Some(Bundled::Chat)
     } else if matches!(event.key, Key::Left) && event.mods.alt {
-        Some(ShellAction::GoBack)
+        Some(Bundled::Do(ShellAction::GoBack))
     } else {
         None
     }
@@ -244,7 +248,7 @@ mod tests {
         state.apply_host_update(
             &HostUpdate::Catalog(Box::new(Catalog {
                 owners: Some(OwnerCatalog::new([
-                    (heiko_ui_plugin::OwnerId::Personal, "Work"),
+                    (heiko_ui_plugin::sample::CEO, "Work"),
                     (
                         "agent-0199b283-f06a-722b-8c75-476700ee1002"
                             .parse()
@@ -256,7 +260,15 @@ mod tests {
             })),
             0,
         );
-        state.select_owner(heiko_ui_plugin::OwnerId::Personal);
+        let mut run = heiko_ui_state::view::RunView::new(
+            heiko_agent::tool::RunId("run-1".into()),
+            "Work",
+            "coder",
+            "test",
+        );
+        run.owner = heiko_ui_plugin::sample::CEO;
+        state.apply_host_update(&HostUpdate::Run(Box::new(run)), 0);
+        state.select_owner(heiko_ui_plugin::sample::CEO);
         state.navigate_workspace(heiko_ui_state::route::Route::board());
         state.take_workspace_events();
         state
@@ -445,10 +457,13 @@ return h.ui.stack(items)
             run.state().route(),
             heiko_ui_state::route::Route::Conversations
         );
-        run.open(heiko_ui_state::route::Route::NewRun);
+        run.open(heiko_ui_state::route::Route::run_id("run-1"));
         run.choose_root(&roots, &second).unwrap();
         key_eight(&mut run, true, true);
-        assert_eq!(run.state().route(), heiko_ui_state::route::Route::NewRun);
+        assert_eq!(
+            run.state().route(),
+            heiko_ui_state::route::Route::run_id("run-1")
+        );
         key_eight(&mut run, false, false);
         key_eight(&mut run, true, false);
         assert_eq!(
@@ -457,25 +472,31 @@ return h.ui.stack(items)
         );
         key_eight(&mut run, false, false);
 
-        run.open(heiko_ui_state::route::Route::NewRun);
+        run.open(heiko_ui_state::route::Route::run_id("run-1"));
         run.choose_root(&roots, &hidden).unwrap();
         assert!(run.state().client_shortcut_labels().is_empty());
         run.send_key(key_event(8));
-        assert_eq!(run.state().route(), heiko_ui_state::route::Route::NewRun);
+        assert_eq!(
+            run.state().route(),
+            heiko_ui_state::route::Route::run_id("run-1")
+        );
         run.choose_root(&roots, &disabled).unwrap();
         run.send_key(key_event(8));
-        assert_eq!(run.state().route(), heiko_ui_state::route::Route::NewRun);
         assert_eq!(
-            run.state().active_owner(),
-            heiko_ui_plugin::OwnerId::Personal
+            run.state().route(),
+            heiko_ui_state::route::Route::run_id("run-1")
         );
+        assert_eq!(run.state().active_owner(), heiko_ui_plugin::sample::CEO);
 
         run.choose_root(&roots, &second).unwrap();
         run.click("composer-input").unwrap();
         run.ime(rune::Ime::Preedit("に".into(), Some((3, 3)), Vec::new()));
         run.send_key(key(Key::Text("j".into())));
         run.ime(rune::Ime::Commit("日本".into()));
-        assert_eq!(run.state().route(), heiko_ui_state::route::Route::NewRun);
+        assert_eq!(
+            run.state().route(),
+            heiko_ui_state::route::Route::run_id("run-1")
+        );
         assert!(run.state().composer_text().contains("日本"));
         run.state_mut().apply(ShellAction::OpenSearch);
         run.invalidate();
@@ -484,7 +505,10 @@ return h.ui.stack(items)
         assert!(run.state().overlay.is_search());
         run.send_key(key(Key::Escape));
         assert!(!run.state().overlay.is_search());
-        assert_eq!(run.state().route(), heiko_ui_state::route::Route::NewRun);
+        assert_eq!(
+            run.state().route(),
+            heiko_ui_state::route::Route::run_id("run-1")
+        );
     }
 
     #[test]
@@ -571,7 +595,7 @@ return h.ui.root {{ id="layout", render=function(_, nav) {content} end }}"#
             r#"
 return h.ui.stack({
     h.ui.button("Search", { kind = "sidebar_open", row = "btn-search" }, "btn-search"),
-    h.ui.button("New run", nav.go({ route = "new_run" }), "nav-new-run"),
+    h.ui.button("Message your agent", { kind = "sidebar_open", row = "btn-chat" }, "btn-chat"),
 })
 "#,
         );
@@ -603,9 +627,9 @@ return h.ui.stack({
             by_key.open(heiko_ui_state::route::Route::Conversations);
             by_click.open(heiko_ui_state::route::Route::Conversations);
             by_click.send_key(key(Key::Escape));
-            let new_run = live_button(&by_click, "New run");
+            let chat = live_button(&by_click, "Message your agent");
             by_key.send_key(press('N', cmd));
-            by_click.click(&new_run).unwrap();
+            by_click.click(&chat).unwrap();
             assert_eq!(
                 by_key.state().route_debug(),
                 by_click.state().route_debug()
@@ -652,20 +676,20 @@ return h.ui.stack(items)
             &root,
         )
         .unwrap();
-        window.open(heiko_ui_state::route::Route::NewRun);
+        window.open(heiko_ui_state::route::Route::run_id("run-1"));
         window.click("composer-input").unwrap();
         window.send_key(key(Key::Text("x".to_owned())));
         window.ime(rune::Ime::Commit("日本".into()));
         assert_eq!(window.state().composer_text(), "x日本");
         assert_eq!(
             window.state().route(),
-            heiko_ui_state::route::Route::NewRun
+            heiko_ui_state::route::Route::run_id("run-1")
         );
 
         window
             .state_mut()
             .composer_popover
-            .toggle(ComposerPopover::Model);
+            .toggle(ComposerPopover::Slash);
         window.state_mut().apply(ShellAction::OpenSearch);
         window.invalidate();
         window.settle();
@@ -676,7 +700,7 @@ return h.ui.stack(items)
         assert!(!window.state().composer_popover.is_open());
         assert_eq!(
             window.state().route(),
-            heiko_ui_state::route::Route::NewRun
+            heiko_ui_state::route::Route::run_id("run-1")
         );
         assert!(window.elements().iter().any(|el| el.key.as_deref()
             == Some("composer-input")
@@ -691,16 +715,15 @@ return h.ui.stack(items)
     }
 
     #[test]
-    fn new_run_autofocuses_composer_and_tab_reaches_it_when_unfocused() {
+    fn tab_leaves_the_composer_and_comes_back_to_it() {
         let mut state = RuneShellState::sample();
         state
             .install_embedded_luau_root(
                 crate::shell::root::embedded_client_modules(),
             )
             .expect("install default root");
-        state.navigate_workspace(heiko_ui_state::route::Route::Models);
+        state.navigate_workspace(heiko_ui_state::route::Route::run_id("run-1"));
         let mut window = RuneScreenRunner::new(state, (1440.0, 900.0));
-
         let composer_focused = |w: &RuneScreenRunner| {
             w.elements().iter().any(|el| {
                 !el.exiting
@@ -708,68 +731,19 @@ return h.ui.stack(items)
                     && el.focused
             })
         };
-
-        // 1. Ctrl+N from another route navigates to NewRun and focuses composer.
-        window.send_key(KeyEvent {
-            key: Key::Text("n".to_owned()),
-            mods: Mods {
-                ctrl: true,
-                ..Mods::default()
-            },
-        });
-        assert_eq!(
-            window.state().route(),
-            heiko_ui_state::route::Route::NewRun
-        );
-        assert!(
-            composer_focused(&window),
-            "Ctrl+N must auto-focus composer-input"
-        );
-        window.send_key(key(Key::Text("a".to_owned())));
-        assert_eq!(window.state().composer_text(), "a");
-
-        // 2. Tabbing away and cycling Tab reaches composer-input again.
+        window.click("composer-input").unwrap();
+        assert!(composer_focused(&window));
         window.send_key(key(Key::Tab));
-        assert!(
-            !composer_focused(&window),
-            "Tab should move focus off composer-input"
-        );
-        let mut reached = false;
-        for _ in 0..40 {
+        assert!(!composer_focused(&window), "Tab moves the focus on");
+        let reached = (0..60).any(|_| {
             window.send_key(key(Key::Tab));
-            if composer_focused(&window) {
-                reached = true;
-                break;
-            }
-        }
-        assert!(reached, "Tab must be able to reach composer-input");
-
-        // 3. Ctrl+K -> "New run" from another route focuses composer-input.
-        window.open(heiko_ui_state::route::Route::Models);
-        window.send_key(KeyEvent {
-            key: Key::Text("k".to_owned()),
-            mods: Mods {
-                ctrl: true,
-                ..Mods::default()
-            },
+            composer_focused(&window)
         });
-        assert!(window.state().overlay.is_search());
-        for ch in "New run".chars() {
-            window.send_key(key(Key::Text(ch.to_string())));
-        }
-        window.send_key(key(Key::Enter));
-        assert_eq!(
-            window.state().route(),
-            heiko_ui_state::route::Route::NewRun
-        );
-        assert!(
-            composer_focused(&window),
-            "Ctrl+K -> New run must auto-focus composer-input"
-        );
+        assert!(reached, "Tab must be able to reach composer-input");
     }
 
     #[test]
-    fn ctrl_n_and_search_new_run_stay_in_active_agent_and_focus_team_message() {
+    fn ctrl_n_and_search_open_the_agents_chat_and_focus_its_message() {
         use heiko_ui_plugin::agents::{AgentId, NAME};
         use heiko_ui_state::{
             catalog::{Catalog as HostCatalog, OwnerCatalog},
@@ -785,10 +759,7 @@ return h.ui.stack(items)
             "0199b283-f06a-722b-8c75-476700ee10aa".parse().unwrap();
         let ceo_owner = ceo.scope();
         let mut catalog = HostCatalog {
-            owners: Some(OwnerCatalog::new([
-                (heiko_ui_plugin::OwnerId::Personal, "Personal"),
-                (ceo_owner, "ceo"),
-            ])),
+            owners: Some(OwnerCatalog::new([(ceo_owner, "ceo")])),
             ..HostCatalog::default()
         };
         catalog.plugin_data.insert(
@@ -829,7 +800,7 @@ return h.ui.stack(items)
         };
 
         // 1. Ctrl+N on an agent stays in that agent, navigates to Agent Home, and
-        // focuses team-message instead of jumping to hidden Personal NewRun.
+        // focuses team-message.
         window.send_key(press('n', false));
         assert_eq!(window.state().active_owner(), ceo_owner);
         assert_eq!(window.state().route(), Route::Home);
@@ -838,11 +809,11 @@ return h.ui.stack(items)
             "Ctrl+N on an agent must focus team-message on desktop"
         );
 
-        // 2. Ctrl+K -> "New run" on an agent does the same.
+        // 2. Ctrl+K -> "Message your agent" does the same.
         window.open(Route::Models);
         window.send_key(press('k', false));
         assert!(window.state().overlay.is_search());
-        for ch in "New run".chars() {
+        for ch in "Message your agent".chars() {
             window.send_key(key(Key::Text(ch.to_string())));
         }
         window.send_key(key(Key::Enter));
@@ -850,24 +821,7 @@ return h.ui.stack(items)
         assert_eq!(window.state().route(), Route::Home);
         assert!(
             team_message_focused(&window),
-            "Ctrl+K -> New run on an agent must focus team-message on desktop"
+            "Ctrl+K -> Message your agent must focus team-message on desktop"
         );
-
-        // 3. Switching explicitly to Personal preserves NewRun + composer-input.
-        window
-            .state_mut()
-            .select_owner(heiko_ui_plugin::OwnerId::Personal);
-        window.open(Route::Models);
-        window.send_key(press('n', false));
-        assert_eq!(
-            window.state().active_owner(),
-            heiko_ui_plugin::OwnerId::Personal
-        );
-        assert_eq!(window.state().route(), Route::NewRun);
-        assert!(window.elements().iter().any(|el| {
-            !el.exiting
-                && el.key.as_deref() == Some("composer-input")
-                && el.focused
-        }));
     }
 }

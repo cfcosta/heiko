@@ -6,7 +6,7 @@ local ui = require("ui")
 local function setup_catalog(app)
 	app:seed_catalog({
 		owners = fixtures.owners({
-			{ id = "personal", name = "Alpha" },
+			{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "Alpha" },
 			{ id = fixtures.scope("beta"), name = "Beta" },
 		}),
 		repos = { { id = "alpha-code", name = "alpha" } },
@@ -41,7 +41,7 @@ t.screen("client_run_header keeps the session title while review state changes",
 	app:seed_run({
 		id = "run-b",
 		title = "Unrelated beta run",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		checkout = "alpha-code",
 		status = "waiting",
 		prompt = "Other prompt",
@@ -49,7 +49,7 @@ t.screen("client_run_header keeps the session title while review state changes",
 	app:seed_run({
 		id = "run-a",
 		title = "Initial alpha run",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		checkout = "alpha-code",
 		status = "waiting",
 		prompt = "Long transcript prompt content",
@@ -118,7 +118,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	app:seed_run({
 		id = "run-waiting",
 		title = "Waiting work",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		checkout = "alpha-code",
 		status = "waiting",
 		prompt = "Waiting prompt",
@@ -138,7 +138,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	app:seed_run({
 		id = "run-vanish",
 		title = "Soon replaced run",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		checkout = "alpha-code",
 		status = "waiting",
 		prompt = "Prompt",
@@ -149,7 +149,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	app:seed_run({
 		id = "run-vanish",
 		title = "Replacement live run",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		checkout = "alpha-code",
 		prompt = "Running again",
 	})
@@ -176,11 +176,4 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	-- Back navigation works from the missing-run fallback.
 	click_button(app, "Back", 244)
 	app:assert_route("Conversations")
-end)
-
-t.screen("client_run_header opens directly on bundled client root", function(app)
-	app:desktop()
-	app:open("new")
-	ui.assert_default_root(app)
-	app:assert_layout_clean()
 end)

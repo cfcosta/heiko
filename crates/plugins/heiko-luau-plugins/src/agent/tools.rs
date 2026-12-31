@@ -158,15 +158,6 @@ impl AgentTool for LuauTool {
             .into()),
         };
         let (text, value) = replied(value);
-        if self.plugin == crate::names::ISSUES
-            && self.spec.name == "issue_open"
-            && let Some(link) = &inner.issue_link
-        {
-            let id = value["issue"]["id"]
-                .as_str()
-                .ok_or("issue_open returned no issue id")?;
-            link.attach(id.to_owned().try_into()?)?;
-        }
         let step = if self.spec.step {
             let input = json!({ "call": args, "result": value });
             hooks

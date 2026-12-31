@@ -19,7 +19,7 @@ use heiko_ui_state::models::ModelChoice;
 use crate::common::{
     self,
     forge::{FakeForge, bare_branch, bare_has, make_bare},
-    host::{finish_run, host_in_memory, resume_and_finish},
+    host::{StartWork as _, finish_run, host_in_memory, resume_and_finish},
 };
 
 /// A host signed in to GitHub, reaching it at `github` through `forge`,

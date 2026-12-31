@@ -1,6 +1,6 @@
 //! Live Rune editor + Class A CRDT draft sync tests covering issues #54-#58.
 
-use heiko_agent::tool::RunId as AgentRunId;
+use heiko_agent::{event::StopReason, tool::RunId as AgentRunId};
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_plugin::{
     OwnerId,
@@ -16,6 +16,7 @@ use heiko_ui_state::{
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState},
     route::Route,
     update::HostUpdate,
+    view::RunStatus,
     workspace::{HostCommand, WorkspaceEvent},
 };
 use rune::{ClipboardContent, Env, Key, KeyEvent, Mods, Runtime, col};
@@ -24,12 +25,62 @@ use crate::common::{
     key_backspace,
     key_char,
     make_catalog,
+    make_run,
     make_waiting_run,
     make_workspace_runner,
     new_workspace_state,
     settle_rt,
     type_str,
 };
+
+/// The key of the draft on show in [`draft_runner`].
+const DRAFT: &str = "draft.run.r-draft";
+
+/// The composer that every window here writes in.
+fn draft_route() -> Route {
+    Route::run_id("r-draft")
+}
+
+/// A window on a finished run, whose composer is empty.
+fn draft_runner(
+    replica_byte: u8,
+    viewport: (f32, f32),
+    catalog: &heiko_ui_state::catalog::Catalog,
+) -> RuneScreenRunner {
+    let owner = heiko_ui_plugin::sample::CEO.to_string();
+    let mut runner = make_workspace_runner(
+        replica_byte,
+        viewport,
+        catalog,
+        &owner,
+        Route::Conversations,
+    );
+    let run = make_run(
+        "r-draft",
+        "Drafts",
+        &owner,
+        RunStatus::Finished(StopReason::Stop),
+    );
+    runner
+        .state_mut()
+        .apply_host_update(&HostUpdate::Run(Box::new(run)), 2);
+    runner.open(draft_route());
+    runner.state_mut().take_workspace_events();
+    runner
+}
+
+/// Gives each window what opening the run wrote in the other: its tab.
+fn share_opening(desktop: &mut RuneShellState, phone: &mut RuneShellState) {
+    let crdt = |state: &RuneShellState| {
+        state.with_workspace(|ws| Box::new(ws.synced.crdt.clone()))
+    };
+    let (from_desktop, from_phone) = (crdt(desktop), crdt(phone));
+    desktop.apply_host_update(&HostUpdate::ClassADelta(from_phone), 5);
+    phone.apply_host_update(&HostUpdate::ClassADelta(from_desktop), 5);
+    for state in [desktop, phone] {
+        assert!(state.take_workspace_events().is_empty());
+    }
+}
 
 /// Whether `event` is a causal write to `key` of `plugin`'s interface
 /// state: of the text `value`, or a clear when there is none.
@@ -85,25 +136,22 @@ fn extract_class_a_deltas(events: &[WorkspaceEvent]) -> Vec<ClassAState> {
 
 #[test]
 fn issue_54_live_composer_typing_delete_paste_and_unrelated_host_update() {
-    let catalog = make_catalog(&[("personal", "Alpha")]);
-    let mut runner = make_workspace_runner(
-        1,
-        (1440.0, 900.0),
-        &catalog,
-        "personal",
-        Route::NewRun,
-    );
+    let catalog = make_catalog(&[(
+        "agent-0199b283-f06a-722b-8c75-476700ee1000",
+        "Alpha",
+    )]);
+    let mut runner = draft_runner(1, (1440.0, 900.0), &catalog);
 
     runner
         .click("composer-input")
-        .expect("focus composer-input on New Run");
+        .expect("focus composer-input");
     type_str(&mut runner, "Draft beforeX");
     let type_events = runner.state_mut().take_workspace_events();
     assert!(
         has_causal_write(
             &type_events,
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.personal",
+            DRAFT,
             Some("Draft beforeX"),
         ),
         "typing in Rune composer must emit causal heiko-composer draft edit, got {type_events:?}"
@@ -116,7 +164,7 @@ fn issue_54_live_composer_typing_delete_paste_and_unrelated_host_update() {
         has_causal_write(
             &del_events,
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.personal",
+            DRAFT,
             Some("Draft before"),
         ),
         "deleting in Rune composer must emit causal draft edit, got {del_events:?}"
@@ -130,15 +178,19 @@ fn issue_54_live_composer_typing_delete_paste_and_unrelated_host_update() {
         has_causal_write(
             &paste_events,
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.personal",
+            DRAFT,
             Some("Draft before a host update"),
         ),
         "pasting in Rune composer must emit causal draft edit, got {paste_events:?}"
     );
 
-    // Apply an unrelated run update while still on New Run: draft must survive.
-    let unrelated =
-        make_waiting_run("r-other", "Other run", "personal", "hello");
+    // Apply an unrelated run update while still on the draft: draft must survive.
+    let unrelated = make_waiting_run(
+        "r-other",
+        "Other run",
+        "agent-0199b283-f06a-722b-8c75-476700ee1000",
+        "hello",
+    );
     runner
         .state_mut()
         .apply_host_update(&HostUpdate::Run(Box::new(unrelated)), 50);
@@ -154,21 +206,13 @@ fn issue_54_live_composer_typing_delete_paste_and_unrelated_host_update() {
 
 #[test]
 fn issue_54_desktop_and_phone_converge_without_echo_or_caret_jump() {
-    let catalog = make_catalog(&[("personal", "Alpha")]);
-    let mut desktop = make_workspace_runner(
-        10,
-        (1440.0, 900.0),
-        &catalog,
-        "personal",
-        Route::NewRun,
-    );
-    let mut phone = make_workspace_runner(
-        20,
-        (390.0, 844.0),
-        &catalog,
-        "personal",
-        Route::NewRun,
-    );
+    let catalog = make_catalog(&[(
+        "agent-0199b283-f06a-722b-8c75-476700ee1000",
+        "Alpha",
+    )]);
+    let mut desktop = draft_runner(10, (1440.0, 900.0), &catalog);
+    let mut phone = draft_runner(20, (390.0, 844.0), &catalog);
+    share_opening(desktop.state_mut(), phone.state_mut());
 
     // Desktop seeds "hello" via real Rune input.
     desktop.click("composer-input").expect("focus desktop");
@@ -250,21 +294,13 @@ fn issue_54_desktop_and_phone_converge_without_echo_or_caret_jump() {
 
 #[test]
 fn issue_55_submit_and_slash_clear_shared_draft_across_peers() {
-    let catalog = make_catalog(&[("personal", "Alpha")]);
-    let mut desktop = make_workspace_runner(
-        11,
-        (1440.0, 900.0),
-        &catalog,
-        "personal",
-        Route::NewRun,
-    );
-    let mut phone = make_workspace_runner(
-        21,
-        (390.0, 844.0),
-        &catalog,
-        "personal",
-        Route::NewRun,
-    );
+    let catalog = make_catalog(&[(
+        "agent-0199b283-f06a-722b-8c75-476700ee1000",
+        "Alpha",
+    )]);
+    let mut desktop = draft_runner(11, (1440.0, 900.0), &catalog);
+    let mut phone = draft_runner(21, (390.0, 844.0), &catalog);
+    share_opening(desktop.state_mut(), phone.state_mut());
 
     // 1. Seed shared draft, then submit from desktop's live editor.
     desktop.click("composer-input").expect("focus desktop");
@@ -282,19 +318,14 @@ fn issue_55_submit_and_slash_clear_shared_draft_across_peers() {
     desktop.click("composer-submit").expect("click submit");
     let submit_events = desktop.state_mut().take_workspace_events();
     assert!(
-        has_causal_write(
-            &submit_events,
-            COMPOSER_DRAFT_PLUGIN,
-            "draft.new.personal",
-            None,
-        ),
-        "submit must emit causal clear for draft.new.personal, got {submit_events:?}"
+        has_causal_write(&submit_events, COMPOSER_DRAFT_PLUGIN, DRAFT, None,),
+        "submit must emit causal clear for the draft, got {submit_events:?}"
     );
     assert!(
         submit_events
             .iter()
-            .any(|ev| matches!(ev, WorkspaceEvent::Command(HostCommand::NewRun { prompt, .. }) if prompt == "Ship it")),
-        "submit must emit NewRun"
+            .any(|ev| matches!(ev, WorkspaceEvent::Command(HostCommand::Say { text, .. }) if text == "Ship it")),
+        "submit must send the message"
     );
     assert_eq!(desktop.state().composer_text(), "");
 
@@ -346,12 +377,7 @@ fn issue_55_submit_and_slash_clear_shared_draft_across_peers() {
     desktop.click("composer-submit").expect("submit /clear");
     let clear_events = desktop.state_mut().take_workspace_events();
     assert!(
-        has_causal_write(
-            &clear_events,
-            COMPOSER_DRAFT_PLUGIN,
-            "draft.new.personal",
-            None,
-        ),
+        has_causal_write(&clear_events, COMPOSER_DRAFT_PLUGIN, DRAFT, None,),
         "/clear must emit causal clear, got {clear_events:?}"
     );
     for delta in extract_class_a_deltas(&clear_events) {
@@ -363,33 +389,22 @@ fn issue_55_submit_and_slash_clear_shared_draft_across_peers() {
 }
 
 #[test]
-fn personal_work_syncs_without_overwriting_local_agent_inbox_drafts() {
+fn a_runs_draft_syncs_without_overwriting_local_agent_inbox_drafts() {
     let catalog = make_catalog(&[
-        ("personal", "Workspace A"),
+        ("agent-0199b283-f06a-722b-8c75-476700ee1000", "Workspace A"),
         ("agent-0199b283-f06a-722b-8c75-476700ee0004", "Workspace B"),
     ]);
-    let mut desktop = make_workspace_runner(
-        40,
-        (1440.0, 900.0),
-        &catalog,
-        "personal",
-        Route::NewRun,
-    );
-    let mut phone = make_workspace_runner(
-        41,
-        (390.0, 844.0),
-        &catalog,
-        "personal",
-        Route::NewRun,
-    );
+    let mut desktop = draft_runner(40, (1440.0, 900.0), &catalog);
+    let mut phone = draft_runner(41, (390.0, 844.0), &catalog);
+    share_opening(desktop.state_mut(), phone.state_mut());
 
     assert_eq!(
         desktop.state().with_workspace(|ws| ws.composer_draft_key()),
-        Some("draft.new.personal".to_owned())
+        Some(DRAFT.to_owned())
     );
 
-    // Desktop and phone editing New Run in personal share `draft.new.personal`.
-    desktop.click("composer-input").expect("focus personal");
+    // Desktop and phone on one run share its draft.
+    desktop.click("composer-input").expect("focus composer");
     type_str(&mut desktop, "Alpha draft");
     let d_a =
         extract_class_a_deltas(&desktop.state_mut().take_workspace_events());
@@ -406,18 +421,18 @@ fn personal_work_syncs_without_overwriting_local_agent_inbox_drafts() {
         .set_plugin_input(key.clone(), "Phone note".into(), false);
     send_deltas(&mut desktop, &mut phone, 101);
     assert_eq!(phone.state().composer_text(), "Alpha draft");
-    desktop.state_mut().navigate_workspace(Route::NewRun);
+    desktop.state_mut().navigate_workspace(draft_route());
     desktop.invalidate();
     desktop.settle();
     desktop.state_mut().take_workspace_events();
 
     assert_eq!(
         desktop.state().with_workspace(|ws| ws.composer_draft_key()),
-        Some("draft.new.personal".into())
+        Some(DRAFT.into())
     );
     assert_eq!(desktop.state().composer_text(), "Alpha draft");
 
-    desktop.click("composer-submit").expect("submit personal");
+    desktop.click("composer-submit").expect("submit");
     send_deltas(&mut desktop, &mut phone, 102);
     assert_eq!(desktop.state().composer_text(), "");
     assert_eq!(phone.state().composer_text(), "");
@@ -745,8 +760,8 @@ fn live_native_field_multiline_composer_submits_the_exact_ime_commit_after_resiz
     let prompts: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
-            WorkspaceEvent::Command(HostCommand::NewRun { prompt, .. }) => {
-                Some(prompt.as_str())
+            WorkspaceEvent::Command(HostCommand::Say { text, .. }) => {
+                Some(text.as_str())
             }
             _ => None,
         })
@@ -948,15 +963,27 @@ struct LiveDraftSyncModel {
 impl LiveDraftSyncModel {
     fn new() -> Self {
         let catalog = make_catalog(&[
-            ("personal", "Alpha"),
+            ("agent-0199b283-f06a-722b-8c75-476700ee1000", "Alpha"),
             ("agent-0199b283-f06a-722b-8c75-476700ee0004", "Beta"),
         ]);
-        let run1 = make_waiting_run("r-1", "Ask One", "personal", "p1");
+        let run1 = make_waiting_run(
+            "r-1",
+            "Ask One",
+            "agent-0199b283-f06a-722b-8c75-476700ee1000",
+            "p1",
+        );
         let run2 = make_waiting_run(
             "r-2",
             "Ask Two",
             "agent-0199b283-f06a-722b-8c75-476700ee0004",
             "p2",
+        );
+
+        let run3 = make_run(
+            "r-3",
+            "Done",
+            "agent-0199b283-f06a-722b-8c75-476700ee1000",
+            RunStatus::Finished(StopReason::Stop),
         );
 
         let mut desktop = new_workspace_state(1440.0, 71);
@@ -967,12 +994,14 @@ impl LiveDraftSyncModel {
                 &HostUpdate::Catalog(Box::new(catalog.clone())),
                 1,
             );
-            peer.select_owner(OwnerId::Personal);
+            peer.select_owner(heiko_ui_plugin::sample::CEO);
             peer.apply_host_update(&HostUpdate::Run(Box::new(run1.clone())), 2);
             peer.apply_host_update(&HostUpdate::Run(Box::new(run2.clone())), 3);
-            peer.navigate_workspace(Route::NewRun);
+            peer.apply_host_update(&HostUpdate::Run(Box::new(run3.clone())), 4);
+            peer.navigate_workspace(Route::run_id("r-3"));
             peer.take_workspace_events();
         }
+        share_opening(&mut desktop, &mut phone);
         Self {
             desktop,
             phone,
@@ -1001,6 +1030,15 @@ impl LiveDraftSyncModel {
             self.d_to_p.extend(deltas);
         } else {
             self.p_to_d.extend(deltas);
+        }
+    }
+}
+
+/// Opening a run can open its tab. It never writes a draft.
+fn assert_only_tabs(events: &[WorkspaceEvent]) {
+    for event in events {
+        if let WorkspaceEvent::Command(HostCommand::Ui { event, .. }) = event {
+            assert_eq!(event.plugin, heiko_ui_state::tabs::TABS);
         }
     }
 }
@@ -1035,36 +1073,30 @@ impl LiveDraftSyncModel {
         let peer = tc.draw(hegel::generators::integers::<u8>().max_value(1));
         let choice = tc.draw(hegel::generators::integers::<u8>().max_value(2));
         let route = match choice {
-            0 => Route::NewRun,
+            0 => Route::run_id("r-3"),
             1 => Route::Run(AgentRunId("r-1".into())),
             _ => Route::Run(AgentRunId("r-2".into())),
         };
         let s = self.peer_mut(peer);
         s.navigate_workspace(route);
         let events = s.take_workspace_events();
-        // Opening a run can open its tab. It never writes a draft.
-        for event in &events {
-            if let WorkspaceEvent::Command(HostCommand::Ui { event, .. }) =
-                event
-            {
-                assert_eq!(event.plugin, heiko_ui_state::tabs::TABS);
-            }
-        }
+        assert_only_tabs(&events);
         self.enqueue(peer, &events);
     }
 
     #[rule(weight = 2)]
     fn switch_owner(&mut self, tc: hegel::TestCase) {
         let peer = tc.draw(hegel::generators::integers::<u8>().max_value(1));
-        let proj = tc.draw(hegel::generators::sampled_from(vec![
-            "personal",
-            "agent-0199b283-f06a-722b-8c75-476700ee0004",
+        let (owner, run) = tc.draw(hegel::generators::sampled_from(vec![
+            ("agent-0199b283-f06a-722b-8c75-476700ee1000", "r-3"),
+            ("agent-0199b283-f06a-722b-8c75-476700ee0004", "r-2"),
         ]));
         let s = self.peer_mut(peer);
-        s.select_owner(proj.parse().unwrap());
-        s.navigate_workspace(Route::NewRun);
+        s.select_owner(owner.parse().unwrap());
+        s.navigate_workspace(Route::run_id(run));
         let events = s.take_workspace_events();
-        assert!(extract_class_a_deltas(&events).is_empty());
+        assert_only_tabs(&events);
+        self.enqueue(peer, &events);
     }
 
     #[rule(weight = 3)]
@@ -1193,10 +1225,10 @@ impl LiveDraftSyncModel {
             });
             assert!(!secret_in_crdt);
 
-            if peer.route() == Route::NewRun {
+            if let Route::Run(run) = peer.route() {
                 assert_eq!(
                     peer.with_workspace(|ws| ws.composer_draft_key()),
-                    Some(format!("draft.new.{}", peer.active_owner()))
+                    Some(format!("draft.run.{}", run.0))
                 );
             }
         }
@@ -1238,23 +1270,15 @@ fn live_rune_draft_sync_state_machine_invariants(tc: hegel::TestCase) {
 // the focused field as a platform input method's would, but no input
 // method runs, so this is not a platform-native IME smoke test.
 
-/// Two composers on one draft, desktop and phone, both on New Run.
+/// Two composers on one draft, desktop and phone, both on one run.
 fn two_composers() -> (RuneScreenRunner, RuneScreenRunner) {
-    let catalog = make_catalog(&[("personal", "Alpha")]);
-    let mut desktop = make_workspace_runner(
-        60,
-        (1440.0, 900.0),
-        &catalog,
-        "personal",
-        Route::NewRun,
-    );
-    let mut phone = make_workspace_runner(
-        61,
-        (390.0, 844.0),
-        &catalog,
-        "personal",
-        Route::NewRun,
-    );
+    let catalog = make_catalog(&[(
+        "agent-0199b283-f06a-722b-8c75-476700ee1000",
+        "Alpha",
+    )]);
+    let mut desktop = draft_runner(60, (1440.0, 900.0), &catalog);
+    let mut phone = draft_runner(61, (390.0, 844.0), &catalog);
+    share_opening(desktop.state_mut(), phone.state_mut());
     desktop
         .click("composer-input")
         .expect("focus desktop composer");
@@ -1494,23 +1518,12 @@ fn dismissing_the_slash_toolbar_leaves_the_peer_draft_untouched() {
 fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
     for command in ["clear", "models"] {
         let catalog = make_catalog(&[
-            ("personal", "Alpha"),
+            ("agent-0199b283-f06a-722b-8c75-476700ee1000", "Alpha"),
             ("agent-0199b283-f06a-722b-8c75-476700ee0004", "Beta"),
         ]);
-        let mut desktop = make_workspace_runner(
-            70,
-            (1440.0, 900.0),
-            &catalog,
-            "personal",
-            Route::NewRun,
-        );
-        let mut phone = make_workspace_runner(
-            71,
-            (390.0, 844.0),
-            &catalog,
-            "personal",
-            Route::NewRun,
-        );
+        let mut desktop = draft_runner(70, (1440.0, 900.0), &catalog);
+        let mut phone = draft_runner(71, (390.0, 844.0), &catalog);
+        share_opening(desktop.state_mut(), phone.state_mut());
         let key = write_agent_inbox(&mut desktop);
         phone.state_mut().set_plugin_input(
             key.clone(),
@@ -1519,8 +1532,10 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
         );
         send_deltas(&mut desktop, &mut phone, 100);
 
-        desktop.state_mut().select_owner(OwnerId::Personal);
-        desktop.state_mut().navigate_workspace(Route::NewRun);
+        desktop
+            .state_mut()
+            .select_owner(heiko_ui_plugin::sample::CEO);
+        desktop.state_mut().navigate_workspace(draft_route());
         desktop.set_composer("/");
         let seed = extract_class_a_deltas(
             &desktop.state_mut().take_workspace_events(),
@@ -1539,7 +1554,7 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
         assert!(is_causal_write(
             &events[0],
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.personal",
+            DRAFT,
             None,
         ));
         for delta in extract_class_a_deltas(&events).into_iter().chain(seed) {
@@ -1548,7 +1563,7 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
                 102,
             );
         }
-        desktop.state_mut().navigate_workspace(Route::NewRun);
+        desktop.state_mut().navigate_workspace(draft_route());
         assert_eq!(desktop.state().composer_text(), "");
         assert_eq!(phone.state().composer_text(), "");
         assert_converged(&desktop, &phone);

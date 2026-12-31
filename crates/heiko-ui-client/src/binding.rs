@@ -258,7 +258,7 @@ mod tests {
     fn client_binding_lifetime_paints_one_key_set_and_retains_only_on_request()
     {
         let mut registry = Registry::default();
-        let page_owner = owner(1, heiko_identity::OwnerId::Personal);
+        let page_owner = owner(1, heiko_identity::sample::CEO);
         let page = registry.mount(page_owner.clone()).unwrap();
         let root_owner = Owner {
             surface: "root".into(),
@@ -340,14 +340,14 @@ mod tests {
             match action {
                 0..=2 => {
                     let workspace = if action == 0 {
-                        heiko_identity::OwnerId::Personal
+                        heiko_identity::sample::CEO
                     } else if action == 1 {
                         agent
                     } else {
                         mounted[window]
                             .as_ref()
                             .and_then(|(_, owner)| owner.workspace)
-                            .unwrap_or(heiko_identity::OwnerId::Personal)
+                            .unwrap_or(heiko_identity::sample::CEO)
                     };
                     let owner = owner(window as u64, workspace);
                     mounted[window] =

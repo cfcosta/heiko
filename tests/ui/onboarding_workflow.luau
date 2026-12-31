@@ -18,6 +18,6 @@ t.screen_property("onboarding workflow never launches a run on a clone update", 
 	checkout.complete(app, first, "Failed")
 	checkout.complete(app, last, "Failed")
 	t.equal(#app:take_events(), 0)
-	app:assert_route("Issues { view: Board, column: None, filters: {} }")
+	app:assert_route("Home")
 	require("ui").assert_not_hittable(app, "Retry clone")
 end, { cases = 8 })

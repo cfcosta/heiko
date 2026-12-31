@@ -38,8 +38,9 @@ type StepInput = {
 
 local M = {}
 
-function M.personal(env: MemoryEnv): boolean
-	return env.owner ~= nil and (env.owner.id == "personal" or env.owner.name == "ceo")
+-- Only `ceo` keeps the preferences that the whole team reads.
+function M.keeps_shared(env: MemoryEnv): boolean
+	return env.owner ~= nil and env.owner.name == "ceo"
 end
 
 local function need_string(args: { [string]: any }, key: string): string
@@ -96,7 +97,7 @@ local function writable(env: MemoryEnv, id: string, requested: unknown, request:
 		error(err, 0)
 	end
 	if scope == scopes.user then
-		if not M.personal(env) or (request ~= nil and not request.has_person) then
+		if not M.keeps_shared(env) or (request ~= nil and not request.has_person) then
 			error("Shared preferences are read-only here. Use owner scope for workspace notes.", 0)
 		end
 	end

@@ -7,9 +7,8 @@
 ## Working in a checkout
 
 Add an existing local Git or colocated Jujutsu repository, or sign in
-to GitHub and clone one. Choose a checkout in **New run** for personal
-work. For an agent, [request a change](#requesting-a-code-change) in
-its chat. Each change has its own jj workspace in one repository.
+to GitHub and clone one. [Ask an agent for a change](#requesting-a-code-change)
+in its chat. Each change has its own jj workspace in one repository.
 Reopening a change keeps the same checkout. For another repository,
 start a separate change.
 
@@ -26,11 +25,10 @@ are tied to the remote name and remain available until you revoke them.
 
 | Session                                   | Built-in coding tools for in-process models on Unix       |
 | ----------------------------------------- | --------------------------------------------------------- |
-| Personal with a checkout                  | File and VCS tools, plus `exec_command` and `write_stdin` |
-| Named agent with a checkout               | Confined file tools and VCS tools                         |
+| With a checkout                           | File and VCS tools, plus `exec_command` and `write_stdin` |
 | **No checkout** or the chat with an agent | Confined file tools in a private run directory            |
 
-A named agent's [workspace](../decisions/0091-agent-workspaces.md)
+An agent's [workspace](../decisions/0091-agent-workspaces.md)
 for programs, apps, skills and memory is separate from a run's checkout.
 Luau plugins can read the selected checkout's `id` and `name` from
 `env.run.checkout` when present.

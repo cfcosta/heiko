@@ -381,7 +381,7 @@ mod tests {
             runner.open(Route::Conversations);
             runner.paste_content(content());
             assert_eq!(runner.state().active_composer_image_count(), 0);
-            runner.open(Route::NewRun);
+            runner.open(Route::run_id("run-1"));
             runner.paste_content(content());
             assert_eq!(runner.state().active_composer_image_count(), 1);
         }
@@ -615,7 +615,7 @@ return ui.root {{
         workspace.apply(
             &HostUpdate::Catalog(Box::new(Catalog {
                 owners: Some(OwnerCatalog::new([(
-                    heiko_ui_plugin::OwnerId::Personal,
+                    heiko_ui_plugin::sample::CEO,
                     "Work",
                 )])),
                 ..Default::default()
@@ -625,7 +625,7 @@ return ui.root {{
         workspace.apply(
             &HostUpdate::Run(Box::new(
                 RunView::new(RunId("r-71".into()), "Run", "coder", "model")
-                    .in_owner(heiko_ui_plugin::OwnerId::Personal, "work"),
+                    .in_owner(heiko_ui_plugin::sample::CEO, "work"),
             )),
             0,
         );

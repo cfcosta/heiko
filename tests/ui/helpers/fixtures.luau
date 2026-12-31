@@ -37,18 +37,14 @@ local function with(defaults, fields)
 	return defaults
 end
 
--- Host catalogs use a personal entry and agent data keyed by stable UUID.
+-- Host catalogs key each agent and its data by stable UUID.
 function fixtures.owners(entries)
-	local owners = { personal = { name = "Personal", data = {} }, agents = {} }
+	local owners = { agents = {} }
 	for _, entry in ipairs(entries) do
 		local info = { name = entry.name or entry.id, data = entry.data or {} }
-		if entry.id == "personal" then
-			owners.personal = info
-		else
-			local id = assert(string.match(entry.id, "^agent%-(.+)$"), "expected agent owner ID")
-			assert(owners.agents[id] == nil, "duplicate agent in catalog fixture")
-			owners.agents[id] = info
-		end
+		local id = assert(string.match(entry.id, "^agent%-(.+)$"), "expected agent owner ID")
+		assert(owners.agents[id] == nil, "duplicate agent in catalog fixture")
+		owners.agents[id] = info
 	end
 	return owners
 end
@@ -126,8 +122,8 @@ end
 
 function fixtures.outputs_owner(meta)
 	return {
-		id = "personal",
-		name = "Personal",
+		id = "agent-0199b283-f06a-722b-8c75-476700ee1000",
+		name = "ceo",
 		data = { ["heiko-outputs"] = meta or { outputs = empty } },
 	}
 end
@@ -156,11 +152,11 @@ function fixtures.outputs_run(id, owner, outputs)
 	})
 end
 
--- Fresh clients start in Personal. Alpha is its display name in these fixtures.
+-- The agent the tests start on, named Alpha here.
 function fixtures.seed_alpha(app)
 	app:seed_catalog({
 		owners = fixtures.owners({
-			{ id = "personal", name = "Alpha" },
+			{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "Alpha" },
 		}),
 	})
 end
@@ -169,7 +165,7 @@ function fixtures.seed_alpha_beta(app)
 	app:seed_catalog({
 		owners = fixtures.owners({
 			{ id = fixtures.scope("beta"), name = "Beta" },
-			{ id = "personal", name = "Alpha" },
+			{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "Alpha" },
 		}),
 	})
 end
@@ -178,17 +174,9 @@ function fixtures.seed_waiting(app, id, title, prompt)
 	app:seed_run({
 		id = id,
 		title = title,
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = prompt,
-	})
-end
-
--- The host's answer to a New run request: the run it asked for.
-function fixtures.answer_new_run(app, ask)
-	app:seed_run({
-		id = "reply-" .. ask.prompt, title = ask.prompt, owner = "personal", checkout = ask.checkout,
-		model = ask.model.model, prompt = ask.prompt, request = ask.request,
 	})
 end
 

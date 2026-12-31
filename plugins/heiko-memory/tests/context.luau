@@ -16,9 +16,10 @@ t.case("the next session and owner Memory page read the same editable context", 
 	t.equal(t.ui.has_text(nextRun:page("notes", { owner = "milo" }), fact), true)
 	t.equal(t.ui.has_text(nextRun:page("notes", { owner = "milo", drafts = { search = "absent" } }), fact), false)
 	t.equal(t.ui.has_text(nextRun:app_page_of("notes", {}), fact), false)
-	local personal = t.run({ files = files })
-	t.equal(pcall(personal.tool, personal, "memory_context", {}), false)
-	t.equal(string.find(personal:start({}).context[1], fact, 1, true), nil)
+	-- The shared notes page and jobs have no folder of an agent.
+	local bare = t.run({ files = files })
+	t.equal(pcall(bare.tool, bare, "memory_context", {}), false)
+	t.equal(string.find(bare:start({}).context[1], fact, 1, true), nil)
 
 	files[path] = "Orbit renews in June."
 	t.equal(pcall(nextRun.tool, nextRun, "memory_context", { previous = fact, text = "" }), false)

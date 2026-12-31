@@ -54,7 +54,7 @@ end
 
 local function seed_cross_owner(app)
 	app:host_update(make_catalog({
-		{ id = "personal", name = "alpha" },
+		{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "alpha" },
 		{ id = fixtures.scope("beta"), name = "beta" },
 	}))
 	app:host_update({
@@ -68,13 +68,13 @@ local function seed_cross_owner(app)
 		),
 	})
 	app:host_update({
-		Run = make_run("alpha-work", "Shared run title", "personal", "#10", "Running", false),
+		Run = make_run("alpha-work", "Shared run title", "agent-0199b283-f06a-722b-8c75-476700ee1000", "#10", "Running", false),
 	})
 	app:host_update({
 		Run = make_run("beta-work", "Shared run title", fixtures.scope("beta"), "#22", "Running", false),
 	})
 	app:host_update({
-		Run = make_run("alpha-idle", "Shared run title", "personal", "#30", { Finished = "Stop" }, false),
+		Run = make_run("alpha-idle", "Shared run title", "agent-0199b283-f06a-722b-8c75-476700ee1000", "#30", { Finished = "Stop" }, false),
 	})
 	app:host_update({
 		Run = make_run("beta-idle", "Shared run title", fixtures.scope("beta"), "#99", { Finished = "Stop" }, false),
@@ -83,7 +83,7 @@ end
 
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen(
-		"client_active_work " .. mode .. " orders lanes, moves run to waiting, opens by semantic ID, preserves Back and NewRun owner",
+		"client_active_work " .. mode .. " orders lanes, moves run to waiting, opens by semantic ID, and opens its agent's chat",
 		function(app)
 			app[mode](app)
 			local min_x = mode == "desktop" and 244 or nil
@@ -110,7 +110,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 
 			-- Move alpha-work to waiting (Interrupted -> Needs you).
 			app:host_update({
-				Run = make_run("alpha-work", "Shared run title", "personal", "#10", "Interrupted", false),
+				Run = make_run("alpha-work", "Shared run title", "agent-0199b283-f06a-722b-8c75-476700ee1000", "#10", "Interrupted", false),
 			})
 			app:assert_layout_clean()
 			local moved_wait = text_index(app, "Needs you 2", min_x)
@@ -121,15 +121,9 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			click_row(app, "beta · #99", "Shared run title", min_x)
 			app:assert_route('Run(RunId("beta-idle"))')
 
-			-- A new request always returns to the personal workspace.
-			click_button(app, "New run")
-			app:assert_route("NewRun")
-			ui.click(app, "composer-input")
-			app:type("follow up")
-			ui.click(app, "composer-submit")
-			local launched = ui.events(app, "NewRun")
-			t.equal(#launched, 1, "NewRun emitted once")
-			t.equal(launched[1].owner, nil, "a personal request cannot supply an agent identity")
+			-- Writing to an agent from there reaches the one it belongs to.
+			click_button(app, "Message your agent")
+			t.equal(app:active_owner(), fixtures.scope("beta"))
 		end
 	)
 end
@@ -169,7 +163,7 @@ t.screen("client_active_work close and late status update do not resurrect close
 
 	-- Removing an owner from the roster also removes their remaining rows.
 	app:host_update(make_catalog({
-		{ id = "personal", name = "alpha" },
+		{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "alpha" },
 	}))
 	app:assert_route("Active")
 	t.equal(has_text(app, "beta · #99", 244), false, "removed owner idle run removed")
@@ -183,7 +177,7 @@ t.screen("client_active_work opens directly on bundled client root and preserves
 	app:open("client-unloaded")
 	app:open("client-active")
 	app:host_update(make_catalog({
-		{ id = "personal", name = "heiko" },
+		{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "heiko" },
 	}))
 	require_client_root(app)
 	app:assert_route("Active")

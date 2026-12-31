@@ -9,6 +9,13 @@
     }
   },
   "owner_data": {
+    "agent-0199b283-f06a-722b-8c75-476700ee1000": {
+      "edited": 1789827200000,
+      "nav": {
+        "detail": "8 memories"
+      },
+      "notes": 8
+    },
     "agent-0199b283-f06a-722b-8c75-476700ee1001": {
       "edited": 1789827200000,
       "nav": {
@@ -22,211 +29,10 @@
         "detail": "1 memory"
       },
       "notes": 1
-    },
-    "personal": {
-      "edited": 1789827200000,
-      "nav": {
-        "detail": "8 memories"
-      },
-      "notes": 8
     }
   },
   "pages": {
-    "agent-0199b283-f06a-722b-8c75-476700ee1001": {
-      "children": [
-        {
-          "before": [
-            {
-              "focus": null,
-              "id": "search",
-              "piece": "search",
-              "placeholder": "Search memories",
-              "submit": null
-            }
-          ],
-          "id": "view",
-          "piece": "tabs",
-          "tabs": [
-            {
-              "badge": "3",
-              "children": [
-                {
-                  "children": [
-                    {
-                      "age": "2 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "docbert · src/search/bm25.rs",
-                      "title": "#2 · BM25 tokenizer indexes snake_case and CamelCase both whole and split into sub-tokens",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "2"
-                        },
-                        "plugin": null
-                      }
-                    },
-                    {
-                      "age": "3 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "docbert · src/ingest/pdf.rs",
-                      "title": "#1 · Run OCR only on PDF pages lacking an embedded text layer so born-digital PDFs stay fast",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "1"
-                        },
-                        "plugin": null
-                      }
-                    },
-                    {
-                      "age": "4 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "ColBERT late-interaction scoring scales linearly with candidate count; capping at 50 keeps p99 latency under 25 ms.",
-                      "title": "#0 · BM25 recalls top 200 candidates and ColBERT reranks only the top 50",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "0"
-                        },
-                        "plugin": null
-                      }
-                    }
-                  ],
-                  "piece": "stack"
-                }
-              ],
-              "label": "Wake view"
-            },
-            {
-              "badge": "3",
-              "children": [
-                {
-                  "age": "2 days ago",
-                  "links": "1 file",
-                  "piece": "note",
-                  "pill": null,
-                  "text": "docbert · src/search/bm25.rs",
-                  "title": "#2 · BM25 tokenizer indexes snake_case and CamelCase both whole and split into sub-tokens",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "2"
-                    },
-                    "plugin": null
-                  }
-                },
-                {
-                  "age": "3 days ago",
-                  "links": "1 file",
-                  "piece": "note",
-                  "pill": null,
-                  "text": "docbert · src/ingest/pdf.rs",
-                  "title": "#1 · Run OCR only on PDF pages lacking an embedded text layer so born-digital PDFs stay fast",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "1"
-                    },
-                    "plugin": null
-                  }
-                },
-                {
-                  "age": "4 days ago",
-                  "links": "1 file",
-                  "piece": "note",
-                  "pill": null,
-                  "text": "ColBERT late-interaction scoring scales linearly with candidate count; capping at 50 keeps p99 latency under 25 ms.",
-                  "title": "#0 · BM25 recalls top 200 candidates and ColBERT reranks only the top 50",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "0"
-                    },
-                    "plugin": null
-                  }
-                }
-              ],
-              "label": "All memories"
-            }
-          ]
-        }
-      ],
-      "piece": "stack"
-    },
-    "agent-0199b283-f06a-722b-8c75-476700ee1002": {
-      "children": [
-        {
-          "before": [
-            {
-              "focus": null,
-              "id": "search",
-              "piece": "search",
-              "placeholder": "Search memories",
-              "submit": null
-            }
-          ],
-          "id": "view",
-          "piece": "tabs",
-          "tabs": [
-            {
-              "badge": "1",
-              "children": [
-                {
-                  "children": [
-                    {
-                      "age": "1 day ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "homelab · hosts/nas/backup.nix",
-                      "title": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "0"
-                        },
-                        "plugin": null
-                      }
-                    }
-                  ],
-                  "piece": "stack"
-                }
-              ],
-              "label": "Wake view"
-            },
-            {
-              "badge": "1",
-              "children": [
-                {
-                  "age": "1 day ago",
-                  "links": "1 file",
-                  "piece": "note",
-                  "pill": null,
-                  "text": "homelab · hosts/nas/backup.nix",
-                  "title": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "0"
-                    },
-                    "plugin": null
-                  }
-                }
-              ],
-              "label": "All memories"
-            }
-          ]
-        }
-      ],
-      "piece": "stack"
-    },
-    "personal": {
+    "agent-0199b283-f06a-722b-8c75-476700ee1000": {
       "children": [
         {
           "before": [
@@ -458,14 +264,14 @@
       ],
       "piece": "stack"
     },
-    "personal/0": {
+    "agent-0199b283-f06a-722b-8c75-476700ee1000/0": {
       "children": [
         {
           "children": [
             {
               "action": "heiko.open",
               "args": {
-                "owner": "personal",
+                "owner": "agent-0199b283-f06a-722b-8c75-476700ee1000",
                 "page": "notes"
               },
               "icon": "back",
@@ -548,14 +354,14 @@
       ],
       "piece": "stack"
     },
-    "personal/0-3": {
+    "agent-0199b283-f06a-722b-8c75-476700ee1000/0-3": {
       "children": [
         {
           "children": [
             {
               "action": "heiko.open",
               "args": {
-                "owner": "personal",
+                "owner": "agent-0199b283-f06a-722b-8c75-476700ee1000",
                 "page": "notes"
               },
               "icon": "back",
@@ -723,6 +529,200 @@
           "open": true,
           "piece": "disclosure",
           "title": "Memories in #0-3"
+        }
+      ],
+      "piece": "stack"
+    },
+    "agent-0199b283-f06a-722b-8c75-476700ee1001": {
+      "children": [
+        {
+          "before": [
+            {
+              "focus": null,
+              "id": "search",
+              "piece": "search",
+              "placeholder": "Search memories",
+              "submit": null
+            }
+          ],
+          "id": "view",
+          "piece": "tabs",
+          "tabs": [
+            {
+              "badge": "3",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "age": "2 days ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "docbert · src/search/bm25.rs",
+                      "title": "#2 · BM25 tokenizer indexes snake_case and CamelCase both whole and split into sub-tokens",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "2"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "3 days ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "docbert · src/ingest/pdf.rs",
+                      "title": "#1 · Run OCR only on PDF pages lacking an embedded text layer so born-digital PDFs stay fast",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "1"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "4 days ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "ColBERT late-interaction scoring scales linearly with candidate count; capping at 50 keeps p99 latency under 25 ms.",
+                      "title": "#0 · BM25 recalls top 200 candidates and ColBERT reranks only the top 50",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "0"
+                        },
+                        "plugin": null
+                      }
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "Wake view"
+            },
+            {
+              "badge": "3",
+              "children": [
+                {
+                  "age": "2 days ago",
+                  "links": "1 file",
+                  "piece": "note",
+                  "pill": null,
+                  "text": "docbert · src/search/bm25.rs",
+                  "title": "#2 · BM25 tokenizer indexes snake_case and CamelCase both whole and split into sub-tokens",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "2"
+                    },
+                    "plugin": null
+                  }
+                },
+                {
+                  "age": "3 days ago",
+                  "links": "1 file",
+                  "piece": "note",
+                  "pill": null,
+                  "text": "docbert · src/ingest/pdf.rs",
+                  "title": "#1 · Run OCR only on PDF pages lacking an embedded text layer so born-digital PDFs stay fast",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "1"
+                    },
+                    "plugin": null
+                  }
+                },
+                {
+                  "age": "4 days ago",
+                  "links": "1 file",
+                  "piece": "note",
+                  "pill": null,
+                  "text": "ColBERT late-interaction scoring scales linearly with candidate count; capping at 50 keeps p99 latency under 25 ms.",
+                  "title": "#0 · BM25 recalls top 200 candidates and ColBERT reranks only the top 50",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "0"
+                    },
+                    "plugin": null
+                  }
+                }
+              ],
+              "label": "All memories"
+            }
+          ]
+        }
+      ],
+      "piece": "stack"
+    },
+    "agent-0199b283-f06a-722b-8c75-476700ee1002": {
+      "children": [
+        {
+          "before": [
+            {
+              "focus": null,
+              "id": "search",
+              "piece": "search",
+              "placeholder": "Search memories",
+              "submit": null
+            }
+          ],
+          "id": "view",
+          "piece": "tabs",
+          "tabs": [
+            {
+              "badge": "1",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "age": "1 day ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "homelab · hosts/nas/backup.nix",
+                      "title": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "0"
+                        },
+                        "plugin": null
+                      }
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "Wake view"
+            },
+            {
+              "badge": "1",
+              "children": [
+                {
+                  "age": "1 day ago",
+                  "links": "1 file",
+                  "piece": "note",
+                  "pill": null,
+                  "text": "homelab · hosts/nas/backup.nix",
+                  "title": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "0"
+                    },
+                    "plugin": null
+                  }
+                }
+              ],
+              "label": "All memories"
+            }
+          ]
         }
       ],
       "piece": "stack"
@@ -945,7 +945,7 @@
                     "page": "notes",
                     "params": {
                       "note": "8",
-                      "owner": "personal"
+                      "owner": "agent-0199b283-f06a-722b-8c75-476700ee1000"
                     },
                     "plugin": null
                   }
@@ -957,7 +957,7 @@
                     "page": "notes",
                     "params": {
                       "note": "9",
-                      "owner": "personal"
+                      "owner": "agent-0199b283-f06a-722b-8c75-476700ee1000"
                     },
                     "plugin": null
                   }

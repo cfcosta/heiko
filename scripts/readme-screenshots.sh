@@ -32,7 +32,6 @@ shots='
 issue              issue             8
 issues-board       issues-board      7
 issues-list        issues-list       7
-new-run            new-run           7
 run-investigating  run-investigating 7
 repositories       repositories      7
 crew               crew              8
@@ -42,7 +41,6 @@ vcs                log               7  --steps 0
 compare            compare           7  --finished
 pull-request       pr                7  --finished
 pushed             pushed            7  --steps 0
-ask                ask               8
 uploads            uploads           7  --steps 0
 agents             agents            7
 agent              agent             7
@@ -67,7 +65,6 @@ model              model             7
 phones             phones            7
 phone-issue        issue             8  --phone
 phone-board        issues-board      7  --phone
-phone-ask          ask               8  --phone
 phone-pair         pair-scan         7  --phone
 '
 

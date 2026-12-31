@@ -27,9 +27,9 @@ local function search(app, width)
 end
 
 t.screen("client_search keeps a result by identity when paging, resizing and editing", function(app)
-	app:seed_catalog({ owners = fixtures.owners({ { id = "personal", name = "Palette" } }) })
+	app:seed_catalog({ owners = fixtures.owners({ { id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "Palette" } }) })
 	for i = 1, 27 do
-		app:seed_run({ id = "palette-" .. i, title = "Palette match " .. i, owner = "personal" })
+		app:seed_run({ id = "palette-" .. i, title = "Palette match " .. i, owner = "agent-0199b283-f06a-722b-8c75-476700ee1000" })
 	end
 	open(app)
 	search(app)
@@ -54,7 +54,7 @@ end)
 
 t.screen("client_search opens the exact repository action and excludes first-run setup", function(app)
 	app:seed_catalog({
-		owners = fixtures.owners({ { id = "personal", name = "Palette" } }),
+		owners = fixtures.owners({ { id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "Palette" } }),
 		repos = { { name = "same-prefix-one" }, { name = "same-prefix-two" } },
 	})
 	open(app)
@@ -91,13 +91,13 @@ t.screen("client_search opens the owner page without sending route fields as par
 	app:take_events()
 	app:key("enter")
 	local destination = app:route()
-	t.equal(destination, 'Plugin { plugin: "heiko-luau-plugins", page: "luau-plugins", params: {"entry": "heiko-memory", "owner": "personal", "page": "notes"} }')
+	t.equal(destination, 'Plugin { plugin: "heiko-luau-plugins", page: "luau-plugins", params: {"entry": "heiko-memory", "owner": "agent-0199b283-f06a-722b-8c75-476700ee1000", "page": "notes"} }')
 	local events = app:take_events()
 	t.equal(#events, 1)
 	local fetch = assert(events[1].PluginFetch)
 	t.equal(fetch.plugin, "heiko-luau-plugins")
 	t.equal(fetch.query, {
 		view = "page", decide = false, drafts = {}, page = "notes", plugin = "heiko-memory",
-		scope = { owner = "personal" }, params = {},
+		scope = { owner = "agent-0199b283-f06a-722b-8c75-476700ee1000" }, params = {},
 	})
 end)

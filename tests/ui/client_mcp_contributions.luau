@@ -17,7 +17,7 @@ end
 
 local function make_catalog(servers)
 	return fixtures.catalog({
-		owners = fixtures.owners({ { id = "personal", name = "Personal" } }),
+		owners = fixtures.owners({ { id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "ceo" } }),
 		plugin_data = {
 			["heiko-mcp"] = { started = true, servers = servers },
 		},
@@ -70,7 +70,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				make_server("beta", "failed", "mcp__beta__search", "search", { destructiveHint = true }),
 			}
 			app:host_update(make_catalog(servers))
-			app:host_update(make_live_run("run-mcp-1", "personal"))
+			app:host_update(make_live_run("run-mcp-1", "agent-0199b283-f06a-722b-8c75-476700ee1000"))
 			assert_no_secrets(app)
 			app:assert_layout_clean()
 			t.equal(find_button(app, "Approve"), nil)
@@ -162,7 +162,7 @@ t.screen(
 		app:host_update(make_catalog(
 			{ make_server("alpha", "connected", "mcp__alpha__search", "search", { readOnlyHint = true }) }
 		))
-		app:host_update(make_live_run("run-withdraw", "personal"))
+		app:host_update(make_live_run("run-withdraw", "agent-0199b283-f06a-722b-8c75-476700ee1000"))
 		click_button(app, "MCP tool run")
 
 		app:run_event({

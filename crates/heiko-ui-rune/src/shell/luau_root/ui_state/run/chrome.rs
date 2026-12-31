@@ -1,104 +1,28 @@
-//! Client projections for starting a session and steering an open one.
+//! Client projections for steering an open session.
 
 use heiko_ui_client::bridge::state::run::{
-    LaunchStatusView,
-    NewRunLaunchRow,
-    NewRunReadyIssueRow,
-    NewRunRecentRow,
-    NewRunState,
     PendingSteerRow,
     RunAlertView,
     RunChromeReady,
     RunChromeState,
     SteerDeliveryView,
 };
-use heiko_ui_state::{
-    launch::LaunchState,
-    route::Route,
-    run_display::RunDisplay,
-};
+use heiko_ui_state::route::Route;
 use serde_json::{Map, Value};
 
 use super::super::insert_opt;
 use crate::{
     RuneShellState,
-    shell::luau_root::{
-        MAX_LABEL_BYTES,
-        display_capped as capped,
-        tracker::tracker,
-    },
+    shell::luau_root::{MAX_LABEL_BYTES, display_capped as capped},
     state::SteeringDelivery,
 };
 
-const NEW_RUN_HEADLINE: &str = "What should this run do?";
-const MAX_LAUNCHES: usize = 32;
-const MAX_READY_ISSUES: usize = 6;
 const MAX_TITLE_BYTES: usize = 8192;
 const MAX_TEXT_BYTES: usize = 4096;
 const MAX_ERROR_BYTES: usize = 400;
 
 pub(super) fn insert(map: &mut Map<String, Value>, state: &RuneShellState) {
-    insert_opt(map, "new_run", capture_new_run(state));
     insert_opt(map, "run_chrome", capture_run_chrome(state));
-}
-
-fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
-    let (owner, launches, recent_runs) = state.with_workspace(|workspace| {
-        if !matches!(workspace.route(), Route::NewRun) {
-            return None;
-        }
-        let owner = workspace.owner;
-        let launches: Vec<NewRunLaunchRow> = workspace
-            .launches
-            .all()
-            .iter()
-            .take(MAX_LAUNCHES)
-            .map(|launch| {
-                let status = match &launch.state {
-                    LaunchState::Pending => LaunchStatusView::Pending,
-                    LaunchState::Failed(reason) => LaunchStatusView::Failed {
-                        reason: capped(reason, 320),
-                    },
-                };
-                NewRunLaunchRow {
-                    request: launch.request,
-                    headline: capped(&launch.headline(), 200),
-                    model: capped(&launch.ask.model.model, 120),
-                    status,
-                }
-            })
-            .collect();
-        let recent_runs = workspace
-            .recent_runs()
-            .map(|run| NewRunRecentRow {
-                run: run.id.0.to_string(),
-                title: capped(&run.title, 200),
-                status: RunDisplay::of(run).word(),
-            })
-            .collect();
-        Some((owner, launches, recent_runs))
-    })?;
-    let ready_issues: Vec<NewRunReadyIssueRow> = tracker(state, owner)
-        .map(|(_, book)| {
-            book.issues
-                .iter()
-                .filter(|issue| issue.can_start_change())
-                .take(MAX_READY_ISSUES)
-                .map(|issue| NewRunReadyIssueRow {
-                    id: issue.id.clone(),
-                    title: capped(&issue.title, 200),
-                    priority: capped(&issue.priority, 16),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    Some(NewRunState {
-        headline: NEW_RUN_HEADLINE,
-        launches,
-        ready_issues,
-        recent_runs,
-    })
 }
 
 fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState<'_>> {
@@ -159,74 +83,4 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState<'_>> {
             alert,
         })))
     })
-}
-
-#[test]
-fn returning_to_personal_work_cannot_open_an_agents_recent_session() {
-    use heiko_ui_state::{
-        catalog::{Catalog, OwnerCatalog},
-        update::HostUpdate,
-        view::RunView,
-    };
-    let mut state = RuneShellState::new_workspace(1440.);
-    let peer = heiko_ui_plugin::agents::AgentId::allocate().scope();
-    let owners = OwnerCatalog::new([(peer, "Reviewer")]);
-    state.apply_host_update(
-        &HostUpdate::catalog(Catalog {
-            owners: Some(owners),
-            ..Catalog::default()
-        }),
-        1,
-    );
-    state.navigate_workspace(Route::NewRun);
-    let mine = RunView::new(
-        heiko_agent::tool::RunId("mine".into()),
-        "Mine",
-        "coder",
-        "model",
-    );
-    state.apply_host_update(&HostUpdate::Run(Box::new(mine)), 2);
-    for n in 0..7 {
-        let mut run = RunView::new(
-            heiko_agent::tool::RunId(format!("peer-{n}").into()),
-            "Agent",
-            "coder",
-            "model",
-        );
-        run.owner = peer;
-        state.apply_host_update(&HostUpdate::Run(Box::new(run)), 3 + n as u64);
-    }
-    let recent = capture_new_run(&state).unwrap().recent_runs;
-    assert_eq!(recent.len(), 1);
-    assert_eq!(recent[0].run, "mine");
-    state.select_owner(peer);
-    state.navigate_workspace(Route::NewRun);
-    let recent = capture_new_run(&state).unwrap().recent_runs;
-    assert_eq!(recent.len(), 1);
-    assert_eq!(recent[0].run, "mine");
-
-    let click = |state: &mut RuneShellState, kind: &str, run: &str| {
-        let _ = crate::shell::luau_root::ui_dispatch::apply(
-            state,
-            serde_json::json!({"kind":kind,"run":run}),
-        );
-    };
-    for stale in ["peer-6", "peer-0", "absent"] {
-        click(&mut state, "new_run_open_recent_run", stale);
-        assert_eq!(state.route(), Route::NewRun);
-    }
-    click(&mut state, "new_run_open_recent_run", &recent[0].run);
-    assert_eq!(state.route(), Route::run_id(recent[0].run.clone()));
-
-    state.select_owner(peer);
-    state.navigate_workspace(Route::Conversations);
-    click(&mut state, "new_run_open_recent_run", &recent[0].run);
-    click(&mut state, "conversation_open", "mine");
-    assert_eq!(state.route(), Route::Conversations);
-    assert!(state.conversation_focus.is_none());
-
-    click(&mut state, "conversation_open", "peer-0");
-    assert_eq!(state.route(), Route::run_id("peer-0"));
-    state.select_owner(heiko_ui_plugin::OwnerId::Personal);
-    assert!(state.conversation_focus.is_none());
 }

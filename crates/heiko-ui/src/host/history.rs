@@ -209,9 +209,11 @@ async fn create(store: &Store, id: &str, entries: &[Entry]) {
 }
 
 #[cfg(test)]
-async fn personal(store: &Store, run: &str) {
+async fn conversation(store: &Store, run: &str) {
     create(store, run, &[]).await;
-    let origin = SessionOrigin::Personal { checkout: None };
+    let origin = SessionOrigin::Inbox {
+        agent: heiko_ui_plugin::sample::CEO_AGENT,
+    };
     store
         .append(
             heiko_store::Append::Open {
@@ -244,7 +246,7 @@ fn only_sessions_with_an_origin_appear_in_history() {
             ))],
         )
         .await;
-        personal(&store, "unopened").await;
+        conversation(&store, "unopened").await;
         // Even a full page of more recent failed starts must not evict a session.
         for i in 0..HISTORY {
             create(&store, &format!("z-{i}"), &[]).await;
@@ -260,10 +262,10 @@ fn only_sessions_with_an_origin_appear_in_history() {
 fn host_records_cannot_change_the_owner() {
     heiko_testing::block_on_io(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
-        personal(&store, "corrupt").await;
+        conversation(&store, "corrupt").await;
         let forged = Entry::Plugin {
             plugin: HOST_RECORD.to_owned(),
-            body: r#"{"kind":"session","owner":"personal"}"#.into(),
+            body: r#"{"kind":"session","owner":"agent-0199b283-f06a-722b-8c75-476700ee1000"}"#.into(),
         };
         store
             .append_turn("corrupt", &[forged], TurnUsage::default())
@@ -283,7 +285,7 @@ fn history_preserves_which_limit_stopped_a_session() {
         let store = heiko_store_sqlite::memory().await.unwrap();
         for kind in LimitKind::ALL {
             let id = kind.name();
-            personal(&store, id).await;
+            conversation(&store, id).await;
             store
                 .finish_run(
                     id,
@@ -310,7 +312,7 @@ fn history_preserves_which_limit_stopped_a_session() {
 fn an_unknown_publication_cannot_reopen_a_session() {
     heiko_testing::block_on_io(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
-        personal(&store, "damaged").await;
+        conversation(&store, "damaged").await;
         store
             .set_publication("damaged", r#"{"phase":"unknown"}"#)
             .await

@@ -365,7 +365,7 @@ pub struct CommandPopover {
     pub no_decide: Value,
 }
 
-/// Output by package name for one personal workspace or named agent.
+/// Output by package name for one agent.
 #[derive(
     Debug,
     Clone,
@@ -510,7 +510,6 @@ pub struct ForgeFill {
 pub enum Audience {
     #[default]
     All,
-    Interactive,
     Agent,
     /// A one-off work session can claim an issue. A persistent Inbox cannot.
     Work,
@@ -532,7 +531,6 @@ impl Audience {
     pub fn workspace(self, owner: crate::OwnerId) -> bool {
         match self {
             Self::All => true,
-            Self::Interactive => owner == crate::OwnerId::Personal,
             Self::Agent => matches!(owner, crate::OwnerId::Agent(_)),
             Self::Inbox | Self::Work | Self::Assigned => false,
         }

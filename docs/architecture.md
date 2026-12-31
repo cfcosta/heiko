@@ -2,16 +2,18 @@
 
 ## Owners, sessions and checkouts
 
-A person has one personal workspace and can register named agents. Every
-session and local issue has one owner. A session may also have one checkout.
+A person works with named agents: `ceo`, which heiko creates, and the ones
+hired after it ([0094](decisions/0094-every-conversation-is-with-an-agent.md)).
+Every session and local issue belongs to one agent. A session may also have
+one checkout.
 Two agents can work on the same repository without sharing an issue tracker,
 a conversation or a working copy. Closing the conversation leaves the
 registration and its work intact.
 
 | Object                   | Lifetime and source of truth                                                                                                                             |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Owner                    | `heiko-identity::OwnerId` identifies the personal workspace or an allocated agent. `heiko-agents::roster` resolves the current name, purpose and grants. |
-| Session                  | `SessionOrigin` records the owner and optional checkout. The host resolves that identity again when resuming a stored session.                           |
+| Owner                    | `heiko-identity::OwnerId` identifies an agent. `heiko-agents::roster` resolves the current name, purpose and grants.                                     |
+| Session                  | `SessionOrigin` records the agent, and the checkout of a change. The host resolves that identity again when resuming a stored session.                   |
 | Repository               | The host lists repositories in `repositories.json`. A checkout supplies the working directory and VCS operations for that change.                        |
 | Local issue              | `heiko-issues` stores it under its owner. A handoff files work in the recipient's tracker. GitHub issues and PRs have separate identities.               |
 | Agent workspace          | The name in `workspaces/` points to `homes/<agent-id>/`. The host opens files by identity. A new agent can reuse a former name without inheriting files. |

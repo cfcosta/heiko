@@ -61,6 +61,8 @@ mod watchers;
 mod work;
 use jobs::Jobs;
 use watchers::Watch;
+#[cfg(feature = "testing")]
+pub use work::adopt_change;
 
 /// How often schedules and queues are looked at.
 const TICK: Duration = Duration::from_secs(1);

@@ -8,7 +8,7 @@ local function publish(app, overview)
 	local empty = json.decode("[]")
 	app:host_update(fixtures.catalog({
 		plugins = { { name = "heiko-luau-plugins", description = "Luau plugins", ui = true } },
-		owners = fixtures.owners({ { id = "personal", name = "Work" } }),
+		owners = fixtures.owners({ { id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "Work" } }),
 		slots = empty,
 		plugin_data = { ["heiko-luau-plugins"] = overview },
 	}))

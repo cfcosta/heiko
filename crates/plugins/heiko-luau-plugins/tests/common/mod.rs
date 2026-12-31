@@ -119,10 +119,10 @@ pub fn test_error(result: &TestResult) -> &str {
     result.error.as_deref().unwrap_or_default()
 }
 
-/// A personal session without a checkout.
+/// A direct session without a checkout.
 pub fn run_of(model: &str) -> heiko_ui_plugin::RunCtx {
     heiko_ui_plugin::RunCtx::new(
-        heiko_ui_plugin::agents::SessionOwner::Personal,
+        heiko_ui_plugin::testing::session_owner("heiko"),
         model,
     )
 }
@@ -132,7 +132,7 @@ pub fn memory_store() -> Store {
     block_on_io(heiko_store_sqlite::memory()).unwrap()
 }
 
-/// Bind one plugin to a personal session.
+/// Bind one plugin to a direct session.
 pub fn main_plugin(name: &str, source: &str) -> LuauPlugins {
     LuauPlugins::new(
         vec![active_plugin(name, source)],
@@ -503,8 +503,17 @@ pub fn off_count(records: &[Record]) -> usize {
 }
 
 pub fn action_origin(checkout: Option<&str>) -> heiko_ui_plugin::SessionOrigin {
-    heiko_ui_plugin::SessionOrigin::Personal {
-        checkout: checkout.map(|id| heiko_ui_plugin::RepoId(id.to_owned())),
+    let agent = heiko_ui_plugin::sample::CEO_AGENT;
+    match checkout {
+        None => heiko_ui_plugin::SessionOrigin::Inbox { agent },
+        Some(id) => heiko_ui_plugin::SessionOrigin::Checkout {
+            agent,
+            checkout: heiko_ui_plugin::RepoId(id.to_owned()),
+            delegation: heiko_ui_plugin::agents::work::Delegation {
+                issue: "task".to_owned().try_into().unwrap(),
+                grant: heiko_ui_plugin::host::RequestId::fresh().into(),
+            },
+        },
     }
 }
 

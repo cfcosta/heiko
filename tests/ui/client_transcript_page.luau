@@ -17,7 +17,7 @@ t.screen("client_transcript_page renders windowed items, streams updates, and su
 	app:seed_run({
 		id = "run-alpha",
 		title = "Transcript alpha",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = "Initial alpha prompt",
 	})
@@ -79,14 +79,14 @@ t.screen("client_transcript_page isolates switched runs, replaces same-index ite
 	app:seed_run({
 		id = "run-two",
 		title = "Run Two",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = "Prompt unique to run two",
 	})
 	app:seed_run({
 		id = "run-one",
 		title = "Run One",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = "Prompt unique to run one",
 	})
@@ -107,18 +107,11 @@ t.screen("client_transcript_page isolates switched runs, replaces same-index ite
 	app:seed_run({
 		id = "run-two",
 		title = "Run Two",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = "Replaced prompt at index zero",
 	})
 	t.equal(has_text(app, "Replaced prompt at index zero", 244), true, "replacement item renders")
 	t.equal(has_text(app, "Prompt unique to run two", 244), false, "old item at same index is gone")
-	app:assert_layout_clean()
-end)
-
-t.screen("client_transcript_page opens directly on bundled client root", function(app)
-	app:desktop()
-	app:open("new")
-	require("ui").assert_default_root(app)
 	app:assert_layout_clean()
 end)

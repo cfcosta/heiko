@@ -60,7 +60,13 @@ use heiko_ui_plugin::{
 use heiko_ui_state::models::ModelChoice;
 use heiko_vcs::{Checkout, CheckoutRepo, Head, Identity, JjRepository};
 
-use crate::common::host::{REPO, WAIT, disable_memory_after_run, host_config};
+use crate::common::host::{
+    REPO,
+    StartWork as _,
+    WAIT,
+    disable_memory_after_run,
+    host_config,
+};
 
 /// What a write fails with once heiko has closed.
 const CLOSED: &str = "heiko closed";
@@ -1208,11 +1214,7 @@ impl Machine {
         let text = format!("«write {file}»");
         let life = self.life();
         life.mark();
-        let resumed = life.host.block_on(life.host.resume(
-            &id,
-            text.as_str(),
-            &ModelChoice::default(),
-        ));
+        let resumed = life.host.block_on(life.host.resume(&id, text.as_str()));
         match resumed {
             Err(_) if self.blown() => return,
             Err(error) => {
@@ -1238,11 +1240,7 @@ impl Machine {
         let main = self.main.clone();
         let life = self.life();
         life.mark();
-        let resumed = life.host.block_on(life.host.resume(
-            &main,
-            text,
-            &ModelChoice::default(),
-        ));
+        let resumed = life.host.block_on(life.host.resume(&main, text));
         match resumed {
             Ok(()) => {}
             Err(_) if self.blown() => {
@@ -1629,7 +1627,15 @@ fn check(machine: &mut Machine) {
             );
         }
     }
+    // The tests open a change and write to it in two steps. Closing between
+    // them leaves a change nobody has written to.
+    let unsaid = views.iter().filter(|view| {
+        host.block_on(life.raw.first_prompt(&view.id.0))
+            .unwrap()
+            .is_none()
+    });
     let started: BTreeSet<String> = std::iter::once(main.0.to_string())
+        .chain(unsaid.map(|view| view.id.0.to_string()))
         .chain(machine.chats.iter().map(|chat| chat.id.0.to_string()))
         .chain(machine.elsewhere.iter().map(|(run, _)| run.0.to_string()))
         .collect();
@@ -1637,7 +1643,7 @@ fn check(machine: &mut Machine) {
     for view in &views {
         let home = view.checkout.as_ref().expect("a run has a home");
         catalog.repo_by_id(home).expect("its checkout is listed");
-        assert_eq!(view.owner, heiko_ui_plugin::OwnerId::Personal);
+        assert_eq!(catalog.owner(view.owner).unwrap().name, "tester");
     }
 }
 
@@ -1690,7 +1696,7 @@ fn a_chat_cut_off_before_its_first_answer_is_at_home() {
     let home = catalog.repo(REPO).unwrap();
     assert!(catalog.repo("repo-b").is_some());
     assert_eq!(view.checkout.as_ref(), Some(&home.id));
-    assert_eq!(view.owner, heiko_ui_plugin::OwnerId::Personal);
+    assert_eq!(catalog.owner(view.owner).unwrap().name, "tester");
 }
 
 /// The host answers a new chat, or a message to one, only once the
@@ -1731,11 +1737,7 @@ fn a_chat_heiko_showed_outlives_heiko_closing() {
     let text = "«write c9.txt»";
     let life = machine.life();
     life.fuse.arm_at("message user", 0);
-    let resumed = life.host.block_on(life.host.resume(
-        &chat,
-        text,
-        &ModelChoice::default(),
-    ));
+    let resumed = life.host.block_on(life.host.resume(&chat, text));
     life.wait(&chat);
     assert!(machine.blown());
     machine.reopen();

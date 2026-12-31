@@ -4,8 +4,6 @@
 pub(crate) mod commands;
 pub(crate) mod run_changes;
 pub(crate) mod submission;
-use submission::{PendingSaves, Save};
-type ComposerSave = Save<heiko_crdt::egwalker::DraftSlot>;
 type AgentFolder = Arc<
     dyn Fn(heiko_ui_plugin::agents::AgentId) -> Option<std::path::PathBuf>
         + Send
@@ -34,7 +32,7 @@ pub use heiko_ui_shell::{
     SteeringDelivery,
 };
 use heiko_ui_state::{
-    models::{InferenceOverride, InferenceTarget, ModelChoice, Speed},
+    models::{InferenceOverride, InferenceTarget, ModelChoice},
     pull_request::{ChangeReview, DraftId},
     route::Route,
     tabs::{TabSize, Thing},
@@ -296,8 +294,6 @@ pub struct RuneShellState {
     slash_choices: std::collections::BTreeMap<String, commands::Command>,
     pub(crate) slash_error: Option<&'static str>,
     /// Selected reasoning effort for new or steered runs.
-    pub selected_effort: heiko_ui_state::models::Effort,
-    pub selected_speed: Speed,
     /// Whether the Inspector's Events section is expanded.
     pub inspector_events_open: bool,
     /// Selected transcript item `(run_id, item_id)` for direct-bridge state.
@@ -358,8 +354,7 @@ pub struct RuneShellState {
     /// distinguish route/owner/preview switches (`replace_text`) from
     /// in-place remote merges (`amend_text`, preserving caret position).
     pub(crate) composer_draft_key: Option<String>,
-    composer_saves: PendingSaves<String, heiko_crdt::egwalker::DraftSlot>,
-    pub(crate) focus_plugin_composer: bool,
+    pub(crate) focus_agent_chat: bool,
     /// Mutually exclusive full-shell overlay (`Search`, `PhoneDrawer`, or `Inspector`).
     pub overlay: ShellOverlay,
     pub inspector_open: bool,
@@ -440,8 +435,6 @@ impl RuneShellState {
             slash_index: Some(0),
             slash_choices: Default::default(),
             slash_error: None,
-            selected_effort: heiko_ui_state::models::Effort::default(),
-            selected_speed: Speed::Standard,
             inspector_events_open: false,
             transcript_selected: None,
             transcript_jump_to_latest: false,
@@ -470,8 +463,7 @@ impl RuneShellState {
             synced_plugin_inputs: HashMap::new(),
             pr_inputs: HashMap::new(),
             composer_draft_key: None,
-            composer_saves: Default::default(),
-            focus_plugin_composer: false,
+            focus_agent_chat: false,
             overlay: ShellOverlay::None,
             inspector_open: true,
             composer: TextEdit::default(),
@@ -598,22 +590,12 @@ impl RuneShellState {
         self.overlay.dismiss();
     }
 
-    /// Opens the "New run" entry point (`Ctrl+N`, search palette, or sidebar)
-    /// for the active workspace owner and returns the control key to focus once
-    /// shown.
-    ///
-    /// When the active owner is an agent, stays within that agent workspace by
-    /// navigating to Agent Home and focusing `"team-message"` on desktop. When
-    /// the active owner is `OwnerId::Personal`, preserves `Route::NewRun` and
-    /// focuses `"composer-input"`.
-    pub(crate) fn open_new_work(&mut self) -> Option<&'static str> {
-        if self.active_owner().agent().is_some() {
-            self.apply(ShellAction::Navigate(Route::Home));
-            (!self.is_compact()).then_some("team-message")
-        } else {
-            self.apply(ShellAction::Navigate(Route::NewRun));
-            Some("composer-input")
-        }
+    /// Opens the chat of the agent on show, where new work starts (`Ctrl+N`,
+    /// search or the sidebar), and says which control to focus once shown.
+    /// A phone focuses none: its keyboard would cover the chat.
+    pub(crate) fn open_agent_chat(&mut self) -> Option<&'static str> {
+        self.apply(ShellAction::Navigate(Route::Home));
+        (!self.is_compact()).then_some("team-message")
     }
 
     /// Switches to a top-level phone [`Tab`](heiko_ui_state::route::Tab),
@@ -660,13 +642,6 @@ impl RuneShellState {
             let mut ws = ws_arc
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let has_draft_media =
-                ws.composer_draft_key().as_deref().is_some_and(|key| {
-                    !self.draft_media.attachments_for(key).is_empty()
-                });
-            if has_draft_media {
-                ws.keep_composing();
-            }
             use heiko_ui_state::workspace::ReplicaRole;
             let role = if self.mode.is_remote() {
                 ReplicaRole::Phone
@@ -831,9 +806,6 @@ impl RuneShellState {
         }) {
             self.repo_row_menu = None;
         }
-        let default_choice = ws.synced.catalog.models.composer_choice();
-        self.selected_effort = default_choice.effort;
-        self.selected_speed = default_choice.speed;
         self.cancelling_runs.retain(|run_id| {
             ws.synced
                 .runs
@@ -1192,56 +1164,28 @@ impl RuneShellState {
         }
     }
 
-    /// Speeds for the composer's model, in picker order.
-    pub fn composer_speeds(&self) -> impl Iterator<Item = Speed> {
-        let offered: Vec<Speed> = self.with_workspace(|ws| {
-            let catalog = &ws.synced.catalog;
-            let option = catalog.models.composer_option();
-            Speed::ALL
-                .into_iter()
-                .filter(|speed| {
-                    speed.is_standard()
-                        || option.is_some_and(|o| o.speeds.contains(speed))
-                })
-                .collect()
-        });
-        offered.into_iter()
-    }
-
-    fn set_default_model(
-        &mut self,
-        catalog_provider: Option<&str>,
-        build: impl FnOnce(&heiko_ui_state::models::Models) -> ModelChoice,
-    ) {
-        self.update_workspace(|ws| {
-            let choice = build(&ws.synced.catalog.models);
-            if catalog_provider.is_none() {
-                ws.synced.catalog.models.settings.composer = choice.clone();
-            }
-            (
-                (),
-                vec![WorkspaceEvent::Command(HostCommand::SetDefaultModel {
-                    choice,
-                    catalog_provider: catalog_provider.map(str::to_owned),
-                    class_a: None,
-                })],
-            )
-        });
-    }
-
-    /// Requests the chosen model through the existing preference write.
+    /// Requests `provider`'s model for work whose agent names none.
     pub(crate) fn request_default_model(
         &mut self,
         model_id: &str,
-        catalog_provider: Option<&str>,
+        provider: &str,
     ) {
-        self.composer_popover.close();
         self.models_page_error = None;
-        let effort = self.selected_effort;
-        let speed = self.selected_speed;
-        self.set_default_model(catalog_provider, |models| {
-            models.fit(ModelChoice::new(model_id, effort).with_speed(speed))
+        let saved = self
+            .with_workspace(|ws| ws.synced.catalog.models.composer_choice());
+        let choice = self.with_workspace(|ws| {
+            ws.synced.catalog.models.fit(
+                ModelChoice::new(model_id, saved.effort)
+                    .with_speed(saved.speed),
+            )
         });
+        self.pending_workspace_events.push(WorkspaceEvent::Command(
+            HostCommand::SetDefaultModel {
+                choice,
+                provider: provider.to_owned(),
+                class_a: None,
+            },
+        ));
     }
 
     pub(crate) fn toggle_model_selector(&mut self, target: InferenceTarget) {
@@ -1277,22 +1221,18 @@ impl RuneShellState {
         });
     }
 
-    /// The saved Inbox follows its agent's settings. Other sessions in
-    /// the same workspace still have their own composer controls.
-    pub(crate) fn inbox_choice(&self) -> Option<ModelChoice> {
+    /// What the open session goes on with: its agent's settings.
+    pub(crate) fn run_choice(&self) -> Option<ModelChoice> {
         use heiko_ui_plugin::{
             agents::{NAME, Overview},
             choice::Effort,
         };
 
         self.with_workspace(|ws| {
-            let run = ws.composer_target()?.run()?;
+            let run = ws.composer_target()?;
             let catalog = &ws.synced.catalog;
             let team = catalog.plugin_data.get(NAME)?.get::<Overview>();
             let agent = team.owner(run.owner)?;
-            if agent.chat.as_deref()? != run.id.0.as_ref() {
-                return None;
-            }
             let choice = ModelChoice::new(
                 agent
                     .settings
@@ -1303,18 +1243,6 @@ impl RuneShellState {
             );
             Some(catalog.models.fit(choice))
         })
-    }
-
-    /// Active model, reasoning effort, and generation speed for a turn.
-    pub fn active_model_choice(&self) -> ModelChoice {
-        if let Some(choice) = self.inbox_choice() {
-            return choice;
-        }
-        let mut choice = self
-            .with_workspace(|ws| ws.synced.catalog.models.composer_choice());
-        choice.effort = self.selected_effort;
-        choice.speed = self.selected_speed;
-        choice
     }
 
     /// Creates a realistic sample workspace for previews, `--snap`, and headless tests.
@@ -1458,21 +1386,13 @@ impl RuneShellState {
                 }
             },
             ShellAction::SubmitPrompt => {
-                if self.with_workspace(crate::composer::checkout_unavailable) {
-                    self.dismiss_slash_suggestions();
-                    self.composer_popover = ComposerPopover::Checkout;
-                    return;
-                }
                 let prompt = self.composer.text.trim().to_owned();
                 if self.submit_command(&prompt) {
                     return;
                 }
-                let Some((draft_key, target)) = self.with_workspace(|ws| {
-                    let target = ws.composer_target()?;
-                    Some((
-                        ws.composer_draft_key()?,
-                        target.run().map(RunView::info),
-                    ))
+                let Some((draft_key, info)) = self.with_workspace(|ws| {
+                    let info = ws.composer_target()?.info();
+                    Some((ws.composer_draft_key()?, info))
                 }) else {
                     return;
                 };
@@ -1481,78 +1401,62 @@ impl RuneShellState {
                 }
                 self.clear_composer_draft_in_workspace();
                 let attached_images = self.draft_media.take(&draft_key);
-                let model_choice = self.active_model_choice();
                 let wire_images = attached_images
                     .iter()
                     .cloned()
                     .map(ComposerImage::into_image_content)
                     .collect();
-                if let Some(info) = target {
-                    let run = info.id.clone();
-                    let at = heiko_ui_plugin::points::AtRun { run: info };
-                    let answer_target = crate::plugins::contributions_by(
+                let run = info.id.clone();
+                let at = heiko_ui_plugin::points::AtRun { run: info };
+                let answer_target = crate::plugins::contributions_by(
+                    self,
+                    heiko_ui_plugin::points::COMPOSER_ANSWER,
+                    &at,
+                )
+                .into_iter()
+                .next();
+                if let Some((plugin, answer)) = answer_target {
+                    let mut args = match answer.args {
+                        serde_json::Value::Object(map) => map,
+                        _ => serde_json::Map::new(),
+                    };
+                    args.insert(
+                        "text".to_owned(),
+                        serde_json::Value::String(prompt.clone()),
+                    );
+                    let origin = heiko_ui_state::plugins::Origin {
+                        run: Some(run),
+                        params: Default::default(),
+                    };
+                    crate::plugins::dispatch_plugin_action(
                         self,
-                        heiko_ui_plugin::points::COMPOSER_ANSWER,
-                        &at,
-                    )
-                    .into_iter()
-                    .next();
-                    if let Some((plugin, answer)) = answer_target {
-                        let mut args = match answer.args {
-                            serde_json::Value::Object(map) => map,
-                            _ => serde_json::Map::new(),
-                        };
-                        args.insert(
-                            "text".to_owned(),
-                            serde_json::Value::String(prompt.clone()),
-                        );
-                        let origin = heiko_ui_state::plugins::Origin {
-                            run: Some(run),
-                            params: Default::default(),
-                        };
-                        crate::plugins::dispatch_plugin_action(
-                            self,
-                            plugin,
-                            &answer.action,
-                            &serde_json::Value::Object(args),
-                            &origin,
-                        );
-                    } else {
-                        let request = self.steering.submit(
-                            run.0.as_ref(),
-                            prompt.clone(),
-                            attached_images,
-                        );
-
-                        self.pending_workspace_events.push(
-                            WorkspaceEvent::Command(HostCommand::Say {
-                                run,
-                                text: prompt.clone(),
-                                model: model_choice,
-                                images: wire_images,
-                                request,
-                                class_a: None,
-                            }),
-                        );
-                    }
+                        plugin,
+                        &answer.action,
+                        &serde_json::Value::Object(args),
+                        &origin,
+                    );
                 } else {
-                    let now = heiko_ui_state::class_a::now_nanos();
-                    self.update_workspace(|ws| {
-                        let events = ws.launch_new_run(
-                            prompt.clone(),
-                            wire_images,
-                            model_choice,
-                            now,
-                        );
-                        ((), events)
-                    });
+                    let request = self.steering.submit(
+                        run.0.as_ref(),
+                        prompt.clone(),
+                        attached_images,
+                    );
+
+                    self.pending_workspace_events.push(
+                        WorkspaceEvent::Command(HostCommand::Say {
+                            run,
+                            text: prompt.clone(),
+                            images: wire_images,
+                            request,
+                            class_a: None,
+                        }),
+                    );
                 }
                 self.composer_popover.close();
                 let route = self.route();
                 self.observation
                     .record(|| ShellEvent::PromptSubmitted { route, prompt });
             }
-            ShellAction::SaveForLater => self.save_composer_for_later(),
             ShellAction::AttachComposerImage(image) => {
                 self.attach(image);
             }
@@ -1560,42 +1464,6 @@ impl RuneShellState {
                 if let Some(run) = self.selected_chat_id() {
                     self.stop_run(&run);
                 }
-            }
-            ShellAction::ActivateModel(model_id) => {
-                self.request_default_model(&model_id, None);
-            }
-            ShellAction::SetEffort(effort) => {
-                self.selected_effort = effort;
-                self.composer_popover.close();
-                self.set_default_model(None, |models| {
-                    let mut choice = models.composer_choice();
-                    choice.effort = effort;
-                    choice
-                });
-            }
-            ShellAction::SetSpeed(speed) => {
-                self.composer_popover.close();
-                if !self.composer_speeds().any(|offered| offered == speed) {
-                    return;
-                }
-                self.selected_speed = speed;
-                self.set_default_model(None, |models| {
-                    models.composer_choice().with_speed(speed)
-                });
-            }
-            ShellAction::SelectCheckout(id) => {
-                self.update_workspace(|ws| {
-                    ws.select_new_run_checkout(id);
-                    ((), Vec::new())
-                });
-                self.composer_popover.close();
-            }
-            ShellAction::SelectIssue(issue) => {
-                self.update_workspace(|ws| {
-                    ws.select_new_run_issue(issue);
-                    ((), Vec::new())
-                });
-                self.composer_popover.close();
             }
             ShellAction::ToggleInspectorEvents => {
                 self.inspector_events_open = !self.inspector_events_open;
@@ -1727,33 +1595,6 @@ impl RuneShellState {
             ws.fields.composer.set_text(text);
             ws.composer_changed(now_nanos)
         });
-    }
-
-    /// Takes the failed launch `request` back into the composer (issue
-    /// #101): its prompt after the composer's newer text, its images
-    /// after the attached ones, and its issue when none is picked.
-    pub fn edit_launch(&mut self, request: RequestId) {
-        let now = heiko_ui_state::class_a::now_nanos();
-        let Some(launch) =
-            self.update_workspace(|ws| match ws.edit_launch(request, now) {
-                Some((launch, event)) => {
-                    (Some(launch), event.into_iter().collect())
-                }
-                None => (None, Vec::new()),
-            })
-        else {
-            return;
-        };
-        if let heiko_ui_state::launch::Source::Composer { images, .. } =
-            launch.ask.source
-        {
-            for image in images {
-                self.attach(ComposerImage::from_image_content(
-                    format!("Image {}", self.active_composer_image_count() + 1),
-                    image,
-                ));
-            }
-        }
     }
 
     /// Clears the live Rune composer and emits a causal Class A clear for the
@@ -1895,57 +1736,11 @@ impl RuneShellState {
         }
     }
 
-    fn save_composer_for_later(&mut self) {
-        let Some(key) = self.composer_draft_key.clone() else {
-            return;
-        };
-        let retry = self.composer_saves.get(&key);
-        if retry.is_some_and(ComposerSave::pending) {
-            return;
-        }
-        let draft = retry.map(|save| save.draft.clone()).or_else(|| {
-            self.with_workspace(|ws| ws.composer_draft_at(&key).cloned())
-        });
-        let Some(draft) = draft else {
-            return;
-        };
-        let Some(text) = draft
-            .as_str()
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-        else {
-            return;
-        };
-        if self.route() != Route::NewRun {
-            return;
-        }
-        let owner = self.active_owner();
-        let Some((plugin, book)) =
-            crate::shell::luau_root::tracker::tracker(self, owner)
-        else {
-            return;
-        };
-        let Some(action) = book.save else {
-            return;
-        };
-        let save = Save::send(
-            self,
-            owner,
-            plugin,
-            &action,
-            &serde_json::json!({"text":text}),
-            draft,
-        );
-        self.composer_popover.close();
-        self.composer_saves.insert(key, save);
-    }
-
     pub fn complete_action(
         &mut self,
         receipt: &heiko_ui_plugin::client_surface::ActionResult<'_>,
     ) {
         self.key_saves.finish(receipt);
-        self.finish_composer_save(receipt);
         issue_editor::finish(self, receipt);
         crate::shell::finish_issue_triage(self, receipt);
         crate::plugins::finish_plugin_save(self, receipt);
@@ -1953,64 +1748,41 @@ impl RuneShellState {
             .notify_plugin_action_finished(receipt, self);
     }
 
-    fn finish_composer_save(
-        &mut self,
-        receipt: &heiko_ui_plugin::client_surface::ActionResult<'_>,
-    ) {
-        if let Some((key, draft)) = self.composer_saves.finish(receipt) {
-            self.update_workspace(|ws| {
-                let event = ws.clear_saved_composer_draft(
-                    key,
-                    &draft,
-                    heiko_ui_state::class_a::now_nanos(),
-                );
-                ((), event.into_iter().collect())
-            });
-        }
-    }
-
-    pub(crate) fn composer_save(&self) -> Option<&ComposerSave> {
-        self.composer_saves.get(self.composer_draft_key.as_ref()?)
-    }
-
-    pub(crate) fn dismiss_composer_save(&mut self, restore: bool) {
-        let Some(key) = self.composer_draft_key.as_ref() else {
-            return;
-        };
-        let Some(save) = self.composer_saves.remove_if_not_pending(key) else {
-            return;
-        };
-        let submitted = save.draft.as_str().unwrap_or_default();
-        if restore && self.composer.text != submitted {
-            let text = if self.composer.text.is_empty() {
-                submitted.to_owned()
-            } else {
-                format!("{}\n\n{}", self.composer.text, submitted)
-            };
+    /// Puts a plugin's text in the composer on show, or where there is none
+    /// in the chat of the agent on show.
+    pub(crate) fn put_plugin_composer_text(&mut self, text: String) {
+        if self.with_workspace(|ws| ws.composer_target().is_some()) {
             self.set_composer_text(text);
+        } else {
+            self.put_agent_chat_text(text);
         }
     }
 
-    pub(crate) fn put_plugin_composer_text(&mut self, mut text: String) {
-        let has_composer = self.with_workspace(|ws| {
-            matches!(ws.route(), Route::Issue { .. })
-                || ws.composer_target().is_some()
-        });
-        if !has_composer {
-            self.apply(ShellAction::Navigate(Route::NewRun));
-            if self.composer.text.starts_with(&text) {
-                text.clone_from(&self.composer.text);
-            } else if !self.composer.text.is_empty() && !text.is_empty() {
-                if !text.ends_with(char::is_whitespace) {
-                    text.push('\n');
-                }
-                text.push_str(&self.composer.text);
-            } else if text.is_empty() {
-                text.clone_from(&self.composer.text);
+    /// Opens the chat of the agent on show with `text` before what is
+    /// written there. The person sends it.
+    pub fn put_agent_chat_text(&mut self, text: String) {
+        let Some(agent) = self.active_owner().agent() else {
+            return;
+        };
+        let field = self
+            .plugin_inputs
+            .entry(heiko_ui_plugin::agents::inbox_draft_key(agent))
+            .or_insert_with(|| TextEdit::new(""));
+        if !field.text.contains(&text) {
+            let mut joined = text;
+            if !field.text.is_empty()
+                && !joined.is_empty()
+                && !joined.ends_with(char::is_whitespace)
+            {
+                joined.push('\n');
             }
-            self.focus_plugin_composer = true;
+            joined.push_str(&field.text);
+            field.replace_text(joined);
         }
-        self.set_composer_text(text);
+        let from = self.route();
+        if self.open_agent_chat().is_some() && from != self.route() {
+            self.focus_agent_chat = true;
+        }
     }
 
     /// Current composer text.
@@ -2084,7 +1856,7 @@ mod resolution_tests {
             })
         };
         state.bind_client(scope(1));
-        state.navigate_workspace(Route::NewRun);
+        state.navigate_workspace(Route::run_id("run-1"));
         state.attach(ComposerImage::from_bytes(
             "secret.png",
             "image/png",
@@ -2118,15 +1890,18 @@ mod submission_tests {
         run.status = RunStatus::Running;
         let id = run.id.clone();
         state.update_workspace(|ws| {
-            ws.synced.catalog.owners =
-                Some(OwnerCatalog::new([(OwnerId::Personal, "Personal")]));
+            ws.synced.catalog.owners = Some(OwnerCatalog::new([(
+                heiko_ui_plugin::sample::CEO,
+                "ceo",
+            )]));
             ws.synced.runs.push(run);
             ((), Vec::new())
         });
+        state.select_owner(heiko_ui_plugin::sample::CEO);
         state.navigate_workspace(Route::Run(id));
-        assert_eq!(state.active_owner(), OwnerId::Personal);
+        assert_eq!(state.active_owner(), heiko_ui_plugin::sample::CEO);
         state.take_workspace_events();
-        state.set_composer_text("personal");
+        state.set_composer_text("agent-0199b283-f06a-722b-8c75-476700ee1000");
         state.apply(ShellAction::SubmitPrompt);
         state.apply(ShellAction::StopActiveRun);
         let events = state.take_workspace_events();

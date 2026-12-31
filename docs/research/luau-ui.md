@@ -77,7 +77,7 @@ with 417 generated cases at the investigated revision. Run those journeys
 against both roots while they coexist. Compare semantic actions,
 destinations, drafts and effect counts. Keep layout assertions specific
 to each design.
-Reuse [launch tracking](../../crates/heiko-ui-state/src/launch.rs) and
+Reuse launch tracking (`crates/heiko-ui-state/src/launch.rs`) and
 shipping checks (`crates/heiko-ui-state/src/ship.rs`) behind the new
 interface. Their invariants should hold for every package.
 

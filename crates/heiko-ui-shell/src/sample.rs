@@ -6,7 +6,7 @@ use heiko_agent::{
 };
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_data::theme::Accent;
-use heiko_ui_plugin::{OwnerId, PluginInfo};
+use heiko_ui_plugin::PluginInfo;
 use heiko_ui_state::{
     catalog::{Catalog, OwnerCatalog, Repo},
     models::{ModelOption, Models},
@@ -45,7 +45,7 @@ fn catalog() -> Catalog {
     Catalog {
         person: "you".into(),
         owners: Some(OwnerCatalog::new([
-            (OwnerId::Personal, "Personal"),
+            (heiko_ui_plugin::sample::CEO, "ceo"),
             (
                 "agent-0199b283-f06a-722b-8c75-476700ee1001"
                     .parse()
@@ -154,7 +154,11 @@ fn history() -> Vec<RunView> {
     docs.items = vec![Item::Text(
         "Updated Ctrl+K search and navigation shortcuts.".into(),
     )];
-    vec![layout, audit, docs]
+    let mut runs = vec![layout, audit, docs];
+    for run in &mut runs {
+        run.owner = heiko_ui_plugin::sample::CEO;
+    }
+    runs
 }
 
 fn tool(id: &str, name: &str, subject: &str, receipt: Option<&str>) -> Item {

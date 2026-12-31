@@ -150,7 +150,7 @@ t.screen_property("editing search resets the active result and scroll position",
 	for _ = 1, 3 do app:key("backspace") end
 	assert_palette_hittable(app, "Issues")
 
-	local query = draw(g.sampled_from({ "accounts", "a" }))
+	local query = draw(g.sampled_from({ "accounts", "conv" }))
 	app:type(query)
 	assert_palette_hittable(app, query == "accounts" and "Models and accounts" or "Conversations")
 	app:key("enter")
@@ -222,7 +222,7 @@ t.screen("repository search reveals an offscreen row and drops its actions when 
 	app:open("issues")
 	local repos = {}
 	for n = 1, 28 do repos[n] = { name = "repo-" .. n } end
-	app:seed_catalog({ owners = fixtures.owners({ { id = "personal" } }), repos = repos })
+	app:seed_catalog({ owners = fixtures.owners({ { id = "agent-0199b283-f06a-722b-8c75-476700ee1000" } }), repos = repos })
 	open_search(app)
 	app:type("repositories")
 	app:key("enter")
@@ -234,7 +234,7 @@ t.screen("repository search reveals an offscreen row and drops its actions when 
 	app:assert_hittable("repo-28")
 	app:assert_hittable("Update")
 	repos[28] = nil
-	app:seed_catalog({ owners = fixtures.owners({ { id = "personal" } }), repos = repos })
+	app:seed_catalog({ owners = fixtures.owners({ { id = "agent-0199b283-f06a-722b-8c75-476700ee1000" } }), repos = repos })
 	ui.assert_not_hittable(app, "Remove")
 end)
 
@@ -302,5 +302,5 @@ t.screen("search reflows an empty result list and restores keyboard selection", 
 	for _ = 1, #"zz-no-matches" do app:key("backspace") end
 	assert_palette_hittable(app, "Issues")
 	app:key("enter")
-	app:assert_route("NewRun")
+	app:assert_route("Home")
 end)

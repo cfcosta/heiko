@@ -9,7 +9,7 @@ fn seeded_state(width: f32, height: f32) -> RuneShellState {
     state.window_size = (width, height);
     let mut run_a =
         RunView::new(RunId("hist-run-a".into()), "Alpha active", "coder", "m")
-            .in_owner(heiko_ui_plugin::OwnerId::Personal, "heiko");
+            .in_owner(heiko_ui_plugin::sample::CEO, "heiko");
     run_a.status = RunStatus::Running;
     let run_b = RunView::new(
         RunId("hist-run-b".into()),
@@ -24,7 +24,7 @@ fn seeded_state(width: f32, height: f32) -> RuneShellState {
         "heiko",
     );
     state.apply_host_update(&HostUpdate::History(vec![run_a, run_b]), 0);
-    state.select_owner(heiko_ui_plugin::OwnerId::Personal);
+    state.select_owner(heiko_ui_plugin::sample::CEO);
     state.navigate_workspace(Route::Active);
     state.take_workspace_events();
     state
@@ -177,10 +177,7 @@ fn sent(state: &RuneShellState, size: (f32, f32)) -> serde_json::Value {
 
 #[test]
 fn inbox_badges_follow_live_agent_notices_across_issues_and_owner_changes() {
-    use heiko_ui_plugin::{
-        OwnerId,
-        agents::{AgentId, NAME, NoticeId},
-    };
+    use heiko_ui_plugin::agents::{AgentId, NAME, NoticeId};
     use serde_json::json;
 
     let milo = AgentId::allocate();
@@ -192,7 +189,7 @@ fn inbox_badges_follow_live_agent_notices_across_issues_and_owner_changes() {
     let catalog = |pending: bool| {
         let mut catalog = Catalog {
             owners: Some(OwnerCatalog::new([
-                (OwnerId::Personal, "Home"),
+                (heiko_ui_plugin::sample::CEO, "Home"),
                 (milo.scope(), "Milo"),
                 (peer.scope(), "Ada"),
             ])),
@@ -227,7 +224,8 @@ fn inbox_badges_follow_live_agent_notices_across_issues_and_owner_changes() {
         state.apply_host_update(&catalog(false), 1);
         state.select_owner(milo.scope());
         state.navigate_workspace(Route::board());
-        let baseline = 0usize;
+        // Ada waits for an answer whoever is on show.
+        let baseline = 1usize;
         let check = |state: &RuneShellState, count: usize| {
             let view = sent(state, size);
             let phone = size.0 < 720.;
@@ -264,7 +262,7 @@ fn inbox_badges_follow_live_agent_notices_across_issues_and_owner_changes() {
                 .len(),
             1
         );
-        state.select_owner(OwnerId::Personal);
+        state.select_owner(heiko_ui_plugin::sample::CEO);
         assert_eq!(state.attention_count(), 2);
         state.select_owner(milo.scope());
         state.navigate_workspace(Route::board());
@@ -299,13 +297,13 @@ fn a_finished_run_is_the_same_word_on_every_list() {
     let finished = |state: &mut RuneShellState| {
         let mut going =
             RunView::new(RunId("going".into()), "Going", "coder", "m")
-                .in_owner(heiko_ui_plugin::OwnerId::Personal, "heiko");
+                .in_owner(heiko_ui_plugin::sample::CEO, "heiko");
         going.status = RunStatus::Running;
         let mut over = RunView::new(RunId("over".into()), "Over", "coder", "m")
-            .in_owner(heiko_ui_plugin::OwnerId::Personal, "heiko");
+            .in_owner(heiko_ui_plugin::sample::CEO, "heiko");
         over.status = RunStatus::Finished(heiko_agent::event::StopReason::Stop);
         state.apply_host_update(&HostUpdate::History(vec![going, over]), 0);
-        state.select_owner(heiko_ui_plugin::OwnerId::Personal);
+        state.select_owner(heiko_ui_plugin::sample::CEO);
     };
     let expected = vec![
         ("Going".to_owned(), "working".to_owned()),
@@ -483,7 +481,13 @@ mod plugin_manager {
             state.with_workspace(|ws| ws.route().clone())
         };
         let before = state.with_workspace(|ws| ws.route().clone());
-        assert_eq!(select(&mut state, &json!("personal")), before);
+        assert_eq!(
+            select(
+                &mut state,
+                &json!("agent-0199b283-f06a-722b-8c75-476700ee1000")
+            ),
+            before
+        );
         let choice = &detail["scopes"][1]["id"];
         assert_ne!(select(&mut state, choice), before);
         assert_eq!(page(&state)["scopes"][1]["selected"], true);
@@ -516,11 +520,11 @@ fn conversations_rows_show_timestamp_model_and_status() {
         "gpt-5.4",
     )
     .started("2026-03-14 09:42");
-    run.owner = heiko_ui_plugin::OwnerId::Personal;
+    run.owner = heiko_ui_plugin::sample::CEO;
     run.checkout = None;
     run.status = RunStatus::Finished(heiko_agent::event::StopReason::Stop);
     state.apply_host_update(&HostUpdate::History(vec![run]), 0);
-    state.select_owner(heiko_ui_plugin::OwnerId::Personal);
+    state.select_owner(heiko_ui_plugin::sample::CEO);
     state.navigate_workspace(Route::Conversations);
 
     let mut runner = RuneScreenRunner::with_root(
@@ -534,7 +538,7 @@ fn conversations_rows_show_timestamp_model_and_status() {
 
     assert!(has_text(&runner, "Draft release notes"));
     assert!(has_text(&runner, "2026-03-14 09:42"));
-    assert!(has_text(&runner, "Personal · gpt-5.4"));
+    assert!(has_text(&runner, "Chat · gpt-5.4"));
     let marks = |el: &rune::ElementInfo| {
         el.role == "mark" && el.label.as_deref() == Some("Done")
     };

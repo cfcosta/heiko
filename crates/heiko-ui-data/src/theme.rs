@@ -951,8 +951,6 @@ impl Type {
     pub const QUESTION: Self = Self::new(16.5).leading(1.5);
     /// The composer's text.
     pub const COMPOSER: Self = Self::new(14.);
-    /// The new-run composer's text.
-    pub const COMPOSER_LARGE: Self = Self::new(16.).leading(1.4);
     /// heiko's name beside its mark.
     pub const BRAND: Self = Self::new(15.).weight(Weight::SEMIBOLD);
     /// A workspace's letter in its square.
@@ -1122,8 +1120,6 @@ pub mod size {
     /// The open tabs above the panel, and one of them.
     pub const TAB_STRIP: f32 = 40.;
     pub const TAB_OPEN: f32 = 32.;
-    /// The least height of the new-run composer's field.
-    pub const COMPOSER_NEW: f32 = 112.;
     /// The chat's column, and a page's.
     pub const THREAD: f32 = 760.;
     pub const PAGE: f32 = 1000.;

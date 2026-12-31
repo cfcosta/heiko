@@ -20,7 +20,7 @@ local function publish_audit_catalog(app)
 		},
 		owners = fixtures.owners({
 			{
-				id = "personal",
+				id = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 				name = "Audit workspace",
 			},
 		}),
@@ -45,7 +45,7 @@ local function seed_audit_run(app, run_id)
 	app:seed_run({
 		id = run_id,
 		title = "Adapter audit run",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = "Exercise Tools, VCS, Codemode, and MCP cards",
 	})

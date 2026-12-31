@@ -143,6 +143,46 @@ fn an_issue_is_filed_as_the_one_its_run_works_on_is_deleted() {
     );
 }
 
+/// Found by the model: a run ends, which asks for a move, as its agent
+/// closes the issue. Either order leaves the same issue, but asks for one
+/// move or two, so the next move's number says which it was. (The model
+/// took the first order that left the same issues.)
+#[test]
+fn a_run_ends_as_its_agent_closes_its_issue() {
+    let plugin = Plugin::new();
+    let store = Arc::new(block_on_io(Kv::memory(Fuse::never())).unwrap());
+    let mut model = Store::default();
+    let at = |run: &str, op: Op| Step {
+        run: run.into(),
+        now: 1_793_700_000,
+        op,
+    };
+    let open = || Op::Open {
+        id: None,
+        title: "opened".into(),
+    };
+    let propose = |to: &str| Op::Propose {
+        id: None,
+        to: to.into(),
+        reason: "the reason".into(),
+    };
+    for n in 0..20 {
+        let (ends, waits) = (format!("ends{n}"), format!("waits{n}"));
+        for batch in [
+            vec![at(&ends, open()), at(&waits, open())],
+            vec![at(&ends, Op::RunEnd), at(&ends, propose("done"))],
+            vec![at(&waits, propose("blocked"))],
+        ] {
+            let (next, answers) = at_once(&plugin, &store, &model, &batch);
+            assert!(answers.iter().all(Result::is_ok), "{answers:#?}");
+            model = next;
+        }
+        let closed = model.of_run(&ends).unwrap();
+        assert_eq!(model.shown(&closed), "done");
+        assert!(!model.moves.contains_key(&closed));
+    }
+}
+
 /// A run moves no issue: its end proposes, the person confirms, and a
 /// bookmark asks again where the person refused. Each call one step on
 /// the real store, held to the model.

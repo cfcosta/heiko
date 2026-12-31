@@ -157,13 +157,6 @@ impl<K: Eq + Hash, T> PendingSaves<K, T> {
         self.entries.remove(key)
     }
 
-    pub fn remove_if_not_pending(&mut self, key: &K) -> Option<Save<T>> {
-        if self.is_pending(key) {
-            return None;
-        }
-        self.entries.remove(key)
-    }
-
     pub fn keys(&self) -> impl Iterator<Item = &K> {
         self.entries.keys()
     }
@@ -249,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn replacing_pending_invalidates_stale_receipt_and_respects_remove_guard() {
+    fn replacing_pending_invalidates_a_stale_receipt() {
         let mut saves: PendingSaves<&str, u32> = PendingSaves::default();
         let stale = OperationId::new();
         let fresh = OperationId::new();
@@ -260,16 +253,7 @@ mod tests {
         assert_eq!(saves.finish(&receipt("p", stale, None)), None);
         assert!(saves.is_pending(&"k"));
 
-        // Pending entries cannot be dismissed via remove_if_not_pending.
-        assert!(saves.remove_if_not_pending(&"k").is_none());
-
-        // Failure makes it dismissible.
-        assert_eq!(saves.finish(&receipt("p", fresh, Some("nope"))), None);
-        let removed = saves
-            .remove_if_not_pending(&"k")
-            .expect("failed entry dismissed");
-        assert_eq!(removed.draft, 2);
-        assert!(!saves.contains_key(&"k"));
+        assert_eq!(saves.finish(&receipt("p", fresh, None)), Some(("k", 2)));
     }
 
     #[test]

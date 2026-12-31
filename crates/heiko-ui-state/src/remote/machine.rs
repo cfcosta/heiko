@@ -199,7 +199,6 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::Reasoned { .. }
         | HostUpdate::History(_)
         | HostUpdate::Run(_)
-        | HostUpdate::Launched { .. }
         | HostUpdate::Catalog(_)
         | HostUpdate::QueryResult(_)
         | HostUpdate::Review { .. }
@@ -222,7 +221,6 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         HostUpdate::Alert { .. }
         | HostUpdate::Change { .. }
         | HostUpdate::ShipFailed { .. }
-        | HostUpdate::LaunchFailed { .. }
         | HostUpdate::RepositoryFinished { .. }
         | HostUpdate::SayFinished { .. }
         | HostUpdate::Stopped(_)

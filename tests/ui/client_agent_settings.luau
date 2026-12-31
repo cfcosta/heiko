@@ -12,7 +12,7 @@ local function make_catalog(models, default_model, global_settings, person)
 	local catalog = {
 		plugins = { { name = "heiko-agents", description = "Agents", ui = true } },
 		owners = fixtures.owners({
-			{ id = "personal", name = "heiko" },
+			{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "heiko" },
 		}),
 		plugin_data = {
 			["heiko-agents"] = {

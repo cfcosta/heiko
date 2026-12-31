@@ -49,9 +49,8 @@ pub fn loaded() -> Loaded {
     block_on_io(load(heiko_luau_plugins::names::SKILLS, files)).unwrap()
 }
 
-/// What the plugin reads of the person's skills in `person` and those
-/// shipped in `package/skills`, and the instructions' list.
-pub fn read(person: Option<&Path>, package: Option<&Path>) -> Skills {
+/// What `hook` gives with these folders, as an agent's.
+fn call(person: Option<&Path>, package: Option<&Path>, hook: Hook) -> Value {
     let loaded = loaded();
     let home = tempfile::tempdir().unwrap();
     let files = Files::new(&loaded.declaration.uses.files, None, None)
@@ -64,7 +63,7 @@ pub fn read(person: Option<&Path>, package: Option<&Path>) -> Skills {
     });
     let context = Context {
         site: crate::turn(
-            heiko_ui_plugin::OwnerId::Personal,
+            heiko_ui_plugin::sample::CEO,
             "skills",
             heiko_luau_plugins::runtime::Data {
                 store: None,
@@ -78,22 +77,30 @@ pub fn read(person: Option<&Path>, package: Option<&Path>) -> Skills {
         state: json!({}),
         ..Default::default()
     };
-    let call = |hook: Hook| {
-        block_on_io(loaded.call(
-            &hook,
-            json!({}),
-            &context,
-            reach.clone(),
-            CancellationToken::new(),
-        ))
-    };
-    let app = call(Hook::App);
-    let app = app.unwrap();
+    let outcome = block_on_io(loaded.call(
+        &hook,
+        json!({}),
+        &context,
+        reach,
+        CancellationToken::new(),
+    ));
+    outcome.unwrap().value
+}
+
+/// The commands an agent with the skills in `dir` offers, and what each
+/// is for.
+pub fn commands(dir: &Path) -> Value {
+    call(Some(dir), None, Hook::OwnerData)["commands"].clone()
+}
+
+/// What the plugin reads of the person's skills in `person` and those
+/// shipped in `package/skills`, and the instructions' list.
+pub fn read(person: Option<&Path>, package: Option<&Path>) -> Skills {
+    let app = call(person, package, Hook::App);
     let mut skills: Skills =
-        serde_json::from_value(app.value["skills"].clone()).unwrap();
-    let started = call(Hook::Start);
-    let started = started.unwrap();
-    skills.section = match &started.value["instructions"] {
+        serde_json::from_value(app["skills"].clone()).unwrap();
+    let started = call(person, package, Hook::Start);
+    skills.section = match &started["instructions"] {
         Value::String(text) => Some(text.clone()),
         _ => None,
     };

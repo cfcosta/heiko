@@ -19,7 +19,7 @@ use heiko_crdt::{
     merkle::{NibblePrefix, NodeSummary, RootDigest},
     sync::{Domain, MerkleChunk, VerifiedReconciler},
 };
-use heiko_ui_plugin::{OwnerId, RepoId, UiEvent, points::SetupAt};
+use heiko_ui_plugin::{OwnerId, UiEvent, points::SetupAt};
 
 use super::{
     AppliedUpdate,
@@ -32,7 +32,6 @@ use super::{
 use crate::{
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState},
     class_b::{ClassBMerkle, PersistedReplica},
-    launch::{Launch, LaunchAsk, Launches, Source},
     pairing::{PairRequest, PairStep, Pairing, PairingUpdate},
     phones::PhoneUp,
     route::{Route, Tab},
@@ -41,22 +40,6 @@ use crate::{
     update::HostUpdate,
     view::RunView,
 };
-
-/// A composer may have a saved draft before it has a submission target.
-#[derive(Clone, Copy)]
-pub enum ComposerTarget<'a> {
-    NewRun,
-    Reply(&'a RunView),
-}
-
-impl<'a> ComposerTarget<'a> {
-    pub fn run(self) -> Option<&'a RunView> {
-        match self {
-            Self::NewRun => None,
-            Self::Reply(run) => Some(run),
-        }
-    }
-}
 
 /// How many screens the way back remembers; older ones are forgotten.
 pub const BACK_STACK_DEPTH: usize = 64;
@@ -292,23 +275,10 @@ pub struct HeadlessWorkspace {
     merkle_session: Option<ClassBReconcileSession>,
     /// Highest host Class B generation confirmed/published on this replica.
     confirmed_generation: u64,
-    /// The new runs this interface asked for that the host has not
-    /// started (issue #102).
-    pub launches: Launches,
-    /// The New Run request that may still take the composer to its reply.
-    composer_launch_to_open: Option<crate::RequestId>,
-    /// The personal composer is the only source of a new checkout.
-    new_work: Option<NewWork>,
-}
-
-#[derive(Debug, Clone, Default)]
-struct NewWork {
-    issue: Option<String>,
-    checkout: Option<RepoId>,
 }
 
 impl HeadlessWorkspace {
-    /// A workspace on the default personal board, with nothing from the host
+    /// A workspace on the board, with nothing from the host
     /// yet, whose Class A edits carry `replica`.
     pub fn new(replica: ReplicaId) -> Self {
         Self::at(replica, Route::board())
@@ -325,15 +295,12 @@ impl HeadlessWorkspace {
             setup_import: false,
             pairing: Pairing::default(),
             seen_replies: HashMap::new(),
-            owner: OwnerId::Personal,
+            owner: OwnerId::default(),
             fields: WorkspaceFields::default(),
             composer_draft_shown: String::new(),
             composer_draft_key_loaded: None,
             merkle_session: None,
             confirmed_generation: 0,
-            launches: Launches::default(),
-            composer_launch_to_open: None,
-            new_work: None,
         };
         workspace.composer_draft_key_loaded = workspace.composer_draft_key();
         workspace
@@ -381,7 +348,7 @@ impl HeadlessWorkspace {
         self.hlc = hlc;
         self.synced = Synced::default();
         self.seen_replies.clear();
-        self.owner = OwnerId::Personal;
+        self.owner = OwnerId::default();
         self.fields.composer.clear();
         self.composer_draft_shown.clear();
         self.composer_draft_key_loaded = None;
@@ -391,15 +358,9 @@ impl HeadlessWorkspace {
             .events
     }
 
-    /// A blank composer can stay open. Its draft, the navigation stack,
-    /// checkout selection and all in-flight launches belong to the old host.
+    /// The draft and the navigation stack belong to the old host.
     pub(super) fn reset_for_host(&mut self) {
-        let route = if matches!(self.route, Route::NewRun) {
-            Route::NewRun
-        } else {
-            Route::board()
-        };
-        *self = Self::at(ReplicaId::random(), route);
+        *self = Self::new(ReplicaId::random());
     }
 
     /// Highest host Class B generation confirmed or atomically published on
@@ -643,14 +604,8 @@ impl HeadlessWorkspace {
     }
 
     /// Resolve text, image and slash-command submissions through one selection.
-    pub fn composer_target(&self) -> Option<ComposerTarget<'_>> {
-        if matches!(self.route(), Route::NewRun) {
-            self.synced.catalog.owner(OwnerId::Personal)?;
-            return Some(ComposerTarget::NewRun);
-        }
-        self.composer_run()
-            .filter(|run| run.ending.is_none())
-            .map(ComposerTarget::Reply)
+    pub fn composer_target(&self) -> Option<&RunView> {
+        self.composer_run().filter(|run| run.ending.is_none())
     }
 
     pub fn run(&self, id: &RunId) -> Option<&RunView> {
@@ -713,16 +668,6 @@ impl HeadlessWorkspace {
             HostUpdate::Snapshot(_) => {
                 events.extend(self.reconcile_owner());
             }
-            HostUpdate::Launched { request, view } => {
-                if let Some(launch) = self.launches.started(*request)
-                    && self.opens_launched(&launch)
-                {
-                    events.extend(self.navigate(Route::Run(view.id.clone())));
-                }
-            }
-            HostUpdate::LaunchFailed { request, error } => {
-                self.launches.failed(*request, error.clone());
-            }
             _ => {}
         }
         if out.runs_shape_changed {
@@ -734,175 +679,6 @@ impl HeadlessWorkspace {
             mirror_updates: out.mirror_updates,
             events,
         }
-    }
-
-    /// Asks the host for a new run in the active workspace, and clears
-    /// the composer's draft, which the launch now holds (issue #102).
-    /// The run opens when the host starts it, if the person is still on
-    /// this workspace's New run screen then.
-    /// It starts on the issue picked on this workspace's New run, which
-    /// the launch takes.
-    pub fn launch_new_run(
-        &mut self,
-        prompt: String,
-        images: Vec<heiko_ai::message::ImageContent>,
-        model: crate::models::ModelChoice,
-        now: u64,
-    ) -> Vec<WorkspaceEvent> {
-        let NewWork { issue, checkout } =
-            self.new_work.take().unwrap_or_default();
-        let mut events: Vec<WorkspaceEvent> =
-            self.clear_composer_draft(now).into_iter().collect();
-        let ask = LaunchAsk {
-            checkout,
-            prompt,
-            model,
-            source: Source::Composer { issue, images },
-        };
-        let (request, event) = self.launches.submit(ask);
-        self.composer_launch_to_open = Some(request);
-        events.push(event);
-        events
-    }
-
-    /// The launch from the active workspace's issue detail, if awaiting an answer
-    /// or available to retry. Composer launches have their own intent.
-    pub fn issue_launch(&self, issue: &str) -> Option<&Launch> {
-        if self.owner != OwnerId::Personal {
-            return None;
-        }
-        self.launches.all().iter().find(|launch| {
-            matches!(&launch.ask.source,Source::Issue(id) if id==issue)
-        })
-    }
-
-    /// Starts a run from issue detail without consuming any composer draft.
-    /// A repeated press waits on the original request or retries its failure.
-    pub fn launch_issue(
-        &mut self,
-        issue: String,
-        prompt: String,
-        model: crate::models::ModelChoice,
-    ) -> Vec<WorkspaceEvent> {
-        if self.owner != OwnerId::Personal {
-            return Vec::new();
-        }
-        if let Some(launch) = self.issue_launch(&issue) {
-            return self.retry_launch(launch.request);
-        }
-        let ask = LaunchAsk {
-            checkout: None,
-            prompt,
-            model,
-            source: Source::Issue(issue),
-        };
-        vec![self.launches.submit(ask).1]
-    }
-
-    pub fn new_run_issue(&self) -> Option<&str> {
-        self.new_work.as_ref()?.issue.as_deref()
-    }
-
-    pub fn new_run_checkout(&self) -> Option<&RepoId> {
-        self.new_work.as_ref()?.checkout.as_ref()
-    }
-
-    fn edit_target(&mut self) -> &mut NewWork {
-        self.keep_composing();
-        self.new_work.get_or_insert_default()
-    }
-
-    pub fn select_new_run_checkout(&mut self, checkout: Option<RepoId>) {
-        if self.new_run_checkout() != checkout.as_ref() {
-            self.edit_target().checkout = checkout;
-        }
-    }
-
-    pub fn select_new_run_issue(&mut self, issue: Option<String>) {
-        if self.new_run_issue() != issue.as_deref() {
-            self.edit_target().issue = issue;
-        }
-    }
-
-    /// Keeps a pending run from taking over a composer the user has reused.
-    pub fn keep_composing(&mut self) {
-        self.composer_launch_to_open = None;
-    }
-
-    /// Sends the failed launch `request` again, as it was (issue #101).
-    pub fn retry_launch(
-        &mut self,
-        request: crate::RequestId,
-    ) -> Vec<WorkspaceEvent> {
-        let can_open = self.route == Route::NewRun
-            && self.fields.composer.text().is_empty()
-            && self.new_work.as_ref().is_none_or(|work| {
-                work.issue.is_none() && work.checkout.is_none()
-            });
-        let Some(launch) = self.launches.retry(request) else {
-            return Vec::new();
-        };
-        if can_open && matches!(launch.ask.source, Source::Composer { .. }) {
-            self.composer_launch_to_open = Some(request);
-        }
-        vec![launch.event()]
-    }
-
-    /// Takes the failed launch `request` back into the composer, at
-    /// `now`, to edit (issue #101): its prompt goes after whatever the
-    /// composer holds now, so a newer draft is never written over. The
-    /// launch is answered: its issue is picked again unless another is
-    /// picked now; its images are the caller's to put back.
-    pub fn edit_launch(
-        &mut self,
-        request: crate::RequestId,
-        now: u64,
-    ) -> Option<(Launch, Option<WorkspaceEvent>)> {
-        // Only into the composer of the launch's own New run screen.
-        if !matches!(self.route, Route::NewRun) {
-            return None;
-        }
-        let launch = self.launches.take_failed(request)?;
-        let current = self.fields.composer.text().trim_end().to_owned();
-        let text = if current.is_empty() {
-            launch.ask.prompt.clone()
-        } else if launch.ask.prompt.is_empty() {
-            current
-        } else {
-            format!("{current}\n\n{}", launch.ask.prompt)
-        };
-        self.fields.composer.set_text(text);
-        let event = self.composer_changed(now);
-        // An explicit return to "No checkout" is a choice too.
-        let target = self.new_work.get_or_insert_with(|| NewWork {
-            issue: None,
-            checkout: launch.ask.checkout.clone(),
-        });
-        if target.issue.is_none() {
-            target.issue = launch.ask.issue().map(str::to_owned);
-        }
-        Some((launch, event))
-    }
-
-    /// Drops the failed launch `request`.
-    pub fn dismiss_launch(
-        &mut self,
-        request: crate::RequestId,
-    ) -> Option<Launch> {
-        self.launches.take_failed(request)
-    }
-
-    /// Opens a correlated run only from the launch's original screen and owner.
-    fn opens_launched(&self, launch: &Launch) -> bool {
-        let same_screen = match (&self.route, &launch.ask.source) {
-            (Route::NewRun, Source::Composer { .. }) => {
-                self.composer_launch_to_open == Some(launch.request)
-                    && self.fields.composer.text().is_empty()
-            }
-            (Route::Issue { issue }, Source::Issue(id)) => issue == id,
-            _ => false,
-        };
-        same_screen && self.owner == OwnerId::Personal
     }
 
     /// Applies a run's event streamed on the computer that runs it.
@@ -1208,7 +984,7 @@ impl HeadlessWorkspace {
         let screen = self.screen_owner();
         let owner = screen.unwrap_or(self.owner);
         if screen.is_none()
-            && owner == OwnerId::Personal
+            && owner == OwnerId::Nobody
             && !owners.agents.is_empty()
         {
             self.owner = owners.default_owner();
@@ -1221,8 +997,12 @@ impl HeadlessWorkspace {
             self.owner = owner;
             return Vec::new();
         }
-        // An issue under a retired identity is never another workspace's issue.
         self.owner = owners.default_owner();
+        // A page about the whole app stays open when its agent leaves.
+        if self.route.is_app_wide() {
+            return Vec::new();
+        }
+        // An issue under a retired identity is never another workspace's issue.
         self.route = Route::default_for(self.owner);
         self.entered()
     }
@@ -1484,14 +1264,12 @@ impl HeadlessWorkspace {
     /// composer does not show.
     ///
     /// - `Route::Run(run)` uses `draft.run.<run>`.
-    /// - `Route::NewRun` uses `draft.new.personal`.
     /// - `Route::Issue { issue }` uses `draft.issue.<owner>.<issue>`.
     pub fn composer_draft_key(&self) -> Option<String> {
         match &self.route {
             Route::Run(_) => self
                 .composer_run()
                 .map(|run| format!("draft.run.{}", run.id)),
-            Route::NewRun => Some("draft.new.personal".into()),
             Route::Issue { issue } => {
                 Some(format!("draft.issue.{}.{issue}", self.owner))
             }
@@ -1506,9 +1284,6 @@ impl HeadlessWorkspace {
     pub fn sync_composer_draft(&mut self) {
         let key = self.composer_draft_key();
         let route_changed = key != self.composer_draft_key_loaded;
-        if route_changed {
-            self.keep_composing();
-        }
         self.composer_draft_key_loaded = key;
         let target = self
             .composer_draft_key_loaded
@@ -1524,7 +1299,6 @@ impl HeadlessWorkspace {
         }
         self.composer_draft_shown = target.clone();
         if self.fields.composer.text() != target {
-            self.keep_composing();
             self.fields.composer.set_text(target);
         }
     }
@@ -1549,7 +1323,6 @@ impl HeadlessWorkspace {
         if text == self.composer_draft_shown {
             return None;
         }
-        self.keep_composing();
         self.composer_draft_shown = text.clone();
         self.composer_draft_key_loaded = Some(key.clone());
         self.set_composer_draft(key, text, now)
@@ -1739,7 +1512,7 @@ mod inbox_scope_tests {
 
     #[test]
     fn saving_a_draft_preserves_a_delayed_peer_edit() {
-        let key = "draft.new.owner".to_owned();
+        let key = "draft.run.r-1".to_owned();
         let mut desktop = HeadlessWorkspace::new(replica(1));
         let mut phone = HeadlessWorkspace::new(replica(2));
         desktop
@@ -1775,7 +1548,7 @@ mod inbox_scope_tests {
     fn catalog_two_owners() -> Catalog {
         Catalog {
             owners: Some(OwnerCatalog::new([
-                (OwnerId::Personal, "Heiko"),
+                (heiko_ui_plugin::sample::CEO, "Heiko"),
                 (docbert(), "Docbert"),
             ])),
             repos: vec![Repo {
@@ -1800,11 +1573,11 @@ mod inbox_scope_tests {
     #[test]
     fn home_without_an_agent_is_the_board() {
         let mut ws = HeadlessWorkspace::new(replica(1));
-        ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
         ws.navigate(Route::Models);
         ws.navigate(Route::Home);
         assert_eq!(ws.route(), &Route::board());
-        ws.select_owner(docbert());
+        ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
+        assert_eq!(ws.route(), &Route::Home);
         ws.navigate(Route::Models);
         ws.navigate(Route::Home);
         assert_eq!(ws.route(), &Route::Home);
@@ -1815,8 +1588,7 @@ mod inbox_scope_tests {
         let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
         ws.navigate(Route::issue("is-7"));
-        ws.edit_composer(2, |f| f.set_text("personal draft"))
-            .unwrap();
+        ws.edit_composer(2, |f| f.set_text("first draft")).unwrap();
         ws.select_owner(docbert());
         ws.navigate(Route::issue("is-7"));
         ws.edit_composer(3, |f| f.set_text("agent draft")).unwrap();
@@ -1826,15 +1598,15 @@ mod inbox_scope_tests {
         assert_eq!(ws.fields.composer.text(), "");
         ws.go_back();
         assert_eq!(ws.route(), &Route::issue("is-7"));
-        assert_eq!(ws.owner, OwnerId::Personal);
-        assert_eq!(ws.fields.composer.text(), "personal draft");
+        assert_eq!(ws.owner, heiko_ui_plugin::sample::CEO);
+        assert_eq!(ws.fields.composer.text(), "first draft");
     }
 
     #[test]
     fn opening_a_peer_run_preserves_the_owner_of_active_work_in_history() {
         let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
-        ws.select_owner(OwnerId::Personal);
+        ws.select_owner(heiko_ui_plugin::sample::CEO);
         ws.apply(
             &HostUpdate::Run(Box::new(waiting_run("peer", docbert(), None))),
             2,
@@ -1845,37 +1617,99 @@ mod inbox_scope_tests {
         assert_eq!(ws.route(), &Route::run_id("peer"));
         ws.go_back();
         assert_eq!(ws.route(), &Route::Active);
-        assert_eq!(ws.owner, OwnerId::Personal);
+        assert_eq!(ws.owner, heiko_ui_plugin::sample::CEO);
     }
 
     #[test]
     fn selecting_an_unlisted_agent_keeps_the_screen_and_draft() {
         let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
-        ws.navigate(Route::NewRun);
-        ws.edit_composer(2, |f| f.set_text("a personal change"))
-            .unwrap();
+        ws.select_owner(heiko_ui_plugin::sample::CEO);
+        ws.navigate(Route::issue("is-7"));
+        ws.edit_composer(2, |f| f.set_text("a change")).unwrap();
         let unknown = heiko_ui_plugin::agents::AgentId::allocate().scope();
         assert!(ws.select_owner(unknown).is_empty());
-        assert_eq!(ws.owner, OwnerId::Personal);
-        assert_eq!(ws.route(), &Route::NewRun);
-        assert_eq!(ws.fields.composer.text(), "a personal change");
+        assert_eq!(ws.owner, heiko_ui_plugin::sample::CEO);
+        assert_eq!(ws.route(), &Route::issue("is-7"));
+        assert_eq!(ws.fields.composer.text(), "a change");
     }
 
     #[test]
-    fn losing_an_owner_cannot_reinterpret_its_issue_as_personal() {
+    fn losing_an_owner_cannot_hand_its_issue_to_another() {
         let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
         ws.select_owner(docbert());
         ws.navigate(Route::issue("is-7"));
         ws.navigate(Route::issue("is-8"));
         let mut without_agent = catalog_two_owners();
-        without_agent.owners.as_mut().unwrap().agents.clear();
+        without_agent
+            .owners
+            .as_mut()
+            .unwrap()
+            .agents
+            .retain(|agent, _| agent.scope() == heiko_ui_plugin::sample::CEO);
         ws.apply(&HostUpdate::catalog(without_agent), 2);
-        assert_eq!(ws.owner, OwnerId::Personal);
-        assert_eq!(ws.route(), &Route::board());
+        assert_eq!(ws.owner, heiko_ui_plugin::sample::CEO);
+        assert_eq!(ws.route(), &Route::Home);
         ws.go_back();
-        assert_eq!(ws.route(), &Route::board());
+        assert_eq!(ws.route(), &Route::Home);
+    }
+
+    fn only(owner: OwnerId) -> HostUpdate {
+        let mut catalog = catalog_two_owners();
+        let owners = catalog.owners.as_mut().unwrap();
+        owners.agents.retain(|agent, _| agent.scope() == owner);
+        HostUpdate::catalog(catalog)
+    }
+
+    #[test]
+    fn a_page_about_the_whole_app_stays_when_its_agent_leaves() {
+        let mut ws = HeadlessWorkspace::new(replica(1));
+        ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
+        ws.select_owner(docbert());
+        ws.navigate(Route::Repositories);
+        ws.apply(&only(heiko_ui_plugin::sample::CEO), 2);
+        assert_eq!(ws.owner, heiko_ui_plugin::sample::CEO);
+        assert_eq!(ws.route(), &Route::Repositories);
+    }
+
+    /// Agents come and go while the person is anywhere: the selected agent
+    /// is always one there is, and the page changes only when it was the
+    /// departed agent's own.
+    #[hegel::test(test_cases = 200)]
+    fn an_agent_leaving_closes_only_its_own_pages(tc: TestCase) {
+        let screens = [
+            Route::Active,
+            Route::Accounts,
+            Route::Models,
+            Route::More,
+            Route::Plugins,
+            Route::Repositories,
+            Route::plugin_page("memory", "notes"),
+            Route::Conversations,
+            Route::Home,
+            Route::board(),
+            Route::issue("is-7"),
+        ];
+        let agents = [heiko_ui_plugin::sample::CEO, docbert()];
+        let mut ws = HeadlessWorkspace::new(replica(1));
+        ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
+        for now in 2..tc.draw(gs::integers::<u64>().max_value(12)) + 2 {
+            if tc.draw(gs::booleans()) {
+                ws.select_owner(agents[usize::from(tc.draw(gs::booleans()))]);
+            }
+            let at = tc.draw(gs::integers::<usize>().max_value(10));
+            ws.navigate(screens[at].clone());
+            let (owner, route) = (ws.owner, ws.route().clone());
+            let left = agents[usize::from(tc.draw(gs::booleans()))];
+            ws.apply(&only(left), now);
+            assert_eq!(ws.owner, left);
+            let stays = left == owner || at <= 6;
+            let expected = if stays { route } else { Route::Home };
+            assert_eq!(ws.route(), &expected);
+            ws.apply(&HostUpdate::catalog(catalog_two_owners()), now);
+            assert_eq!((ws.owner, ws.route()), (left, &expected));
+        }
     }
 
     #[test]
@@ -1886,14 +1720,14 @@ mod inbox_scope_tests {
             ws.select_owner(id);
             ws.navigate(Route::issue("is-4242"));
         };
-        open(&mut ws, OwnerId::Personal);
+        open(&mut ws, heiko_ui_plugin::sample::CEO);
         ws.edit_composer(2, |field| field.set_text("my private notes"))
             .unwrap();
         open(&mut ws, docbert());
         assert_eq!(ws.fields.composer.text(), "");
         ws.edit_composer(3, |field| field.set_text("Docbert draft"))
             .unwrap();
-        open(&mut ws, OwnerId::Personal);
+        open(&mut ws, heiko_ui_plugin::sample::CEO);
         assert_eq!(ws.fields.composer.text(), "my private notes");
     }
 
@@ -1904,7 +1738,7 @@ mod inbox_scope_tests {
         ws.apply(
             &HostUpdate::Run(Box::new(waiting_run(
                 "heiko-run",
-                OwnerId::Personal,
+                heiko_ui_plugin::sample::CEO,
                 Some("repo-heiko"),
             ))),
             2,
@@ -1918,7 +1752,7 @@ mod inbox_scope_tests {
             3,
         );
 
-        ws.select_owner(OwnerId::Personal);
+        ws.select_owner(heiko_ui_plugin::sample::CEO);
         let waiting: Vec<&str> = ws
             .synced
             .runs
@@ -1949,7 +1783,7 @@ mod inbox_scope_tests {
             ws.apply(
                 &HostUpdate::Run(Box::new(waiting_run(
                     "r-heiko",
-                    OwnerId::Personal,
+                    heiko_ui_plugin::sample::CEO,
                     Some("repo-heiko"),
                 ))),
                 2,
@@ -1969,7 +1803,7 @@ mod inbox_scope_tests {
         let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(12));
         for _ in 0..steps {
             if tc.draw(gs::booleans()) {
-                ws.select_owner(OwnerId::Personal);
+                ws.select_owner(heiko_ui_plugin::sample::CEO);
             } else {
                 ws.select_owner(docbert());
             }
@@ -2080,16 +1914,29 @@ mod plugin_ui_tests {
     #[test]
     fn mark_run_seen_clears_active_owner_unread_without_touching_other_owners()
     {
-        use crate::view::Item;
+        use crate::{
+            catalog::{Catalog, OwnerCatalog},
+            view::Item,
+        };
 
         let mut ws = HeadlessWorkspace::new(replica(1));
+        ws.apply(
+            &HostUpdate::catalog(Catalog {
+                owners: Some(OwnerCatalog::new([(
+                    heiko_ui_plugin::sample::CEO,
+                    "ceo",
+                )])),
+                ..Catalog::default()
+            }),
+            1,
+        );
         let mut run = RunView::new(
             RunId("milo-chat".into()),
             "Plan trip",
             "coder",
             "gpt-5",
         );
-        run.owner = OwnerId::Personal;
+        run.owner = heiko_ui_plugin::sample::CEO;
         run.items.push(Item::Text("First reply".into()));
         run.items.push(Item::TurnEnd { turn: 1 });
         ws.apply(&HostUpdate::Run(Box::new(run)), 1);
@@ -2143,36 +1990,35 @@ mod plugin_ui_tests {
     }
 
     #[test]
-    fn reconcile_owner_defaults_to_ceo_agent_and_keeps_persisted_personal_runs_readable()
-     {
-        let ceo = heiko_ui_plugin::agents::AgentId::allocate();
-        let billing = heiko_ui_plugin::agents::AgentId::allocate();
+    fn the_first_catalog_opens_ceo_wherever_it_is_listed() {
+        let atlas = heiko_ui_plugin::sample::CEO;
+        let ceo = heiko_ui_plugin::agents::AgentId::allocate().scope();
         let catalog = crate::catalog::Catalog {
             owners: Some(crate::catalog::OwnerCatalog::new([
-                (OwnerId::Personal, "Personal"),
-                (billing.scope(), "billing"),
-                (ceo.scope(), "ceo"),
+                (atlas, "atlas"),
+                (ceo, "ceo"),
             ])),
             ..crate::catalog::Catalog::default()
         };
 
         let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(&HostUpdate::catalog(catalog.clone()), 1);
-        assert_eq!(ws.owner, ceo.scope());
+        assert_eq!(ws.owner, ceo);
 
-        // A legacy persisted run owned by OwnerId::Personal still opens cleanly.
-        let mut legacy = RunView::new(
-            RunId("legacy-personal".into()),
-            "Old personal chat",
+        // Opening another agent's run selects that agent, and a later
+        // catalog leaves it so.
+        let mut run = RunView::new(
+            RunId("fix".into()),
+            "Fix the parser",
             "coder",
             "gpt-5",
         );
-        legacy.owner = OwnerId::Personal;
-        ws.apply(&HostUpdate::History(vec![legacy]), 2);
-        ws.open_active(&RunId("legacy-personal".into()));
-        assert_eq!(ws.owner, OwnerId::Personal);
+        run.owner = atlas;
+        ws.apply(&HostUpdate::History(vec![run]), 2);
+        ws.open_active(&RunId("fix".into()));
+        assert_eq!(ws.owner, atlas);
         ws.apply(&HostUpdate::catalog(catalog), 3);
-        assert_eq!(ws.owner, OwnerId::Personal);
+        assert_eq!(ws.owner, atlas);
     }
 }
 
@@ -2211,14 +2057,15 @@ mod tab_tests {
         let mut ws = HeadlessWorkspace::new(replica(1));
         let catalog = Catalog {
             owners: Some(OwnerCatalog::new([
-                (OwnerId::Personal, "Heiko"),
+                (heiko_ui_plugin::sample::CEO, "Heiko"),
                 (agent(), "Docbert"),
             ])),
             ..Catalog::default()
         };
         ws.apply(&HostUpdate::catalog(catalog), 1);
         for id in ["a", "b"] {
-            let run = RunView::new(run_id(id), id, "coder", "test");
+            let mut run = RunView::new(run_id(id), id, "coder", "test");
+            run.owner = heiko_ui_plugin::sample::CEO;
             ws.apply(&HostUpdate::Run(Box::new(run)), 1);
         }
         ws
@@ -2271,7 +2118,7 @@ mod tab_tests {
         let mut ws = workspace();
         go(&mut ws, app("crm"), 2);
         go(&mut ws, Route::run_id("a"), 3);
-        assert_eq!(ws.owner, OwnerId::Personal);
+        assert_eq!(ws.owner, heiko_ui_plugin::sample::CEO);
         let run = Thing::of(&Route::run_id("a")).unwrap();
         ws.close_tab(&run, |_| true, 4);
         assert_eq!(ws.route(), &app("crm"));

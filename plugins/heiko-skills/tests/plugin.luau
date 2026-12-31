@@ -1,6 +1,6 @@
 -- heiko-skills in a run: the list in the instructions, the tool loading a
 -- skill and its step; and outside one, the page, the sidebar's count and
--- the composer's commands.
+-- the commands an agent's sessions offer.
 local heiko = require("heiko")
 local t = heiko.test
 
@@ -73,17 +73,6 @@ t.case("a workspace lists commands without exposing instructions or folder actio
 	t.contains(page, "private")
 	t.contains(page, "principle-small")
 	t.equal(string.find(page, "heiko.reveal", 1, true), nil)
-end)
-
-t.case("every listed skill is a command, regardless of its name", function()
-	local r = run()
-	local listed = r:commands(r:app())
-	t.equal(listed["release-notes"], { description = "Writes release notes", args = "what to do", icon = "skill" })
-	t.equal(listed["principle-small"], { description = "Keep it small", args = "what to do", icon = "skill" })
-	r:action("/release-notes", { text = "since v1" })
-	t.equal(r.interfaces[#r.interfaces], { action = "send", args = { text = "/release-notes since v1" } })
-	r:action("/release-notes", { text = "" })
-	t.equal(r.interfaces[#r.interfaces], { action = "send", args = { text = "/release-notes" } })
 end)
 
 t.case("references stay under the listed skill and respect overrides", function()

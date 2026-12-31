@@ -2111,7 +2111,7 @@ mod tests {
             let error = exec
                 .give(&[cmd(
                     op,
-                    json!({"owner":OwnerId::Personal,"key":"k","value":1}),
+                    json!({"owner":heiko_ui_plugin::sample::CEO,"key":"k","value":1}),
                 )])
                 .await
                 .unwrap_err();
@@ -2126,14 +2126,19 @@ mod tests {
                 cmd("store_put", json!({"key":"local","value":1})),
                 cmd(
                     "owner_store_put",
-                    json!({"owner":OwnerId::Personal,"key":"k","value":1}),
+                    json!({"owner":heiko_ui_plugin::sample::CEO,"key":"k","value":1}),
                 ),
             ])
             .await
             .unwrap_err();
         assert!(error.contains("uses.owner_stores"), "{error}");
         assert!(stores.owners_of("p").await.is_empty());
-        assert!(!home.path().join("p/personal.db").exists());
+        assert!(
+            !home
+                .path()
+                .join(format!("p/{}.db", heiko_ui_plugin::sample::CEO))
+                .exists()
+        );
         assert!(own.session().await.get("local").await.unwrap().is_none());
     }
 
@@ -2141,7 +2146,7 @@ mod tests {
     async fn concurrent_ab_ba_and_same_store_batches_never_deadlock() {
         let stores = Arc::new(crate::store::Stores::memory());
         let app_kv = stores.of("p", crate::Scope::App).await.unwrap();
-        let a = OwnerId::Personal;
+        let a = heiko_ui_plugin::sample::CEO;
         let b = AgentId::allocate().scope();
         let a_kv = stores.of("p", a).await.unwrap();
         let b_kv = stores.of("p", b).await.unwrap();
@@ -2223,7 +2228,7 @@ mod tests {
             .build()
             .unwrap();
         let owners = [
-            OwnerId::Personal,
+            heiko_ui_plugin::sample::CEO,
             AgentId::allocate().scope(),
             AgentId::allocate().scope(),
         ];
@@ -2476,7 +2481,7 @@ mod tests {
     #[hegel::test(test_cases = 60)]
     fn an_owners_store_never_returns_another_owners_keys(tc: hegel::TestCase) {
         let count = tc.draw(gs::integers::<usize>().min_value(2).max_value(4));
-        let owners: Vec<_> = std::iter::once(OwnerId::Personal)
+        let owners: Vec<_> = std::iter::once(heiko_ui_plugin::sample::CEO)
             .chain((1..count).map(|_| AgentId::allocate().scope()))
             .collect();
         let keys = ["k", "a", "a/b"];
@@ -2539,7 +2544,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let stores = Arc::new(crate::store::Stores::at(dir.path().to_owned()));
         let owners = [
-            OwnerId::Personal,
+            heiko_ui_plugin::sample::CEO,
             AgentId::allocate().scope(),
             AgentId::allocate().scope(),
         ];

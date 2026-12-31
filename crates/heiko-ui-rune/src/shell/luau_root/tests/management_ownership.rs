@@ -12,7 +12,7 @@ const SECRET_CANARY: &str = "ts-synthetic-canary-406-never-leak";
 fn management_catalog(digest: &str) -> Catalog {
     let mut catalog = Catalog {
         owners: Some(OwnerCatalog::new([(
-            heiko_ui_plugin::OwnerId::Personal,
+            heiko_ui_plugin::sample::CEO,
             "Work layout",
         )])),
         slots: vec![SlotInfo {
@@ -77,7 +77,7 @@ fn seeded_management_state(
         &HostUpdate::Catalog(Box::new(management_catalog(digest))),
         0,
     );
-    state.select_owner(heiko_ui_plugin::OwnerId::Personal);
+    state.select_owner(heiko_ui_plugin::sample::CEO);
     state.take_workspace_events();
     state
 }
@@ -318,19 +318,15 @@ fn timer_confirmation_belongs_to_one_visible_schedule_revision() {
 
 #[test]
 fn a_new_agent_can_first_arrive_in_a_phone_snapshot() {
-    use heiko_ui_plugin::{
-        OwnerId,
-        agents::AgentId,
-        client_surface::ClientActionHost,
-    };
+    use heiko_ui_plugin::{agents::AgentId, client_surface::ClientActionHost};
 
     let mut state = workspace(390.);
     let owner = AgentId::allocate().scope();
     state.navigate_owner(owner);
-    assert_eq!(state.active_owner(), OwnerId::Personal);
+    assert_eq!(state.active_owner(), heiko_ui_plugin::sample::CEO);
     let mut snapshot = state.with_workspace(|ws| ws.synced.clone());
     snapshot.catalog.owners = Some(OwnerCatalog::new([
-        (OwnerId::Personal, "Personal"),
+        (heiko_ui_plugin::sample::CEO, "ceo"),
         (owner, "New teammate"),
     ]));
     state.apply_host_update(&HostUpdate::Snapshot(Box::new(snapshot)), 1);
@@ -363,6 +359,7 @@ fn phone_snapshot_keeps_submissions_pending_until_their_own_result() {
     }]}).into());
     let catalog = HostUpdate::catalog(snapshot.catalog.clone());
     state.apply_host_update(&catalog, 1);
+    state.select_owner(agent.scope());
     let notice = |id, reply| json!({"kind":"agent_notice","target":{"agent":agent, "notice_id":id},"reply":reply});
     let allow = notice(repository, json!({"repository":"allow"}));
     let submit = notice(question, json!("submit"));
@@ -530,7 +527,7 @@ fn team_chat_enter_submits_and_shift_enter_inserts_newline() {
     state.window_size = (1280.0, 800.0);
     let mut catalog = Catalog {
         owners: Some(OwnerCatalog::new([
-            (heiko_ui_plugin::OwnerId::Personal, "Personal"),
+            (heiko_ui_plugin::sample::CEO, "ceo"),
             (owner, "Milo"),
         ])),
         ..Catalog::default()
@@ -638,7 +635,7 @@ fn agent_free_text_notice_enter_submits_answer() {
     state.window_size = (1280.0, 800.0);
     let mut catalog = Catalog {
         owners: Some(OwnerCatalog::new([
-            (heiko_ui_plugin::OwnerId::Personal, "Personal"),
+            (heiko_ui_plugin::sample::CEO, "ceo"),
             (owner, "Milo"),
         ])),
         ..Catalog::default()

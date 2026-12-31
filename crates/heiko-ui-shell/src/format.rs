@@ -67,10 +67,7 @@ pub fn format_stop_notice(
         )),
         StopReason::Limit(LimitKind::Tokens) => Some((
             "Token limit reached".to_owned(),
-            Some(
-                "Start a new run or send a follow-up message to continue."
-                    .to_owned(),
-            ),
+            Some("Send a follow-up message to continue.".to_owned()),
             false,
         )),
         StopReason::Limit(LimitKind::Time) => Some((

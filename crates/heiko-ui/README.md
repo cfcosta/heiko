@@ -8,11 +8,10 @@ phones use the same host. [`heiko serve`](src/serve.rs) runs it headlessly.
 
 ## Sessions and repositories
 
-A [session](../../docs/reference/storage.md) belongs to the personal
-workspace or a named agent. It keeps its owner and optional checkout
-when reopened. Each session with a checkout works in its own jj workspace.
+A [session](../../docs/reference/storage.md) belongs to an
+agent. It keeps its agent and checkout when reopened. Each session with a checkout works in its own jj workspace.
 
-A named agent's [private workspace](../../docs/decisions/0091-agent-workspaces.md)
+An agent’s [private workspace](../../docs/decisions/0091-agent-workspaces.md)
 holds its programs, apps, skills and memory. When the agent starts a code
 change from its Inbox, the host opens a separate [issue-linked session](src/host/issues.rs)
 in an authorized repository. See [repository access and shipping](../../docs/reference/vcs.md)

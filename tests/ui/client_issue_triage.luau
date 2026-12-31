@@ -13,7 +13,7 @@ local function find_plugin_act(events, expected_action)
 			act
 			and act.plugin == "heiko-luau-plugins"
 			and type(action) == "table"
-			and action.act == "page_action" and action.scope.owner == "personal"
+			and action.act == "page_action" and action.scope.owner == "agent-0199b283-f06a-722b-8c75-476700ee1000"
 			and action.plugin == "heiko-issues"
 			and action.action == expected_action
 		then

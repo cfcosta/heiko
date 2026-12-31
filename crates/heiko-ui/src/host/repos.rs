@@ -24,7 +24,6 @@ enum CloneFor {
 /// Each accepted input records its plan, including a model change on resume.
 pub(super) struct RunTag {
     pub(super) activation: heiko_ui_plugin::HostEntry,
-    pub(super) issue: Option<IssueId>,
     pub(super) tracking: super::issues::Tracking,
 }
 
@@ -39,16 +38,6 @@ impl Plugin for RunTag {
         plan: &mut RunPlan,
         _ctx: &PluginCtx,
     ) -> Result<Box<dyn PluginRun>, PluginError> {
-        use heiko_ui_plugin::HostEntry;
-        if plan.records().is_empty()
-            && let Some(issue) = &self.issue
-        {
-            plan.record_with_input(serde_json::to_value(
-                HostEntry::Assigned {
-                    issue: issue.clone(),
-                },
-            )?);
-        }
         plan.record_with_input(serde_json::to_value(&self.activation)?);
         Ok(Box::new(self.tracking.clone()))
     }
@@ -220,27 +209,12 @@ impl Host {
         Ok((view.id.clone(), Some(view)))
     }
 
-    /// Start an empty personal conversation on an explicitly selected checkout.
-    pub async fn new_conversation(
-        &self,
-        repo: &str,
-    ) -> anyhow::Result<RunView> {
-        let checkout = self
-            .listed(repo)
-            .filter(|slot| slot.registered())
-            .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
-        self.new_conversation_with_record(SessionOrigin::Personal {
-            checkout: Some(checkout.id),
-        })
-        .await
-    }
-
     pub(super) async fn new_conversation_with_record(
         &self,
         record: SessionOrigin,
     ) -> anyhow::Result<RunView> {
         let id = uuid::Uuid::now_v7().to_string();
-        let model = self.conversation_choice(record.owner(), None)?.model;
+        let model = self.conversation_choice(record.owner())?.model;
         self.store
             .create_run(&heiko_store::NewRun {
                 id: &id,
@@ -297,12 +271,6 @@ impl Host {
         }
         .ok_or_else(|| anyhow::anyhow!("{run} has no checkout"))?;
         self.checkout_by_id(&id)
-    }
-
-    pub(super) fn acquire(&self, id: &RepoId) -> anyhow::Result<Listed> {
-        self.catalog_state().list.repo_by_id(id).filter(|r| r.registered())
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("This repository is no longer available. Choose another checkout."))
     }
 
     pub(super) fn checkout_by_id(&self, id: &RepoId) -> anyhow::Result<Listed> {

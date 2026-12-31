@@ -45,7 +45,7 @@ local function seed_background_run(app)
 	app:seed_run({
 		id = "run-bg",
 		title = "Background builds",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = "Start builds",
 	})
@@ -104,7 +104,7 @@ t.screen("client_transcript_tools completes second duplicate-named tool first, p
 	app:seed_run({
 		id = "run-dup",
 		title = "Duplicate tool calls",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = "Run two identical commands",
 	})
@@ -186,14 +186,14 @@ t.screen("client_transcript_tools isolates provider withdrawal, late cross-run u
 	app:seed_run({
 		id = "run-one",
 		title = "Run One Tools",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = "Run one prompt",
 	})
 	app:seed_run({
 		id = "run-two",
 		title = "Run Two Tools",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		status = "waiting",
 		prompt = "Run two prompt",
 	})

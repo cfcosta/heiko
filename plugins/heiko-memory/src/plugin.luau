@@ -79,7 +79,7 @@ local EDITS: { string } = { "edit", "write" }
 local TOOLS: { string } = { "memory_context", "memory_note", "memory_zoom", "memory_recall", "memory_forget" }
 
 local now_ms = heiko.now_ms
-local personal = tools.personal
+local keeps_shared = tools.keeps_shared
 
 local function log(model: PluginModel, entry: ui_notes.MarkEntry): ()
 	local items: { ui_notes.MarkEntry } = model.log or {}
@@ -98,7 +98,7 @@ end
 local function distill(model: PluginModel, env: MemoryEnv, messages: { any }, prompt: string, by: string): ()
 	local transcript, has_person = render.serialize(messages)
 	local request: DistillRequest = { saved = {}, by = by, has_person = has_person }
-	if not personal(env) or not request.has_person then
+	if not keeps_shared(env) or not request.has_person then
 		prompt ..= "\nShared preferences are read-only here. Write only to owner scope."
 	end
 	local answer = heiko.infer({
@@ -125,7 +125,7 @@ end
 local function mark_stale(model: PluginModel, env: MemoryEnv, paths: { string }, why: string, written_by: number): ()
 	local scopes = memory.scopes(env)
 	local now = now_ms(env)
-	for _, scope in { scopes.owner, if personal(env) then scopes.user else nil } do
+	for _, scope in { scopes.owner, if keeps_shared(env) then scopes.user else nil } do
 		if scope then
 			local ok, result = pcall(scope.mark_stale, scope, paths, why, written_by, now)
 			if not ok then
@@ -340,7 +340,7 @@ local plugin = heiko.plugin({
 			end
 			local scopes = memory.scopes(env)
 			local scope, target = memory.resolve(scopes, args.id, args.scope)
-			if scope ~= nil and target ~= nil and (scope ~= scopes.user or env.owner == nil or personal(env)) then
+			if scope ~= nil and target ~= nil and (scope ~= scopes.user or env.owner == nil or keeps_shared(env)) then
 				scope:forget(target)
 			end
 			return nil

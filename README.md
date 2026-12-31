@@ -254,7 +254,7 @@ into its `skills/` folder.
 | `~/.local/share/heiko/v2/plugins/heiko-agents/workspaces/milo/` | Link to Milo’s private workspace             |
 | `~/.local/share/heiko/v2/`                                      | Sessions, checkouts, uploads and plugin data |
 | `~/.config/heiko/`                                              | Sign-ins, preferences and interface settings |
-| `~/.agents/skills/`                                             | Your personal skills                         |
+| `~/.agents/skills/`                                             | Skills to copy into an agent’s `skills/`     |
 
 `XDG_DATA_HOME` and `XDG_CONFIG_HOME` override the data and config roots.
 To try a fresh data directory while keeping your sign-in, run

@@ -12,7 +12,7 @@ pub const CUT_OFF: &str = "heiko closed while you were working, and cut \
 
 impl Host {
     /// Goes on with `run`, which heiko closing cut off: in the workspace
-    /// it has, with [`CUT_OFF`] as the message, on the model it was on.
+    /// it has, with [`CUT_OFF`] as the message.
     pub async fn resume_cut_off(&self, run: &RunId) -> anyhow::Result<()> {
         let record = self
             .store
@@ -22,11 +22,6 @@ impl Host {
         if !matches!(record.completion, Some(Completion::Interrupted {})) {
             anyhow::bail!("{} was not cut off by heiko closing", run.0);
         }
-        let choice = HostRecord::load(&self.store, &run.0)
-            .await?
-            .plan
-            .ok_or_else(|| anyhow::anyhow!("No saved plan for {run}"))?
-            .choice;
-        self.resume_by_heiko(run, CUT_OFF, &choice).await
+        self.resume_by_heiko(run, CUT_OFF).await
     }
 }

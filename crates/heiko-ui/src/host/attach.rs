@@ -577,7 +577,7 @@ mod tests {
         while feeds_rx.try_recv().is_ok() {}
         let catalog = Catalog {
             owners: Some(OwnerCatalog::new([(
-                heiko_ui_plugin::OwnerId::Personal,
+                heiko_ui_plugin::sample::CEO,
                 "heiko",
             )])),
             ..Catalog::default()

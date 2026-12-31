@@ -10,6 +10,8 @@
 
 #[cfg(feature = "host")]
 mod agents;
+#[cfg(feature = "testing")]
+pub use agents::adopt_change;
 pub mod alert;
 #[cfg(feature = "host")]
 pub mod artifacts;

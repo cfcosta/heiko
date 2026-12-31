@@ -437,6 +437,7 @@ impl Registry {
             workspace: None,
             blobs_root: Some(self.0.blobs.clone()),
             skills: self.0.setup.skills.clone(),
+            agent: None,
             home: self.0.setup.home.clone(),
             data: self.0.setup.data.clone(),
             repository: checkout.map(|repo| repo.dir.clone()),
@@ -519,7 +520,7 @@ impl Registry {
 
     fn page_owner(&self, owner: OwnerId) -> OwnerSummary {
         let name = match owner {
-            OwnerId::Personal => OwnerId::PERSONAL_LABEL.to_owned(),
+            OwnerId::Nobody => String::new(),
             OwnerId::Agent(id) => self
                 .0
                 .directory
@@ -1464,9 +1465,9 @@ impl Registry {
                 .find(|active| {
                     let declared = &active.loaded.declaration;
                     declared.name == plugin
-                        && declared.audience.workspace(
-                            owner.unwrap_or(heiko_ui_plugin::OwnerId::Personal),
-                        )
+                        && declared
+                            .audience
+                            .workspace(owner.unwrap_or_default())
                 })
                 .map(|active| active.loaded.clone())
         };
@@ -2012,7 +2013,9 @@ mod tests {
             .target(
                 "notes",
                 id.clone(),
-                SessionOrigin::Personal { checkout: None },
+                SessionOrigin::Inbox {
+                    agent: heiko_ui_plugin::sample::CEO_AGENT,
+                },
                 &[],
                 async { Ok(serde_json::json!({})) },
             )

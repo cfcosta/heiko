@@ -62,7 +62,6 @@ end
 
 function H.finish(run, id, reason)
 	run:tool("issue_propose", { id = id, to = "done", reason = reason or "done" })
-	H.confirm(run, id)
 end
 
 function H.save_issue(run, text)

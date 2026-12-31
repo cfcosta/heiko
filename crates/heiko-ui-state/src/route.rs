@@ -21,8 +21,6 @@ pub enum Route {
     /// An agent workspace's home screen when it has no apps yet.
     Home,
     Run(RunId),
-    /// A new run's composer.
-    NewRun,
     /// Conversations in the selected workspace, including closed sessions.
     Conversations,
     More,
@@ -41,7 +39,7 @@ pub enum Route {
     /// phone shows them: its Models screen has the height for the
     /// models alone. A wider window draws the Models screen for it.
     Accounts,
-    /// Registered personal checkouts.
+    /// The registered checkouts.
     Repositories,
     /// Active work (ADR 0080): every open run of every workspace, by what
     /// needs the person, what works and what is idle.
@@ -57,7 +55,7 @@ pub enum Route {
     },
     /// An issue of the open workspace, by id: one with runs shows its
     /// newest run's tab, as [`Route::Run`] of that run does; one with
-    /// none shows the new run's composer under its head.
+    /// none shows how to ask its agent for one.
     Issue {
         issue: String,
     },
@@ -78,7 +76,7 @@ impl Route {
     /// Default landing route for a workspace owner.
     pub fn default_for(owner: heiko_ui_plugin::OwnerId) -> Self {
         match owner {
-            heiko_ui_plugin::OwnerId::Personal => Self::board(),
+            heiko_ui_plugin::OwnerId::Nobody => Self::board(),
             heiko_ui_plugin::OwnerId::Agent(_) => Self::Home,
         }
     }
@@ -121,7 +119,7 @@ impl Route {
         }
     }
 
-    /// Parses a route slug such as `"inbox"`, `"issues"`, `"new_run"`, `"run:run-1"`, `"conversations"`.
+    /// Parses a route slug such as `"home"`, `"issues"`, `"run:run-1"`, `"conversations"`.
     pub fn parse(raw: &str) -> Option<Self> {
         let trimmed = raw.trim();
         if let Some(id) = trimmed.strip_prefix("run:") {
@@ -150,7 +148,6 @@ impl Route {
             "issues" => Some(Self::board()),
             "conversations" => Some(Self::Conversations),
             "more" => Some(Self::More),
-            "new_run" | "new-run" | "new" => Some(Self::NewRun),
             "models" => Some(Self::Models),
             "plugins" => Some(Self::Plugins),
             "repositories" | "repos" => Some(Self::Repositories),
@@ -169,7 +166,6 @@ impl Route {
             Self::Issue { issue } => format!("issue:{issue}"),
             Self::Conversations => "conversations".to_owned(),
             Self::More => "more".to_owned(),
-            Self::NewRun => "new_run".to_owned(),
             Self::Run(id) => format!("run:{}", id.0),
             Self::PullRequest(id) => format!("pull_request:{}", id.0),
             Self::Plugin { plugin, page, .. } => {
@@ -215,11 +211,32 @@ impl Route {
     /// plugin's page of a workspace.
     pub fn owner(&self) -> Option<&str> {
         match self {
-            Self::NewRun => Some("personal"),
             Self::Plugin { params, .. } => {
                 params.get(OWNER_PARAM).map(String::as_str)
             }
             _ => None,
+        }
+    }
+
+    /// Whether a screen is about heiko as a whole, whichever agent is
+    /// selected.
+    pub fn is_app_wide(&self) -> bool {
+        match self {
+            Self::Active
+            | Self::Accounts
+            | Self::Models
+            | Self::More
+            | Self::Pair(_)
+            | Self::Plugins
+            | Self::Repositories
+            | Self::Setup(_) => true,
+            Self::Plugin { .. } => self.owner().is_none(),
+            Self::Conversations
+            | Self::Home
+            | Self::Issue { .. }
+            | Self::Issues { .. }
+            | Self::PullRequest(_)
+            | Self::Run(_) => false,
         }
     }
 
@@ -230,10 +247,9 @@ impl Route {
             Self::Home | Self::Issues { .. } | Self::Issue { .. } => {
                 Tab::Issues
             }
-            Self::Run(_)
-            | Self::NewRun
-            | Self::PullRequest(_)
-            | Self::Conversations => Tab::Chats,
+            Self::Run(_) | Self::PullRequest(_) | Self::Conversations => {
+                Tab::Chats
+            }
             Self::Plugins
             | Self::Models
             | Self::Accounts
@@ -250,7 +266,6 @@ impl Route {
         match self {
             Self::Home => "Home",
             Self::Run(_) => "Run",
-            Self::NewRun => "New run",
             Self::Conversations => "Conversations",
             Self::More => "More",
             Self::Plugins => "Plugins",
@@ -289,7 +304,6 @@ impl From<&Route> for client::Route {
             Route::Run(run) => Self::Run {
                 run: run.0.to_string(),
             },
-            Route::NewRun => Self::NewRun,
             Route::Conversations => Self::Conversations,
             Route::More => Self::More,
             Route::Plugins => Self::Plugins,
@@ -373,7 +387,6 @@ impl Route {
         Ok(match route {
             client::Route::Home => Self::Home,
             client::Route::Run { run } => Self::Run(run_id(run, "run")?),
-            client::Route::NewRun => Self::NewRun,
             client::Route::Conversations => Self::Conversations,
             client::Route::More => Self::More,
             client::Route::Plugins => Self::Plugins,
@@ -473,7 +486,6 @@ mod tests {
         let mut routes = vec![
             Route::Home,
             Route::Run(run.clone()),
-            Route::NewRun,
             Route::Conversations,
             Route::More,
             Route::Plugins,

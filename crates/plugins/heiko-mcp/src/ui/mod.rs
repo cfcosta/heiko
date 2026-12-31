@@ -45,7 +45,8 @@ pub struct ServerRow {
     /// `connecting`, `connected`, `disconnected`, `failed` or `closed`,
     /// or `disabled`; `None` until it starts.
     pub state: Option<String>,
-    /// Shared by personal sessions. Relative working directories need a checkout.
+    /// The page can connect to it. One with a relative working directory
+    /// runs only in an agent's own folder.
     pub shared: bool,
     /// Why it is off, when it is.
     pub off: Option<Off>,

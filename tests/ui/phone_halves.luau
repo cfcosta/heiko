@@ -45,7 +45,7 @@ end)
 
 t.screen("phone_halves a long table and its cells fit a phone", function(app)
 	app:phone()
-	for _, screen in ipairs({ "skills", "memory", "memory-note", "plugins-memory", "ask", "ask-review" }) do
+	for _, screen in ipairs({ "skills", "memory", "memory-note", "plugins-memory" }) do
 		app:open(screen)
 		app:assert_layout_clean()
 		for _, el in ipairs(app:elements()) do

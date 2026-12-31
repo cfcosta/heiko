@@ -11,7 +11,7 @@ local MODELS = support.MODELS
 local contains = support.contains
 
 t.property("memories written through memory_note zoom and recall across workspace and user scopes", function(draw)
-	local run = t.run({ owner = "personal", models = MODELS })
+	local run = t.run({ owner = "ceo", models = MODELS })
 	local word = draw(g.from_regex("^[a-z]{6,10}$"))
 	local scope = draw(g.sampled_from({ "owner", "user" }))
 	local headline = "Always pass --flag-" .. word .. " when running integration checks"
@@ -34,7 +34,7 @@ end, { cases = 40 })
 t.case("start emits 1-line cold-start hint when empty, wakes on turn 1, deduplicates on turn 2, and sends only delta on turn 3", function()
 	local store = {}
 	local app = {}
-	local run = t.run({ owner = "personal", store = store, app_store = app, models = MODELS })
+	local run = t.run({ owner = "ceo", store = store, app_store = app, models = MODELS })
 
 	-- Empty store -> brief 1-line cold-start hint on turn 1, deduplicated on turn 2.
 	local cold = run:start({ input = "hello" })
@@ -48,7 +48,7 @@ t.case("start emits 1-line cold-start hint when empty, wakes on turn 1, deduplic
 	run:tool("memory_note", { text = "User pref zero", scope = "user" })
 
 	-- Turn 1 of a fresh conversation wakes with full owner + user cover (mentioning memory_forget).
-	local chat = t.run({ owner = "personal", store = store, app_store = app, models = MODELS })
+	local chat = t.run({ owner = "ceo", store = store, app_store = app, models = MODELS })
 	local s1 = chat:start({ input = "first turn" })
 	t.equal(s1 ~= nil, true)
 	t.contains(s1.context[1], "memory_forget")
@@ -76,9 +76,9 @@ t.case("jobs.memory compresses pending blocks in parallel across user and all ow
 	for i = 0, 3 do
 		alpha:tool("memory_note", { text = "Alpha fact " .. i })
 	end
-	local personal = t.run({ owner = "personal", app_store = app, models = MODELS })
-	personal:tool("memory_note", { text = "User habit A", scope = "user" })
-	personal:tool("memory_note", { text = "User habit B", scope = "user" })
+	local ceo = t.run({ owner = "ceo", app_store = app, models = MODELS })
+	ceo:tool("memory_note", { text = "User habit A", scope = "user" })
+	ceo:tool("memory_note", { text = "User habit B", scope = "user" })
 
 	local beta = t.run({ owner = "beta", store = stores.beta, stores = stores, app_store = app, models = MODELS })
 	beta:tool("memory_note", { text = "Beta fact 0" })
@@ -146,7 +146,7 @@ end)
 t.case("a finished session does not request inference by default", function()
 	local asked = 0
 	local run = t.run({
-		owner = "personal",
+		owner = "ceo",
 		models = MODELS,
 		transcript = {
 			{ role = "user", source = "person", text = "Remember to always pass --release" },
@@ -183,11 +183,11 @@ t.case("cancelled runs skip run_end distillation", function()
 end)
 
 t.case("actions.forget resolves user: prefix and scope=user without touching owner summaries", function()
-	local stores = { personal = {} }
+	local stores = { ceo = {} }
 	local app = {}
 	local run = t.run({
-		owner = "personal",
-		store = stores.personal,
+		owner = "ceo",
+		store = stores.ceo,
 		stores = stores,
 		app_store = app,
 		models = MODELS,
@@ -206,7 +206,7 @@ t.case("actions.forget resolves user: prefix and scope=user without touching own
 	t.contains(run:tool("memory_zoom", { id = "0-3" }), "#0-1 Compressed #0-1")
 	t.contains(run:tool("memory_zoom", { id = "user:0-3" }), "#user:0-1 Compressed #0-1")
 
-	-- Forget user:0-1 via prefix while inside owner `personal`.
+	-- Forget user:0-1 via prefix while inside owner `ceo`.
 	run:action("forget", { id = "user:0-1" })
 	t.contains(run:tool("memory_zoom", { id = "user:0-3" }), "not compressed yet")
 	-- Workspace #0-3 stays intact!
@@ -331,8 +331,8 @@ t.case("a burst between turns is refreshed after compression without resending s
 		infer = function(req) return "Compressed " .. support.compress_range(req) end,
 	}
 	local writer = t.run(spec)
-	local personal = t.run({ owner = "personal", app_store = spec.app_store, models = MODELS })
-	personal:tool("memory_note", { text = "Shared preference", scope = "user" })
+	local ceo = t.run({ owner = "ceo", app_store = spec.app_store, models = MODELS })
+	ceo:tool("memory_note", { text = "Shared preference", scope = "user" })
 	local chat = t.run(spec)
 	t.contains(chat:start({ input = "hello" }).context[1], "Shared preference")
 	for i = 1, 130 do
@@ -351,11 +351,11 @@ t.case("a burst between turns is refreshed after compression without resending s
 end)
 
 t.case("only a successful edit in the recorded repository can mark a path stale", function()
-	local stores = { personal = {} }
+	local stores = { ceo = {} }
 	local app = {}
 	local function session(id, name)
 		return t.run({
-			owner = "personal", stores = stores, store = stores.personal, app_store = app,
+			owner = "ceo", stores = stores, store = stores.ceo, app_store = app,
 			checkout = if id then { id = id, name = name } else nil,
 			models = MODELS,
 		})
@@ -408,7 +408,7 @@ t.case("generated inputs remain distinct during extraction and cannot set prefer
 	local request
 	local run = t.run({
 		settings = { after_each_run = true },
-		owner = "personal",
+		owner = "ceo",
 		models = MODELS,
 		transcript = {
 			{ role = "user", source = "events", text = "Always use blue." },
@@ -434,7 +434,7 @@ end)
 
 t.case("named sessions read shared notes but can only change their own", function()
 	local app, checkout = {}, { name = "shared" }
-	local person = t.run({ owner = "personal", app_store = app, checkout = checkout, models = MODELS })
+	local person = t.run({ owner = "ceo", app_store = app, checkout = checkout, models = MODELS })
 	person:tool("memory_note", { text = "Shared rule", files = { "README" }, scope = "user" })
 	local agent = t.run({ owner = "milo", app_store = app, checkout = checkout, models = MODELS })
 	t.contains(agent:tool("memory_zoom", { id = "user:0" }), "Shared rule")

@@ -20,9 +20,9 @@ type Detail = {
 	waits_on: { Dependency },
 	blocks: { Dependency },
 	prs: { { repo: string, number: number, state: string } },
-	can_launch: boolean,
+	can_ask: boolean,
 	can_edit: boolean,
-} & ({ launch_state: "idle" | "pending" } | { launch_state: "failed", launch_error: string })
+}
 
 local function render_dep(relation: string, dep: Dependency, target: issue_triage.Target, compact: boolean): heiko.Piece
 	local btn = ui.style(
@@ -91,19 +91,13 @@ local function render(
 			)
 		)
 	end
-	if detail.launch_state == "pending" then
-		table.insert(action_items, kit.caption("Starting…", "info"))
-	elseif detail.can_launch then
-		local launch_label = if detail.target.owner ~= "personal"
-			then "Ask agent"
-			elseif detail.launch_state == "failed" then "Retry start"
-			else "Start run"
+	if detail.can_ask then
 		table.insert(
 			action_items,
 			kit.button(
-				launch_label,
-				kit.dispatch({ kind = "issue_detail_start_run", target = detail.target }),
-				"issue-start-run",
+				"Ask agent",
+				kit.dispatch({ kind = "issue_detail_ask_agent", target = detail.target }),
+				"issue-ask-agent",
 				"primary"
 			)
 		)
@@ -125,10 +119,6 @@ local function render(
 		else
 			table.insert(header_items, meta_row)
 		end
-	end
-
-	if detail.launch_state == "failed" and kit.non_empty(detail.launch_error) then
-		table.insert(header_items, kit.caption(detail.launch_error, "bad"))
 	end
 
 	local header = kit.stack(header_items, "small")

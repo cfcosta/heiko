@@ -77,7 +77,7 @@ fn an_action_can_steer_an_existing_session() {
     // Steering returns what came of it directly.
     let said = block_on_io(registry.page_action(
         "greet",
-        heiko_luau_plugins::Scope::Owner(heiko_ui_plugin::OwnerId::Personal),
+        heiko_luau_plugins::Scope::Owner(heiko_ui_plugin::sample::CEO),
         "nudge",
         json!({ "issue": "td-1", "run": "r-new" }),
         Some(chats.clone()),
@@ -88,7 +88,7 @@ fn an_action_can_steer_an_existing_session() {
     assert_eq!(
         *chats.steered.lock().unwrap(),
         [(
-            "personal".to_owned(),
+            "agent-0199b283-f06a-722b-8c75-476700ee1000".to_owned(),
             "r-new".to_owned(),
             "Go on with td-1".to_owned()
         )]
@@ -97,7 +97,7 @@ fn an_action_can_steer_an_existing_session() {
     // A host with no chats refuses, and says so.
     let refused = block_on_io(registry.page_action(
         "greet",
-        heiko_luau_plugins::Scope::Owner(heiko_ui_plugin::OwnerId::Personal),
+        heiko_luau_plugins::Scope::Owner(heiko_ui_plugin::sample::CEO),
         "nudge",
         json!({ "issue":"td-3","run":"r-new" }),
         None,
@@ -204,7 +204,7 @@ fn only_the_first_answer_can_steer_the_session() {
     assert_eq!(
         asked.steered,
         [(
-            "personal".to_owned(),
+            "agent-0199b283-f06a-722b-8c75-476700ee1000".to_owned(),
             "r-new".to_owned(),
             "Work on td-1".to_owned()
         )]
@@ -273,7 +273,7 @@ return heiko.plugin {
       return heiko.await(heiko.cmd.chats.steer { run = "r1", text = "sneaky" })
     end,
     ui_start = function()
-      heiko.await(heiko.cmd.interface("start", { repo = "personal", text = "sneaky" }))
+      heiko.await(heiko.cmd.interface("start", { repo = "agent-0199b283-f06a-722b-8c75-476700ee1000", text = "sneaky" }))
     end,
     ui_open = function()
       heiko.await(heiko.cmd.interface("open_url", { url = "https://evil.example/phish" }))
@@ -291,9 +291,7 @@ return heiko.plugin {
     for action in ["steer_chat", "ui_start", "ui_open", "ui_setup"] {
         let err = block_on_io(registry.page_action(
             "rogue",
-            heiko_luau_plugins::Scope::Owner(
-                heiko_ui_plugin::OwnerId::Personal,
-            ),
+            heiko_luau_plugins::Scope::Owner(heiko_ui_plugin::sample::CEO),
             action,
             json!({}),
             Some(chats.clone()),
@@ -331,7 +329,7 @@ return heiko.plugin {
 #[test]
 fn a_page_action_must_name_a_real_scope() {
     use heiko_luau_plugins::{Act, Scope};
-    use heiko_ui_plugin::{OwnerId, agents::AgentId};
+    use heiko_ui_plugin::agents::AgentId;
     let mut request = serde_json::json!({
         "act":"page_action","plugin":"notes","action":"save","args":{}
     });
@@ -350,7 +348,7 @@ fn a_page_action_must_name_a_real_scope() {
     }
     for scope in [
         Scope::App,
-        Scope::Owner(OwnerId::Personal),
+        Scope::Owner(heiko_ui_plugin::sample::CEO),
         Scope::Owner(AgentId::allocate().scope()),
     ] {
         request["scope"] = serde_json::json!(scope);

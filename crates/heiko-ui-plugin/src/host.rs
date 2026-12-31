@@ -290,9 +290,6 @@ pub enum HostEntry {
         plan: SessionPlan,
         via: Option<crate::agents::Hop>,
     },
-    Assigned {
-        issue: IssueId,
-    },
 }
 
 /// Read model of one session. The origin is required, a plan and an
@@ -359,7 +356,7 @@ impl HostRecord {
         let mut plan = None;
         let mut via = None;
         let mut received = std::collections::HashSet::new();
-        let mut assignment = origin.delegation().map(|work| work.issue.clone());
+        let assignment = origin.delegation().map(|work| work.issue.clone());
         for entry in entries {
             let (next, depth) = match entry.ok()? {
                 HostEntry::Activated(plan) => (plan, None),
@@ -374,17 +371,6 @@ impl HostRecord {
                     }
                     (plan, via)
                 }
-                HostEntry::Assigned { issue } => {
-                    // Only a personal session can acquire an issue after it starts.
-                    // A change's assignment is part of its origin.
-                    if !matches!(origin, SessionOrigin::Personal { .. })
-                        || assignment.as_ref().is_some_and(|id| id != &issue)
-                    {
-                        return None;
-                    }
-                    assignment = Some(issue);
-                    continue;
-                }
             };
             plan = Some(next);
             via = depth;
@@ -396,25 +382,6 @@ impl HostRecord {
             received,
             issue: assignment,
         })
-    }
-}
-
-/// Only a session that started unassigned gives its tracker this
-/// capability. The tracker can announce one committed assignment.
-#[derive(Clone, Debug, Default)]
-pub struct IssueLink(Arc<std::sync::OnceLock<IssueId>>);
-
-impl IssueLink {
-    pub fn attach(&self, issue: IssueId) -> Result<(), &'static str> {
-        match self.0.set(issue) {
-            Ok(()) => Ok(()),
-            Err(id) if self.0.get() == Some(&id) => Ok(()),
-            Err(_) => Err("the session already belongs to another issue"),
-        }
-    }
-
-    pub fn assignment(&self) -> Option<&IssueId> {
-        self.0.get()
     }
 }
 
@@ -882,15 +849,14 @@ pub struct HostCore {
 }
 
 impl HostCore {
-    /// Read the live roster once per catalog or recovery pass. Personal
-    /// work stays available even on a host with no agent service.
+    /// Read the live roster once per catalog or recovery pass.
     pub fn owners(&self) -> impl Iterator<Item = (OwnerId, String)> {
         let directory =
             self.services.get::<Arc<dyn crate::agents::Directory>>();
-        std::iter::once((OwnerId::Personal, OwnerId::PERSONAL_LABEL.to_owned()))
-            .chain(directory.into_iter().flat_map(|d| d.list()).map(|entry| {
-                (entry.id.scope(), entry.name.as_str().to_owned())
-            }))
+        directory
+            .into_iter()
+            .flat_map(|d| d.list())
+            .map(|entry| (entry.id.scope(), entry.name.as_str().to_owned()))
     }
 
     /// Where the plugin `plugin` keeps its own files, such as its
@@ -1343,12 +1309,12 @@ mod tests {
         runtime.block_on(cx.save_settings(&1u32)).unwrap();
         runtime
             .block_on(
-                cx.save_settings_in(Scope::Owner(OwnerId::Personal), &2u32),
+                cx.save_settings_in(Scope::Owner(crate::sample::CEO), &2u32),
             )
             .unwrap();
         assert_eq!(cx.settings::<u32>("a"), 1);
         assert_eq!(
-            cx.settings_in::<u32>("a", Scope::Owner(OwnerId::Personal)),
+            cx.settings_in::<u32>("a", Scope::Owner(crate::sample::CEO)),
             2
         );
         assert_eq!(
@@ -1359,7 +1325,7 @@ mod tests {
             1
         );
         assert_eq!(
-            cx.settings_in::<u32>("b", Scope::Owner(OwnerId::Personal)),
+            cx.settings_in::<u32>("b", Scope::Owner(crate::sample::CEO)),
             0
         );
         assert!(cx.conversations().is_none());

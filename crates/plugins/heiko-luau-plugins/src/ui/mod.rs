@@ -130,7 +130,6 @@ impl UiPlugin for LuauPluginsUi {
                 heiko_ui_plugin::services::names::VCS,
                 heiko_ui_plugin::services::names::MODEL,
                 heiko_ui_plugin::services::names::CONVERSATIONS,
-                heiko_ui_plugin::services::names::ISSUE_LINK,
                 heiko_ui_plugin::services::names::AGENTS,
                 heiko_ui_plugin::services::names::AGENT_DIRECTORY,
                 // Each turn's commit, for `turn_end` (ADR 0050, gap L).
@@ -315,8 +314,8 @@ impl UiPlugin for LuauPluginsUi {
             .contribute_many(points::SIDEBAR, |_: &AtApp, view| {
                 nav_entries(view.data).collect()
             })
-            // The new run's composer: the first plugin's suggestion for the
-            // owner (ADR 0063).
+            // The composer: the first plugin's suggestion for the owner
+            // (ADR 0063).
             .contribute(points::COMPOSER_HINT, |&owner, view| {
                 composer_hint(view.data, view.owner_data(owner))
             })

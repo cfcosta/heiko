@@ -151,13 +151,14 @@ impl HostHalf for ToolsHost {
             None => tools.without(Tool::ExecCommand).without(Tool::WriteStdin),
             Some(RunCommands::Direct) => tools,
         };
-        // An agent's runs reach the network with `http`, its keys named
-        // from its own secret store (ADR 0037); no other run does.
-        let tools = match (run.owner.actor(), &host.config) {
-            (Some(agent), Some(config)) => {
-                tools.with_http(SecretStore::of_agent(config, agent.id))
+        // `http` reaches the network with keys named from the agent's own
+        // secret store (ADR 0037).
+        let tools = match &host.config {
+            Some(config) => {
+                let agent = run.owner.actor().id;
+                tools.with_http(SecretStore::of_agent(config, agent))
             }
-            _ => tools,
+            None => tools,
         };
         Ok(vec![Box::new(tools)])
     }

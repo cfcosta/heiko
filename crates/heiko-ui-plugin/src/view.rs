@@ -251,7 +251,8 @@ pub enum Request {
         message: String,
     },
     Settings(crate::SettingsEdit),
-    /// Sends `text` as the next message: to `run`, or as a new run.
+    /// Sends `text` as the next message to `run`. With no run it is written
+    /// in the chat of the agent on show, for the person to send.
     Send {
         run: Option<RunId>,
         text: String,

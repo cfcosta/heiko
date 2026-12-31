@@ -72,7 +72,7 @@ t.screen("client_setup_ownership_unpaired_phone_synthetic_pairing", function(app
 	app:assert_layout_clean()
 
 	ui.click(app, "Done")
-	app:assert_route("Issues { view: Board, column: None, filters: {} }")
+	app:assert_route("Home")
 	t.equal(#app:take_events(), 0, "Done from Paired emits zero stray events")
 	app:root()
 end)

@@ -1491,7 +1491,7 @@ mod tests {
         }
 
         fn active_owner(&self) -> OwnerId {
-            OwnerId::Personal
+            heiko_ui_plugin::sample::CEO
         }
 
         fn active_runs(&self, _plugin: &str) -> Vec<SurfaceRunSummary> {

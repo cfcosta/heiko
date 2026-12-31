@@ -1,5 +1,5 @@
 //! Shared composer UI primitives and popover builders used by both the main
-//! Run/NewRun/Inbox composer and the sidebar `TeamChatComposer`.
+//! run composer and the sidebar `TeamChatComposer`.
 
 use heiko_ui_kit_rune::{
     assets::{Icon, icon},

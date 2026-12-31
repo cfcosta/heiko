@@ -16,7 +16,7 @@ decision is [ADR 0041](../decisions/0041-the-person-sends-images.md).
   emits `PastedImage` for each image on the clipboard.
 - An image's chip shows a thumbnail. Removing the chip drops it.
 - Sending moves the text files into the message and places images in
-  the [`NewRun` or `Say` command](../../crates/heiko-ui-state/src/workspace.rs).
+  the [`Say` command](../../crates/heiko-ui-state/src/workspace.rs).
 
 ## From the host to the model
 

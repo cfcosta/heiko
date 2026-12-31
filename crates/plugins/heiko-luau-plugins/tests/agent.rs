@@ -61,20 +61,15 @@ fn inbox_audience_limits_both_static_and_live_tool_discovery() {
         block_on_io(load(name, built_in::files(name).unwrap())).unwrap()
     });
     let id = AgentId::allocate();
-    let named = |session| SessionOwner::Agent {
+    let named = |session| SessionOwner {
         session,
         name: "milo".to_owned().try_into().unwrap(),
         purpose: "Track customers".to_owned().try_into().unwrap(),
     };
-    for (owner, context, inbox) in [
-        (SessionOwner::Personal, false, false),
-        (named(AgentSession::Work(Actor::direct(id))), true, false),
-        (
-            named(AgentSession::Assigned(Actor::direct(id))),
-            true,
-            false,
-        ),
-        (named(AgentSession::Inbox(Actor::direct(id))), true, true),
+    for (owner, inbox) in [
+        (named(AgentSession::Work(Actor::direct(id))), false),
+        (named(AgentSession::Assigned(Actor::direct(id))), false),
+        (named(AgentSession::Inbox(Actor::direct(id))), true),
     ] {
         let assigned = owner.is_assigned();
         let active = loaded
@@ -94,7 +89,7 @@ fn inbox_audience_limits_both_static_and_live_tool_discovery() {
             let offers =
                 |name: &str| tools.iter().any(|tool| tool.name() == name);
             assert!(offers("memory_note"));
-            assert_eq!(offers("memory_context"), context);
+            assert!(offers("memory_context"));
             for tool in [
                 "agent_peers",
                 "agent_send",
@@ -105,7 +100,7 @@ fn inbox_audience_limits_both_static_and_live_tool_discovery() {
                 "schedule",
                 "save_skill",
             ] {
-                assert_eq!(offers(tool), context && !assigned, "{tool}");
+                assert_eq!(offers(tool), !assigned, "{tool}");
             }
             assert_eq!(offers("agent_report"), assigned);
             assert_eq!(offers("agent_change_status"), inbox);
@@ -1205,8 +1200,7 @@ fn a_stopped_run_still_ends_for_its_plugins() {
         let _ = run.outcome().await;
     });
     let kv =
-        block_on_io(stores.of("on-end", heiko_ui_plugin::OwnerId::Personal))
-            .unwrap();
+        block_on_io(stores.of("on-end", heiko_ui_plugin::sample::CEO)).unwrap();
     let kept = block_on_io(kv.everything()).unwrap();
     assert_eq!(kept.get("ended"), Some(&json!("Cancelled")), "{kept:?}");
 }

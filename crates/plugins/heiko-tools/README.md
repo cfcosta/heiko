@@ -2,7 +2,7 @@
 
 Heiko builds the coding tools on the host and draws their cards on
 desktop and phone. The host runs commands through a pseudo-terminal
-for personal sessions with a checkout. The UI receives streamed output
+for sessions with a checkout. The UI receives streamed output
 and the state of each process.
 
 ## What it provides

@@ -28,7 +28,7 @@ use heiko_ui_state::{models::ModelChoice, view::Item};
 use heiko_vcs::{Checkout, Identity};
 use serde_json::json;
 
-use crate::common::host::{REPO, WAIT, host_in_dir, own_dir};
+use crate::common::host::{REPO, StartWork as _, WAIT, host_in_dir, own_dir};
 
 /// The fake direnv's directory, first on `PATH`, and the XDG
 /// directories, all the test binary's own.
@@ -298,52 +298,6 @@ fn a_failed_load_runs_without_it_until_tried_again() {
         },
     );
     wait_for_record(&host, &run.id, |r| *r == Record::Loaded);
-}
-
-/// A repository's MCP server, of the user's but run per repository,
-/// starts through direnv in a run's workspace once allowed.
-#[test]
-fn the_repositorys_mcp_servers_start_in_the_environment() {
-    let llm = exec_then_done(ScriptedModel::new(), PROBE);
-    let (host, mut events, data) = host(llm, "export HEIKO_PROBE=1\n");
-    let seen = data.join("mcp-saw");
-    std::fs::create_dir_all(data.join("config")).unwrap();
-    std::fs::write(
-        data.join("config/mcp.json"),
-        json!({ "mcpServers": { "probe": {
-            "command": "/bin/sh",
-            "args": ["-c", format!("echo ${{HEIKO_PROBE:-none}} > {}", seen.display())],
-            "cwd": "."
-        }}})
-        .to_string(),
-    )
-    .unwrap();
-    // A run's workspace has trunk's files, the `.envrc` among them.
-    let main = host
-        .block_on(host.start("check the probe", &ModelChoice::default(), REPO))
-        .unwrap()
-        .id;
-    wait_for_record(&host, &main, |r| matches!(r, Record::Asked { .. }));
-    act(
-        &host,
-        Act::Decide {
-            repo: repository(&host),
-            load: true,
-        },
-    );
-    exec_output(&host, &main, &mut events);
-    // The shell makes the file before `echo` writes its line: wait for
-    // the whole line, not for the file.
-    let deadline = Instant::now() + WAIT;
-    let saw = loop {
-        let text = std::fs::read_to_string(&seen).unwrap_or_default();
-        if text.ends_with('\n') {
-            break text;
-        }
-        assert!(Instant::now() < deadline, "the server never started");
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    assert_eq!(saw.trim(), "1");
 }
 
 #[test]

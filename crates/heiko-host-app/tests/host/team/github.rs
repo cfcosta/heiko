@@ -196,12 +196,8 @@ fn an_inbox_needs_separate_permission_to_publish_and_merge_its_change() {
     };
     let inbox = finished(false);
     let change = finished(true);
-    host.block_on(host.resume(
-        &change,
-        "Commit the report",
-        &ModelChoice::default(),
-    ))
-    .unwrap();
+    host.block_on(host.resume(&change, "Commit the report"))
+        .unwrap();
     wait_until_done(&host, &change);
     model.assert_exhausted();
     let assignment =

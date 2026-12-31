@@ -646,7 +646,6 @@ pub fn page_title(label: impl Into<String>, compact: bool, t: &Theme) -> El {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ComposerLook {
     Run,
-    New,
     Phone,
 }
 
@@ -710,12 +709,6 @@ pub fn composer_shell(
             .pr(sp(2.0))
             .pb(sp(2.0))
             .pl(sp(3.0)),
-        ComposerLook::New => shell
-            .mb(sp(5.0))
-            .pt(sp(4.5))
-            .pr(sp(3.5))
-            .pb(sp(3.5))
-            .pl(sp(5.0)),
         ComposerLook::Phone => shell
             .my(sp(3.0))
             .pt(sp(2.5))
@@ -731,19 +724,11 @@ pub fn composer_shell(
         .flex_wrap()
         .center_y()
         .gap(sp(1.5));
-    if look == ComposerLook::New {
-        footer = footer
-            .child(col().w_full().min_w(0.0).mb(sp(2.0)).child(sentence))
-            .child(hints_row)
-            .child(spacer())
-            .children(actions);
-    } else {
-        footer = footer
-            .child(row().min_w(0.0).child(sentence))
-            .child(spacer())
-            .child(hints_row.mr(sp(2.0)))
-            .children(actions);
-    }
+    footer = footer
+        .child(row().min_w(0.0).child(sentence))
+        .child(spacer())
+        .child(hints_row.mr(sp(2.0)))
+        .children(actions);
 
     shell
         .child(col().w_full().min_w(0.0).child(input))

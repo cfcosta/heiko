@@ -692,10 +692,6 @@ impl RuneSession {
                     self.runner.state_mut().navigate_workspace(WsRoute::Active);
                     true
                 }
-                "new-run" => {
-                    self.runner.state_mut().navigate_workspace(WsRoute::NewRun);
-                    true
-                }
                 "repositories" | "repository-add-third" => {
                     let state = self.runner.state_mut();
                     if client == "repository-add-third" {
@@ -752,7 +748,7 @@ impl RuneSession {
                             if client == "settings-owner" {
                                 params.insert(
                                     heiko_ui_plugin::SCOPE.to_owned(),
-                                    "personal".into(),
+                                    "agent-0199b283-f06a-722b-8c75-476700ee1000".into(),
                                 );
                             }
                             state.navigate_workspace(WsRoute::Plugin {

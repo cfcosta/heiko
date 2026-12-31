@@ -213,7 +213,7 @@ impl PointCx for AtCard {
     }
 }
 
-/// A suggestion for the composer of a new run ([`COMPOSER_HINT`]).
+/// A suggestion for the composer ([`COMPOSER_HINT`]).
 #[derive(
     Debug,
     Clone,

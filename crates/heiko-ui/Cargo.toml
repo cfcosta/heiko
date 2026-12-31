@@ -1,7 +1,7 @@
 [package]
 autotests = false
 name = "heiko-ui"
-description = "Desktop host for personal and named agent sessions, plugin services and paired phones."
+description = "Desktop host for the agents' sessions, plugin services and paired phones."
 version.workspace = true
 edition.workspace = true
 repository.workspace = true

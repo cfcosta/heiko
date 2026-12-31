@@ -8,16 +8,38 @@ use std::{
     time::Duration,
 };
 
-use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
-use heiko_store::Store;
+use heiko_agent::{
+    agent::{Agent, Prompt},
+    event::RunEvent,
+    tool::RunId,
+};
+use heiko_store::{Append, Completion, NewRun, RequestId, Store, TurnUsage};
 use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::{
     accounts::Credentials,
     host::{Host, HostConfig},
 };
-use heiko_ui_plugin::Services;
-use heiko_ui_state::models::ModelChoice;
+use heiko_ui_plugin::{
+    Services,
+    SessionOrigin,
+    agents::{
+        AgentId,
+        work::{
+            Assignment,
+            Brief,
+            Checkout as Work,
+            Delegation,
+            Request,
+            Tracker,
+        },
+    },
+};
+use heiko_ui_state::{
+    models::{Effort, ModelChoice},
+    view::RunView,
+};
 use heiko_vcs::{Checkout, Identity};
+use serde_json::json;
 
 use super::LuauSettings as _;
 
@@ -279,6 +301,145 @@ pub fn until_end(events: &mut heiko_ui::host::HostWiring) -> Vec<RunEvent> {
     panic!("no RunEnd within {WAIT:?}: {seen:?}");
 }
 
+/// Starts work as an agent does, without the Inbox turn that hands it out:
+/// one agent of the tests' own, `tester`, working on `choice`'s model in a
+/// change of the repository.
+pub trait StartWork {
+    fn start(
+        &self,
+        prompt: impl Into<Prompt>,
+        choice: &ModelChoice,
+        repo: &str,
+    ) -> impl Future<Output = anyhow::Result<RunView>>;
+}
+
+impl StartWork for Host {
+    async fn start(
+        &self,
+        prompt: impl Into<Prompt>,
+        choice: &ModelChoice,
+        repo: &str,
+    ) -> anyhow::Result<RunView> {
+        let agent = tester(self, choice).await?;
+        let view = open_change(self, agent, repo).await?;
+        self.resume(&view.id, prompt).await?;
+        Ok(view)
+    }
+}
+
+/// The agent `tester`, on `choice`'s model, hired the first time.
+pub async fn tester(
+    host: &Host,
+    choice: &ModelChoice,
+) -> anyhow::Result<AgentId> {
+    let act = |body| host.plugin_act(heiko_agents::NAME, body);
+    let hired = host.catalog().await.owners.and_then(|owners| {
+        owners
+            .iter()
+            .find(|(_, info)| info.name == "tester")
+            .and_then(|(id, _)| id.agent())
+    });
+    let agent = match hired {
+        Some(agent) => agent,
+        None => {
+            let created = act(json!({
+                "act": "create", "name": "tester", "purpose": "Test heiko",
+            }))
+            .await?
+            .expect("a new agent has an id");
+            serde_json::from_value(created["id"].clone())?
+        }
+    };
+    let mut fields = Vec::new();
+    if !choice.model.is_empty() {
+        fields.push(("model", json!(choice.model)));
+    }
+    if let Effort::Exact(effort) = choice.effort {
+        fields.push(("effort", json!(effort)));
+    }
+    for (field, value) in fields {
+        act(json!({
+            "act": "for", "agent": agent,
+            "operation": { "configure": { "field": field, "value": value } },
+        }))
+        .await?;
+    }
+    Ok(agent)
+}
+
+/// A change of `agent`'s in the repository `repo`, on an issue of its own,
+/// before its first turn.
+pub async fn open_change(
+    host: &Host,
+    agent: AgentId,
+    repo: &str,
+) -> anyhow::Result<RunView> {
+    let repo = host
+        .repo(repo)
+        .ok_or_else(|| anyhow::anyhow!("No listed repository {repo}"))?;
+    let cx = host.host_cx();
+    let id = uuid::Uuid::now_v7().to_string();
+    let request = Request {
+        sender: agent,
+        key: id.clone().try_into().expect("a request key"),
+    };
+    let brief: Brief = serde_json::from_value(json!({ "title": "Work" }))?;
+    let issue = cx
+        .services
+        .get::<Arc<dyn Tracker>>()
+        .ok_or_else(|| anyhow::anyhow!("No tracker"))?
+        .file(agent, &request, &brief)
+        .await?;
+    let origin = SessionOrigin::Checkout {
+        agent,
+        checkout: repo.id.clone(),
+        delegation: Delegation {
+            issue: issue.clone(),
+            grant: RequestId::fresh().into(),
+        },
+    };
+    cx.store
+        .create_run(&NewRun {
+            id: &id,
+            agent: "coder",
+            model: "test",
+        })
+        .await?;
+    cx.store
+        .append(
+            Append::Open {
+                run: &id,
+                request: RequestId::fresh(),
+                origin: &origin,
+            },
+            &[],
+            TurnUsage::default(),
+            &[],
+        )
+        .await?;
+    let done = Completion::Done {
+        text: String::new(),
+    };
+    cx.store.finish_run(&id, "test", &done).await?;
+    let work = Assignment {
+        checkout: Work {
+            via: None,
+            run: RunId(id.as_str().into()),
+            issue,
+            repository: repo.id,
+        },
+        inbox: RunId("inbox".into()),
+        brief,
+    };
+    let kept = host.plugin_dir(heiko_agents::NAME);
+    heiko_agents::adopt_change(&kept, agent, &work).await?;
+    host.history()
+        .await?
+        .into_iter()
+        .find(|view| view.id.0.as_ref() == id)
+        .ok_or_else(|| anyhow::anyhow!("The new change is not listed"))
+}
+
 /// Starts a top-level run in the repository with `prompt`, the run the
 /// others nest under (runs nest one level), and returns its id.
 pub fn top_level(host: &Host, prompt: &str) -> RunId {
@@ -347,8 +508,7 @@ pub fn resume_and_finish(
     run: &RunId,
     prompt: &str,
 ) {
-    host.block_on(host.resume(run, prompt, &ModelChoice::default()))
-        .unwrap();
+    host.block_on(host.resume(run, prompt)).unwrap();
     finish_run(host, events, run);
 }
 

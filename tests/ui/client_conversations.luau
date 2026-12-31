@@ -9,19 +9,19 @@ local click_button, find_button, has_text, require_client_root =
 
 local function seed_owners_and_runs(app)
 	fixtures.seed_alpha_beta(app)
-	t.equal(app:active_owner(), "personal", "catalog order does not select the workspace")
+	t.equal(app:active_owner(), "agent-0199b283-f06a-722b-8c75-476700ee1000", "catalog order does not select the workspace")
 	app:host_update({ History = json.decode("[]") })
 	app:seed_run({
 		id = "hist-alpha-1",
 		title = "Repeated title",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		checkout = "alpha-repo",
 		status = "done",
 	})
 	app:seed_run({
 		id = "hist-alpha-2",
 		title = "Repeated title",
-		owner = "personal",
+		owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 		checkout = "alpha-repo",
 		status = "done",
 	})
@@ -99,7 +99,7 @@ t.screen("client_conversations renders empty state when scoped owner has no runs
 	app:open("client-home")
 	app:seed_catalog({
 		owners = fixtures.owners({
-			{ id = "personal", name = "Personal" },
+			{ id = "agent-0199b283-f06a-722b-8c75-476700ee1000", name = "ceo" },
 			{ id = fixtures.scope("gamma"), name = "Empty" },
 		}),
 	})
@@ -130,7 +130,7 @@ t.screen("Back keeps the session visible after history grows past a full viewpor
 		app:seed_run({
 			id = "hist-extra-" .. n,
 			title = "Follow-up " .. n,
-			owner = "personal",
+			owner = "agent-0199b283-f06a-722b-8c75-476700ee1000",
 			status = "done",
 		})
 	end

@@ -1441,10 +1441,9 @@ return heiko.plugin({{
         // built-in op.
         let loaded = block_on_io(load("namespaced", files)).unwrap();
         let stores = heiko_luau_plugins::store::Stores::memory();
-        let store = block_on_io(
-            stores.of("namespaced", heiko_ui_plugin::OwnerId::Personal),
-        )
-        .unwrap();
+        let store =
+            block_on_io(stores.of("namespaced", heiko_ui_plugin::sample::CEO))
+                .unwrap();
         block_on_io(async {
             let mut session = store.session().await;
             session.put("secret", json!("leaked"));
@@ -1592,7 +1591,7 @@ return heiko.plugin({{
                 let out = block_on_io(registry.page_action(
                     "probe",
                     heiko_luau_plugins::Scope::Owner(
-                        heiko_ui_plugin::OwnerId::Personal,
+                        heiko_ui_plugin::sample::CEO,
                     ),
                     "check",
                     json!({}),
@@ -1604,7 +1603,7 @@ return heiko.plugin({{
             }
             2 => {
                 let out = block_on_io(
-                    registry.owner_data(heiko_ui_plugin::OwnerId::Personal),
+                    registry.owner_data(heiko_ui_plugin::sample::CEO),
                 );
                 assert_eq!(out.0["probe"], expected, "owner_data mismatch");
             }

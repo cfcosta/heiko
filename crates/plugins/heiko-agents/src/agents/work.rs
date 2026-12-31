@@ -35,6 +35,8 @@ use crate::{
 
 mod changes;
 mod handoffs;
+#[cfg(feature = "testing")]
+pub use changes::adopt_change;
 pub(in crate::agents) use handoffs::{Received, ReviewStage};
 
 pub(super) struct WorkStore {

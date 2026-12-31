@@ -236,7 +236,7 @@ t.screen("fetched plugin pages emit PluginFetch and render PluginFetched trees c
 	t.equal(fetch.plugin, "heiko-luau-plugins")
 	t.equal(fetch.query.view, "page")
 	t.equal(fetch.query.plugin, "heiko-memory")
-	t.equal(fetch.query.scope, { owner = "personal" })
+	t.equal(fetch.query.scope, { owner = "agent-0199b283-f06a-722b-8c75-476700ee1000" })
 	t.equal(fetch.query.params.owner, nil)
 	t.equal(app:take_events(), events)
 	app:host_update({ PluginFetched = {

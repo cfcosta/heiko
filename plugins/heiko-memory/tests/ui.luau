@@ -99,7 +99,7 @@ t.case("Memory page renders Wake view and All memories tabs, block inspection, a
 end)
 
 t.case("Your notes page, transcript marks, and settings pane render cleanly from SQLite", function()
-	local run = run_with({ owner = "personal" })
+	local run = run_with({ owner = "ceo" })
 	run:tool("memory_note", { text = "Prefer concise answers with clickable file links", scope = "user" })
 
 	-- App data & "Your notes" page (`owner = nil`).

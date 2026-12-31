@@ -8,7 +8,6 @@ mod common;
 
 mod chat;
 mod direnv;
-mod issues_model;
 mod mcp;
 mod pr_shipping_model;
 mod workspace;

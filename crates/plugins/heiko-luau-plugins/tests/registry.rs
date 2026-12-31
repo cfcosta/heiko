@@ -945,9 +945,7 @@ fn a_plugins_page_of_a_owner_reads_and_writes_its_store_there() {
     for text in ["milk", "eggs"] {
         block_on_io(registry.page_action(
             "greet",
-            heiko_luau_plugins::Scope::Owner(
-                heiko_ui_plugin::OwnerId::Personal,
-            ),
+            heiko_luau_plugins::Scope::Owner(heiko_ui_plugin::sample::CEO),
             "add",
             serde_json::json!({ "text": text }),
             None,
@@ -955,8 +953,7 @@ fn a_plugins_page_of_a_owner_reads_and_writes_its_store_there() {
         ))
         .unwrap();
     }
-    let kept =
-        block_on_io(registry.owner_data(heiko_ui_plugin::OwnerId::Personal));
+    let kept = block_on_io(registry.owner_data(heiko_ui_plugin::sample::CEO));
     assert_eq!(kept.0["greet"]["nav"]["detail"], "2 items");
     let elsewhere = block_on_io(
         registry.owner_data(
@@ -967,8 +964,7 @@ fn a_plugins_page_of_a_owner_reads_and_writes_its_store_there() {
     );
     assert_eq!(elsewhere.0["greet"]["nav"]["detail"], "0 items");
 
-    let scope =
-        heiko_ui_plugin::Scope::Owner(heiko_ui_plugin::OwnerId::Personal);
+    let scope = heiko_ui_plugin::Scope::Owner(heiko_ui_plugin::sample::CEO);
     let page = block_on_io(registry.page(
         "greet",
         "list",
@@ -991,9 +987,9 @@ fn a_plugins_page_of_a_owner_reads_and_writes_its_store_there() {
     assert!(keyed.value().to_string().contains("keyed"), "{keyed:?}");
     // Its buttons act in the workspace the page shows.
     assert!(tree.contains("luau-owner/greet/drop"), "{tree}");
-    // Page data cannot turn an application fetch into a personal one.
+    // Page data cannot turn an application fetch into an agent's.
     let params = serde_json::from_value(
-        serde_json::json!({"owner":"personal","scope":"personal"}),
+        serde_json::json!({"owner":"agent-0199b283-f06a-722b-8c75-476700ee1000","scope":"agent-0199b283-f06a-722b-8c75-476700ee1000"}),
     )
     .unwrap();
     let app = block_on_io(registry.page(
@@ -1010,7 +1006,7 @@ fn a_plugins_page_of_a_owner_reads_and_writes_its_store_there() {
     assert!(app.contains("no key"), "{app}");
     block_on_io(registry.page_action(
         "greet",
-        heiko_luau_plugins::Scope::Owner(heiko_ui_plugin::OwnerId::Personal),
+        heiko_luau_plugins::Scope::Owner(heiko_ui_plugin::sample::CEO),
         "drop",
         serde_json::json!({ "key": "item/milk" }),
         None,
@@ -1018,8 +1014,8 @@ fn a_plugins_page_of_a_owner_reads_and_writes_its_store_there() {
     ))
     .unwrap();
     assert_eq!(
-        block_on_io(registry.owner_data(heiko_ui_plugin::OwnerId::Personal)).0
-            ["greet"]["nav"]["detail"],
+        block_on_io(registry.owner_data(heiko_ui_plugin::sample::CEO)).0["greet"]
+            ["nav"]["detail"],
         "1 items"
     );
 }
@@ -1050,8 +1046,16 @@ fn recover_lets_go_of_what_dead_runs_held() {
     let (v1, trunk) = checkout(home.path(), 1, CLAIMS, None);
     block_on_io(registry.reload(&v1, &trunk));
     for (owner, issue, run) in [
-        ("personal", "td-1", "r-dead"),
-        ("personal", "td-2", "r-live"),
+        (
+            "agent-0199b283-f06a-722b-8c75-476700ee1000",
+            "td-1",
+            "r-dead",
+        ),
+        (
+            "agent-0199b283-f06a-722b-8c75-476700ee1000",
+            "td-2",
+            "r-live",
+        ),
         (
             "agent-0199b283-f06a-722b-8c75-476700ee0004",
             "td-3",
@@ -1071,7 +1075,7 @@ fn recover_lets_go_of_what_dead_runs_held() {
     block_on_io(
         registry.recover(
             &[
-                heiko_ui_plugin::OwnerId::Personal,
+                heiko_ui_plugin::sample::CEO,
                 "agent-0199b283-f06a-722b-8c75-476700ee0004"
                     .parse()
                     .unwrap(),
@@ -1088,7 +1092,10 @@ fn recover_lets_go_of_what_dead_runs_held() {
             .unwrap();
         block_on_io(kv.everything()).unwrap().into_keys().collect()
     };
-    assert_eq!(held("personal"), ["claim/td-2"]);
+    assert_eq!(
+        held("agent-0199b283-f06a-722b-8c75-476700ee1000"),
+        ["claim/td-2"]
+    );
     assert!(held("agent-0199b283-f06a-722b-8c75-476700ee0004").is_empty());
 }
 
@@ -1149,9 +1156,7 @@ return heiko.plugin { uses = { store = true }, app = count, owner_data = count }
             let overview = registry.app_overview().await;
             let app = overview.plugins[0].app().unwrap();
             assert_eq!(app.error, None);
-            let owner = registry
-                .owner_data(heiko_ui_plugin::OwnerId::Personal)
-                .await;
+            let owner = registry.owner_data(heiko_ui_plugin::sample::CEO).await;
             assert_eq!(owner.0["greet"]["count"], count);
             assert_eq!(app.value["count"], count);
         }
@@ -1185,7 +1190,7 @@ return heiko.plugin { app = current, owner_data = current }
         None,
     );
     block_on_io(async {
-        let owner = heiko_ui_plugin::OwnerId::Personal;
+        let owner = heiko_ui_plugin::sample::CEO;
         let store = registry
             .stores()
             .of("greet", heiko_luau_plugins::Scope::App)
@@ -1289,19 +1294,25 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
     let shop = block_on_io(registry.page(
         "greet",
         "notes",
-        heiko_ui_plugin::OwnerId::Personal.into(),
+        heiko_ui_plugin::sample::CEO.into(),
         &params,
         false,
         &Default::default(),
     ));
     let tree = shop.value().to_string();
-    assert!(tree.contains("owner personal/personal"), "{tree}");
-    assert!(tree.contains("named Personal"), "{tree}");
+    let ceo = heiko_ui_plugin::sample::CEO;
+    assert!(tree.contains(&format!("owner {ceo}/{ceo}")), "{tree}");
+    assert!(tree.contains(&format!("named {ceo}")), "{tree}");
     assert!(tree.contains("session nil"), "{tree}");
     assert!(tree.contains("here nil"), "{tree}");
     assert!(tree.contains("luau-owner/greet/tick"), "{tree}");
     // Its links open its pages of that owner.
-    assert!(tree.contains(r#""owner":"personal""#), "{tree}");
+    assert!(
+        tree.contains(
+            r#""owner":"agent-0199b283-f06a-722b-8c75-476700ee1000""#
+        ),
+        "{tree}"
+    );
 }
 
 /// A disconnected client cannot lose state. Race two actions on the same

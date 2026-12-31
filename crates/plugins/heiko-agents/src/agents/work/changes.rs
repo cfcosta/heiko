@@ -328,3 +328,29 @@ impl Bound<Worker> {
             .await
     }
 }
+
+/// Records a change nobody delegated, already past its first turn, in the
+/// files at `dir`. The person can write to it as to any other.
+#[cfg(feature = "testing")]
+pub async fn adopt_change(
+    dir: &std::path::Path,
+    agent: AgentId,
+    work: &Assignment,
+) -> Result<()> {
+    let mut attempt = Attempt::default();
+    let done = CheckoutResult::Interrupted;
+    machine::step(&mut attempt, &work.brief, &machine::finish(&done))?;
+    let store = super::WorkStore::open(&dir.join("work")).await?;
+    sqlx::query(
+        "INSERT INTO checkout(run,agent,assignment,attempt,watching)
+         VALUES (?,?,?,?,0)",
+    )
+    .bind(work.checkout.run.0.as_ref())
+    .bind(agent.to_string())
+    .bind(Json(work))
+    .bind(Json(attempt))
+    .execute(&store.db)
+    .await?;
+    store.db.close().await;
+    Ok(())
+}

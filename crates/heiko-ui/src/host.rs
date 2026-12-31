@@ -6,7 +6,7 @@
 //! the workspace drains on the UI thread. Steering and cancelling go the
 //! other way through each run's [`RunControl`].
 //!
-//! A session belongs to the personal workspace or a named agent.
+//! Every session belongs to a named agent.
 //! When it has a checkout, the VCS allocates an isolated worktree for
 //! that session. All sessions have their own transcript and artifacts.
 
@@ -200,8 +200,6 @@ pub struct Host {
     mirror: Arc<crate::mirror::Mirror>,
     /// The runs found cut off as this host started.
     interrupted: Vec<String>,
-    /// Launch work waiting for its first write or its original receipt.
-    launching: driver::Launching,
     /// Messages and repository imports received by this host.
     request_ids: Mutex<HashSet<heiko_ui_state::RequestId>>,
     /// Kept last so Rust drops `hosted` and other runtime-dependent fields
@@ -487,7 +485,6 @@ impl Host {
             asks,
             mirror,
             interrupted,
-            launching: driver::Launching::default(),
             request_ids: Mutex::default(),
         };
         host.host_plugins();
@@ -594,16 +591,6 @@ impl Host {
             Some(model) => model,
             None => self.models().composer_choice().model,
         }
-    }
-
-    /// Default [`ModelChoice`] used when starting a run without an explicit
-    /// UI picker selection (e.g. plugin-initiated chats or headless mode).
-    pub(crate) fn default_choice(&self) -> ModelChoice {
-        let mut choice = self.models().composer_choice();
-        if let Some(model) = self.config.model.clone() {
-            choice.model = model;
-        }
-        choice
     }
 
     /// Handle to the host's Tokio runtime, used by [`crate::serve`].
@@ -908,10 +895,6 @@ impl Host {
             window,
         };
         let tag = RunTag {
-            // An agent's change already commits its issue with the origin.
-            issue: issue
-                .clone()
-                .filter(|_| matches!(target, entering::Target::Personal(_))),
             activation: target.activation(plan.clone()),
             tracking: tracking.clone(),
         };
@@ -927,39 +910,6 @@ impl Host {
         })
     }
 
-    /// Start a session in a single isolated checkout.
-    pub async fn start(
-        &self,
-        prompt: impl Into<Prompt>,
-        choice: &ModelChoice,
-        repo: &str,
-    ) -> anyhow::Result<RunView> {
-        self.start_on(prompt, choice, repo, None).await
-    }
-
-    /// A request from the person belongs to their private workspace.
-    pub async fn start_personal(
-        &self,
-        prompt: impl Into<Prompt>,
-        choice: &ModelChoice,
-        checkout: Option<RepoId>,
-        issue: Option<IssueId>,
-    ) -> anyhow::Result<RunView> {
-        let repo = checkout.as_ref().map(|id| self.acquire(id)).transpose()?;
-        let assignment = match issue {
-            Some(issue) => {
-                Some(self.open_issue(OwnerId::Personal, issue).await?)
-            }
-            None => None,
-        };
-        self.start_session(
-            prompt.into(),
-            choice,
-            entering::Reserved::personal(repo, assignment),
-        )
-        .await
-    }
-
     /// Reopen the exact resources recorded for this session. A missing
     /// checkout must never turn a checkout session into a directory.
     async fn reopen(
@@ -970,12 +920,6 @@ impl Host {
     ) -> anyhow::Result<entering::Target> {
         use entering::Target;
         Ok(match origin {
-            SessionOrigin::Personal { checkout } => Target::Personal(
-                checkout
-                    .as_ref()
-                    .map(|id| self.checkout_by_id(id))
-                    .transpose()?,
-            ),
             SessionOrigin::Inbox { agent } => {
                 anyhow::ensure!(
                     self.agent_control()?.inbox(*agent).await?.as_ref()
@@ -999,31 +943,13 @@ impl Host {
         })
     }
 
-    /// Acquire a checkout only for the repository requested.
-    pub async fn start_on(
-        &self,
-        prompt: impl Into<Prompt>,
-        choice: &ModelChoice,
-        repo: &str,
-        issue: Option<IssueId>,
-    ) -> anyhow::Result<RunView> {
-        let prompt = prompt.into();
-        let repo = self
-            .listed(repo)
-            .filter(|listed| listed.registered())
-            .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
-        self.start_personal(prompt, choice, Some(repo.id), issue)
-            .await
-    }
-
     /// Goes on with `run`, a finished chat, on `prompt`: the same run,
-    /// in the same workspace, on `choice`. Its events carry on in the
+    /// in the same workspace. Its events carry on in the
     /// view the workspace already has.
     pub async fn resume(
         &self,
         run: &RunId,
         prompt: impl Into<Prompt>,
-        choice: &ModelChoice,
     ) -> anyhow::Result<()> {
         let prompt = prompt.into();
         uploads::keep_uploads(&self.uploads_dir(), &prompt.images).await;
@@ -1036,16 +962,8 @@ impl Host {
             _ => record.via,
         };
         let target = self.reopen(run, &record.origin, via).await?;
-        // Full chat and paired clients may send a personal composer choice.
-        // All agent work follows the model selected in the agent settings.
-        let assigned;
-        let choice = if record.origin.owner().agent().is_some() {
-            assigned =
-                self.conversation_choice(record.origin.owner(), Some(run))?;
-            &assigned
-        } else {
-            choice
-        };
+        // An agent works on the model chosen in its settings.
+        let choice = &self.conversation_choice(record.origin.owner())?;
         self.activate(claim, target, record.issue, prompt, choice)
             .await
             .map(drop)
@@ -1058,9 +976,8 @@ impl Host {
         &self,
         run: &RunId,
         prompt: &str,
-        choice: &ModelChoice,
     ) -> anyhow::Result<()> {
-        self.resume(run, Prompt::heiko(prompt), choice).await
+        self.resume(run, Prompt::heiko(prompt)).await
     }
 
     /// Serialize the receipt lookup with acceptance. Even a closed chat
@@ -1275,7 +1192,6 @@ impl Host {
         let id = run.id();
         let turn = going::number();
         self.run_table().entry(&id).turn.start(turn, run.control());
-        let model = choice.clone();
         let session = LocalSession {
             checkout: built.run.checkout.as_ref().map(|repo| repo.id.clone()),
             workspace: built.workspace.clone(),
@@ -1317,9 +1233,9 @@ impl Host {
                     let mut table = run_table.lock().expect("not poisoned");
                     let entry = table.entry(&id);
                     let unread = entry.turn.end(turn);
-                    entry.follow_up.prepend(unread.into_iter().map(|prompt| {
-                        driver::Say::client(prompt, model.clone())
-                    }));
+                    entry
+                        .follow_up
+                        .prepend(unread.into_iter().map(driver::Say::client));
                 };
                 {
                     let mut stream = run.events();
@@ -1443,7 +1359,9 @@ impl Host {
 
     async fn refuse_ended(&self, run: &RunId) -> anyhow::Result<()> {
         if self.ending_of(run).await?.is_some() {
-            anyhow::bail!("This change is closed. Start a new run.");
+            anyhow::bail!(
+                "This change is closed. Ask its agent for a new one."
+            );
         }
         Ok(())
     }

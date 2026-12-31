@@ -73,8 +73,8 @@ local function run_paired_and_unreachable_actions(app, mode)
 	app:click("Done")
 	t.equal(
 		app:route(),
-		"Issues { view: Board, column: None, filters: {} }",
-		mode .. ": Done navigates to Issues"
+		"Home",
+		mode .. ": Done opens the agent's chat"
 	)
 	app:assert_layout_clean()
 

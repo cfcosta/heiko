@@ -1110,7 +1110,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let stores = Stores::at(dir.path().to_owned());
         assert!(stores.owners_of("p").await.is_empty());
-        let kv = stores.of("p", OwnerId::Personal).await.unwrap();
+        let kv = stores.of("p", heiko_ui_plugin::sample::CEO).await.unwrap();
         let mut session = kv.session().await;
         assert!(
             session
@@ -1143,7 +1143,7 @@ mod tests {
         assert_eq!(stores.owners_of("p").await, owners);
         assert_eq!(
             stores
-                .of("p", OwnerId::Personal)
+                .of("p", heiko_ui_plugin::sample::CEO)
                 .await
                 .unwrap()
                 .everything()

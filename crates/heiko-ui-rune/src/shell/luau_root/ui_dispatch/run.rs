@@ -2,17 +2,10 @@
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::RunCommand as RunAction;
-use heiko_ui_state::{RequestId, route::Route};
+use heiko_ui_state::route::Route;
 
 use super::super::ui_state::run::{DETAILS_SECTION, TRANSCRIPT_LIST_KEY};
 use crate::{RuneShellState, ShellAction, effect::ShellEffect};
-
-#[derive(Copy, Clone)]
-enum LaunchOp {
-    Retry,
-    Edit,
-    Dismiss,
-}
 
 /// Applies a Run/Transcript/Inspector command against live `RuneShellState`.
 pub(super) fn apply(
@@ -21,25 +14,6 @@ pub(super) fn apply(
     action: RunAction,
 ) {
     match action {
-        RunAction::NewRunRetryLaunch { request } => {
-            apply_new_run_launch(state, request, LaunchOp::Retry);
-        }
-        RunAction::NewRunEditLaunch { request } => {
-            apply_new_run_launch(state, request, LaunchOp::Edit);
-        }
-        RunAction::NewRunDismissLaunch { request } => {
-            apply_new_run_launch(state, request, LaunchOp::Dismiss);
-        }
-        RunAction::NewRunOpenRecentRun { run } => {
-            let id = RunId(run.into());
-            if state.with_workspace(|ws| {
-                ws.route() == &Route::NewRun
-                    && ws.recent_runs().any(|row| row.id == id)
-            }) {
-                state.apply(ShellAction::Navigate(Route::Run(id)));
-            }
-        }
-
         RunAction::RunHeaderCancel { run } => {
             if let Some(id) = active_run_id(state)
                 && id.0.as_ref() == run
@@ -64,8 +38,8 @@ pub(super) fn apply(
         RunAction::RunSteerDismiss { run, request } => {
             state.dismiss_pending_steer(&run, request);
         }
-        RunAction::RunSteerStartNewRun => {
-            state.navigate_workspace(Route::NewRun);
+        RunAction::RunSteerAskAgent => {
+            effects.extend(super::agent_chat(state));
         }
 
         RunAction::TranscriptSelect { item } => {
@@ -121,28 +95,6 @@ fn active_run_id(state: &RuneShellState) -> Option<RunId> {
         };
         ws.selected_client_run().map(|run| run.id.clone())
     })
-}
-
-fn apply_new_run_launch(
-    state: &mut RuneShellState,
-    request: RequestId,
-    op: LaunchOp,
-) {
-    if !state.with_workspace(|ws| {
-        ws.route() == &Route::NewRun && ws.launches.get(request).is_some()
-    }) {
-        return;
-    }
-    match op {
-        LaunchOp::Retry => {
-            state.update_workspace(|ws| ((), ws.retry_launch(request)))
-        }
-        LaunchOp::Edit => state.edit_launch(request),
-        LaunchOp::Dismiss => state.update_workspace(|ws| {
-            ws.dismiss_launch(request);
-            ((), Vec::new())
-        }),
-    }
 }
 
 #[test]
