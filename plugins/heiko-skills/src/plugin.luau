@@ -1,6 +1,6 @@
 -- heiko-skills: instructions the agent loads when a task calls for them.
--- The host provides the current owner’s skills and the shared library.
--- A local skill shadows the entire bundled folder, including references.
+-- An agent has its own skills, the person's and those heiko ships. A skill
+-- of its own shadows the whole folder of another's, including references.
 local heiko = require("heiko")
 local ui = heiko.ui
 local cmd = heiko.cmd
@@ -8,20 +8,31 @@ local scan = require("scan")
 
 local DESCRIPTION = "Load a listed skill by name before using it. For a Markdown file it names under references/, call again with the same name and the relative reference path."
 
--- The host selects the owner's folder before the scan.
+-- The host mounts the agent's own folder before the scan. A page of the
+-- whole app has none.
 local OWNED = "skills"
-local SHIPPED = { "package/skills", "data/skills" }
+local SHARED = "shared-skills"
+local FOLDERS = {
+	{ name = OWNED, source = "agent" },
+	{ name = SHARED, source = "person" },
+	{ name = "package/skills", source = "heiko" },
+	{ name = "data/skills", source = "heiko" },
+}
+-- What the page calls each.
+local SOURCE = { agent = "private", person = "shared", heiko = "built in" }
 local SKILLS_SEARCH = heiko.search.namespace("skills")
 
 local function skills_of()
 	local roots = heiko.await(cmd.files.roots())
-	local shipped = {}
-	for _, folder in ipairs(SHIPPED) do
-		if roots[folder] then
-			table.insert(shipped, roots[folder])
+	local folders = {}
+	for _, folder in ipairs(FOLDERS) do
+		if roots[folder.name] then
+			table.insert(folders, { dir = roots[folder.name], source = folder.source })
 		end
 	end
-	return scan.all(roots[OWNED], shipped)
+	local skills, bodies = scan.all(folders)
+	skills.dir = roots[SHARED]
+	return skills, bodies
 end
 
 -- A run indexes only what this owner can read, including any overrides.
@@ -69,14 +80,14 @@ end
 -- what it is for; and how many files it has.
 local function row(skill, private)
 	local name = { ui.rich("**" .. skill.name .. "**") }
-	if skill.builtin and not private then
+	if skill.source == "heiko" and not private then
 		table.insert(name, ui.pill("built in"))
 	end
 	local about = { ui.toned(skill.description, "neutral") }
 	if #skill.ignored > 0 then
 		table.insert(about, ui.toned("Ignores " .. table.concat(skill.ignored, ", "), "bad"))
 	end
-	local detail = if private then ui.pill(if skill.builtin then "built in" else "private")
+	local detail = if private then ui.pill(SOURCE[skill.source])
 		else ui.num(heiko.count.plural(skill.files, "file"))
 	return { ui.row(name), ui.stack(about), detail }
 end
@@ -203,7 +214,7 @@ local function commands(skills)
 end
 
 return heiko.plugin({
-	uses = { files = { OWNED, "package/skills", "data/skills" }, search = true },
+	uses = { files = { OWNED, SHARED, "package/skills", "data/skills" }, search = true },
 	owner_nav = { label = "Skills", icon = "skill", page = "library" },
 
 	-- Lists the skills in the run's instructions, as the folders hold them

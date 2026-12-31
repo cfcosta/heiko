@@ -87,6 +87,9 @@ return tools.save_skill({
 Your next session lists the skill. Use `skill` to load it by name or
 `search_skills` to find it by keyword. Your teammates have separate skills.
 
+Every agent also has the person's own skills, which no agent can change. If
+you save a skill with the name of one of theirs, you get yours instead.
+
 ## Reminders and scheduled work
 
 Look at `tools.scheduled({})` for existing timers and the current local time. Choose a stable name. Scheduling it again replaces the old timer. A timer name must differ from every program trigger name.

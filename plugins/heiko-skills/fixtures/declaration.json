@@ -14,6 +14,7 @@
     "chats": false,
     "files": [
       "skills",
+      "shared-skills",
       "package/skills",
       "data/skills"
     ]

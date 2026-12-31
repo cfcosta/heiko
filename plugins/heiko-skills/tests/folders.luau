@@ -31,7 +31,7 @@ local function app_of(folders)
 	for name, kind in pairs(folders) do
 		files["/s/" .. name .. "/SKILL.md"] = KINDS[kind](name)
 	end
-	local r = t.run({ files = files, roots = { skills = "/s" } })
+	local r = t.run({ files = files, roots = { ["shared-skills"] = "/s" } })
 	return r:app(), r
 end
 

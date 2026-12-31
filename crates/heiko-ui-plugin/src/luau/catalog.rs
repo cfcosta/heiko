@@ -75,9 +75,13 @@ pub const PACKAGE: &str = "package";
 /// it.
 pub const DATA: &str = "data";
 
-/// What `uses.files` names the person's skills folder by, as the host has
-/// it (`~/.agents/skills`).
+/// What `uses.files` names the agent's own skills folder by, which only
+/// heiko's own plugins reach.
 pub const SKILLS: &str = "skills";
+
+/// What `uses.files` names the person's skills folder by, as the host has
+/// it (`~/.agents/skills`): every agent reads it, and none writes it.
+pub const SHARED_SKILLS: &str = "shared-skills";
 
 /// What `uses.files` names heiko's own directory for the run's repository
 /// by, beside its rules and archive (ADR 0050, gap L); `repository/x` is
@@ -120,6 +124,8 @@ pub fn folder_words(folder: &str) -> String {
     } else if folder == PACKAGE || under(PACKAGE).is_some() {
         "reading its own package".to_owned()
     } else if folder == SKILLS {
+        "reading the agent's skills folder".to_owned()
+    } else if folder == SHARED_SKILLS {
         "reading your skills folder".to_owned()
     } else if folder == DATA {
         "reading heiko's data folder".to_owned()

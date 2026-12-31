@@ -245,7 +245,8 @@ and timers** for the next check.
 ## Files and settings
 
 The default [skill library](plugins/heiko-skills/README.md) covers agents,
-apps, working context and recursive analysis. To give one agent a writing,
+apps, working context and recursive analysis. Every agent can also use your
+own skills in `~/.agents/skills/`. To give one agent a writing,
 review or testing playbook, copy the corresponding [optional skill](examples/skills/)
 into its `skills/` folder.
 
@@ -254,7 +255,7 @@ into its `skills/` folder.
 | `~/.local/share/heiko/v2/plugins/heiko-agents/workspaces/milo/` | Link to Milo’s private workspace             |
 | `~/.local/share/heiko/v2/`                                      | Sessions, checkouts, uploads and plugin data |
 | `~/.config/heiko/`                                              | Sign-ins, preferences and interface settings |
-| `~/.agents/skills/`                                             | Skills to copy into an agent’s `skills/`     |
+| `~/.agents/skills/`                                             | Your skills, which every agent can use       |
 
 `XDG_DATA_HOME` and `XDG_CONFIG_HOME` override the data and config roots.
 To try a fresh data directory while keeping your sign-in, run

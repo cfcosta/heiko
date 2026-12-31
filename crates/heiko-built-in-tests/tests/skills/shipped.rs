@@ -101,7 +101,7 @@ fn every_shipped_skill_is_offered_and_none_is_a_problem() {
         ]
     );
     for skill in &skills.found {
-        assert!(skill.builtin, "{}", skill.name);
+        assert_eq!(skill.source, "heiko", "{}", skill.name);
         assert!(
             skill.description.len() <= 400,
             "{}: {}",

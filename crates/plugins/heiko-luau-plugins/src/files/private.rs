@@ -215,32 +215,44 @@ mod tests {
     use heiko_ui_plugin::agents::AgentId;
 
     use super::*;
-    use crate::files::Folders;
+    use crate::{SHARED_SKILLS, files::Folders};
 
     #[test]
-    fn a_named_run_never_falls_back_to_the_persons_skills() {
+    fn an_agent_reads_the_persons_skills_and_writes_only_its_own() {
         heiko_testing::block_on_io(async {
             let mut reader = Declaration::named(names::SKILLS);
             reader.uses.files.push(SKILLS.into());
+            reader.uses.files.push(SHARED_SKILLS.into());
+            let shared = tempfile::tempdir().unwrap();
+            let shared = shared.path().canonicalize().unwrap();
+            std::fs::create_dir(shared.join("review")).unwrap();
+            let given = shared.join("review/SKILL.md");
+            std::fs::write(&given, "Look for bugs.").unwrap();
             let folders = Folders {
-                skills: Some("/mine".into()),
+                skills: Some(shared.clone()),
                 ..Folders::default()
             };
             let owner = AgentId::allocate().scope();
             let files =
                 Files::for_declaration(&reader, &folders, Some(owner)).unwrap();
-            assert_eq!(files.named_roots(), json!({}));
+            assert_eq!(files.named_roots(), json!({"shared-skills": shared}));
             let home = tempfile::tempdir().unwrap();
             let files =
                 files.with_agent_home(&reader, home.path().to_owned(), true);
             assert_eq!(
                 files.named_roots(),
-                json!({"skills":"/home/agent/skills"})
+                json!({
+                    "skills": "/home/agent/skills",
+                    "shared-skills": shared,
+                })
             );
-            assert!(files.root_paths().is_empty());
+            let given = given.to_str().unwrap();
+            let read = files.call("files_read", &json!({"path": given})).await;
+            assert_eq!(read.unwrap().value, "Look for bugs.");
             for path in [
                 "/home/agent/skills/../memory/context.md",
                 "/home/agent/skills/test/SKILL.md",
+                given,
             ] {
                 assert!(
                     files
@@ -254,7 +266,11 @@ mod tests {
             writer.uses.writes.push(SKILLS.into());
             let files =
                 Files::for_declaration(&writer, &folders, None).unwrap();
-            assert_eq!(files.named_roots(), json!({}));
+            assert_eq!(files.named_roots(), json!({}), "its own needs a run");
+            assert_eq!(
+                std::fs::read_to_string(given).unwrap(),
+                "Look for bugs."
+            );
         });
     }
 

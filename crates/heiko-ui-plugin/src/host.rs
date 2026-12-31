@@ -39,7 +39,7 @@ pub struct WorkspaceDir(pub PathBuf);
 /// Where the person's skills are: `~/.agents/skills`, the folder other
 /// agents read them from too, or a test's own. A host service, by
 /// [`crate::services::names::SKILLS_DIR`]; what a Luau plugin's
-/// `uses.files` names `skills` (ADR 0050, gap K).
+/// `uses.files` names `shared-skills`: every agent reads them (ADR 0094).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillsDir(pub PathBuf);
 

@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 pub struct Skill {
     pub name: String,
     pub description: String,
-    pub builtin: bool,
+    pub source: String,
 }
 
 /// A folder that is not a skill, and why.

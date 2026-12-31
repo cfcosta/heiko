@@ -429,7 +429,7 @@ impl Registry {
     }
 
     /// Resolve roots from the grant, never from a workspace's display label.
-    pub(crate) fn folders(
+    pub fn folders(
         &self,
         checkout: Option<&heiko_ui_plugin::RepoCtx>,
     ) -> crate::files::Folders {

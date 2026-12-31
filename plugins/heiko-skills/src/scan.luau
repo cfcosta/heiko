@@ -159,7 +159,6 @@ local function parse_skill(dir, name, ok, front)
 		description = description,
 		dir = folder,
 		ignored = array(ignored),
-		builtin = false,
 	}, nil, body
 end
 
@@ -216,37 +215,31 @@ function scan.scan(dir)
 	return skills, bodies
 end
 
--- The person's skills in `dir`, and those heiko ships in `builtins`, each
--- folder in turn, that the person has none of the same name of.
-function scan.all(dir, builtins)
-	local skills, bodies
-	if dir then
-		skills, bodies = scan.scan(dir)
-	else
-		skills, bodies = { dir = nil, found = array({}), problems = array({}) }, {}
-	end
-	local mine = {}
-	for _, skill in ipairs(skills.found) do
-		mine[skill.name] = true
-	end
-	local shipped = {}
-	for _, folder in ipairs(builtins) do
-		local found, found_bodies = scan.scan(folder)
-		for _, skill in ipairs(found.found) do
-			if shipped[skill.name] then
-				-- Two folders heiko ships with one name: as a folder holding
-				-- both would say.
-				table.insert(found.problems, duplicate_problem(skill.dir, skill.name))
-			elseif not mine[skill.name] then
-				shipped[skill.name] = true
-				skill.builtin = true
-				bodies[skill.name] = found_bodies[skill.name] or ""
+-- Whose a skill is, the first to have a name first: the agent's own, the
+-- person's (`~/.agents/skills`), which every agent has, and those heiko
+-- ships.
+scan.SOURCES = { "agent", "person", "heiko" }
+
+-- The skills in `folders`, each `{ dir, source }`, in the order of
+-- `SOURCES`. A name an earlier source has shadows the whole folder of a
+-- later one; within one source it is a problem.
+function scan.all(folders)
+	local skills = { found = array({}), problems = array({}) }
+	local bodies, taken = {}, {}
+	for _, folder in ipairs(folders) do
+		local held, texts = scan.scan(folder.dir)
+		for _, skill in ipairs(held.found) do
+			local by = taken[skill.name]
+			if by == nil then
+				taken[skill.name] = folder.source
+				skill.source = folder.source
+				bodies[skill.name] = texts[skill.name] or ""
 				table.insert(skills.found, skill)
-			else
-				shipped[skill.name] = true
+			elseif by == folder.source then
+				table.insert(skills.problems, duplicate_problem(skill.dir, skill.name))
 			end
 		end
-		for _, problem in ipairs(found.problems) do
+		for _, problem in ipairs(held.problems) do
 			table.insert(skills.problems, problem)
 		end
 	end
@@ -281,15 +274,14 @@ function scan.section(skills, budget_chars)
 			included += 1
 		end
 	end
-	-- The owner's skills get first choice of space in the prompt.
-	for _, skill in ipairs(skills.found) do
-		if not skill.builtin then
-			add(skill)
-		end
-	end
-	for _, skill in ipairs(skills.found) do
-		if skill.builtin then
-			add(skill)
+	-- The agent's own get the space first, then heiko's, which say how to
+	-- make apps and programs. The person's can be many: the ones left over
+	-- are named, and found by `search_skills`.
+	for _, source in ipairs({ "agent", "heiko", "person" }) do
+		for _, skill in ipairs(skills.found) do
+			if skill.source == source then
+				add(skill)
+			end
 		end
 	end
 	if #omitted > 0 then

@@ -30,7 +30,7 @@ local FILES = {
 }
 
 t.fixture("skill", function()
-	local r = t.run({ id = "demo", files = FILES, roots = { skills = FOLDER } })
+	local r = t.run({ id = "demo", files = FILES, roots = { ["shared-skills"] = FOLDER } })
 	r:start({})
 	local args = { name = "release-notes" }
 	local text, loaded = r:tool("skill", args, "call_skill")

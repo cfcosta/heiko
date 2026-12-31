@@ -959,7 +959,7 @@ run's workspace and gives `{ id, digest, size_bytes }`, for
 reach.
 
 `cmd.files` reaches the same folders in `start` and `app` (below).
-`"skills"` names the person's skills folder as the host has it
+`"shared-skills"` names the person's skills folder as the host has it
 (`~/.agents/skills`), `"package"` the plugin's own folder when it is one
 of heiko's own, and `"data"` heiko's data folder, each with folders in it
 as `"package/x"`; `cmd.files.roots()` says where each one named is.

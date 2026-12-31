@@ -39,7 +39,8 @@ t.case("a run lists the skills and loads one by name", function()
 end)
 
 t.case("the page shows each skill, and the folder's button reveals it", function()
-	local r = run()
+	local roots = { ["shared-skills"] = "/mine", ["package/skills"] = "/shipped" }
+	local r = t.run({ files = FILES, roots = roots })
 	local app = r:app()
 	t.equal(app.nav, { detail = "2 skills" })
 	local page = r:app_page(app)
@@ -52,7 +53,7 @@ t.case("the page shows each skill, and the folder's button reveals it", function
 	-- Broken skill folders surface a warning alert on the page.
 	local broken = table.clone(FILES)
 	broken["/mine/not-a-skill/SKILL.md"] = "no frontmatter"
-	local rb = t.run({ files = broken, roots = ROOTS })
+	local rb = t.run({ files = broken, roots = roots })
 	local alerts = t.ui.find(rb:app_page(rb:app()), "alert")
 	t.equal(#alerts, 1)
 	t.equal(alerts[1].tone, "warn")
@@ -73,6 +74,30 @@ t.case("a workspace lists commands without exposing instructions or folder actio
 	t.contains(page, "private")
 	t.contains(page, "principle-small")
 	t.equal(string.find(page, "heiko.reveal", 1, true), nil)
+end)
+
+t.case("an agent has the person's skills beside its own", function()
+	local files = table.clone(FILES)
+	files["/home/me/.agents/skills/humanizer/SKILL.md"] = "---\ndescription: Edits prose\n---\nCut the filler."
+	files["/home/me/.agents/skills/release-notes/SKILL.md"] = "---\ndescription: The person's notes\n---\nNot this one."
+	local roots = table.clone(ROOTS)
+	roots["shared-skills"] = "/home/me/.agents/skills"
+	local r = t.run({ owner = "milo", files = files, roots = roots })
+	local listed = r:start({}).instructions
+	t.contains(listed, "- humanizer: Edits prose")
+	t.contains(listed, "- release-notes: Writes release notes")
+	local _, loaded = r:tool("skill", { name = "humanizer" })
+	t.equal(loaded.instructions, "Cut the filler.")
+	-- Its own skill of the same name is the one it loads.
+	local _, own = r:tool("skill", { name = "release-notes" })
+	t.equal(own.instructions, "Group the commits by kind.")
+	t.equal(#r:tool("search_skills", { query = "filler" }).skills, 1)
+	t.equal(r:owner_data().commands.humanizer, "Edits prose")
+	local pills = {}
+	for _, pill in ipairs(t.ui.find(r:page("library", {}), "pill")) do
+		table.insert(pills, pill.text)
+	end
+	t.equal(pills, { "shared", "built in", "private" })
 end)
 
 t.case("references stay under the listed skill and respect overrides", function()

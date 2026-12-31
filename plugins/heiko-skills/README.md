@@ -13,13 +13,17 @@ to the workspace that needs them.
 - An agent uses `skills/` inside [its own workspace](../../docs/decisions/0091-agent-workspaces.md).
   The host mounts it at `/home/agent/skills`. The agent can save a
   procedure with `save_skill`. The next session lists it.
+- Every agent can use the person's skills in `~/.agents/skills/`. No agent
+  can change them.
 - Every agent can use the [bundled skills](skills/) and the skills that
-  other plugins supply in `data/skills`. An agent's own skill takes
-  precedence for the entire folder, including references and examples.
+  other plugins supply in `data/skills`. For skills with one name, the agent's own
+  comes first, then the person's, then a bundled one. It takes the place of
+  the entire folder, including references and examples.
 
 Each owner has a separate search index and command menu. The scanner
-does not read a checkout. The prompt lists names and descriptions with
-the owner's skills first. Excess names appear in a compact footer.
+does not read a checkout. The prompt lists names and descriptions: the
+agent's own, then the bundled ones, then the person's. The ones that do not
+fit appear by name in a compact footer.
 Use `search_skills` to find a skill by description or body.
 
 ## Load a skill in Codemode

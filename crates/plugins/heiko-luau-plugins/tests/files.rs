@@ -328,19 +328,20 @@ fn frontmatter_is_found_at_the_start_only() {
     );
 }
 
-/// `package`, `data` and `skills` name the folders the host gives, and
+/// `package`, `data` and `shared-skills` name the folders the host gives, and
 /// a folder in one; the roots say where each is.
 #[test]
 fn the_package_data_and_skills_folders_are_where_the_host_says() {
     let f = Fixture::new();
-    let declared: Vec<String> =
-        ["package/skills", "skills"].map(str::to_owned).to_vec();
+    let declared: Vec<String> = ["package/skills", "shared-skills"]
+        .map(str::to_owned)
+        .to_vec();
     let files = Files::new(&declared, None, None)
         .with_package(Some(f.dir.path().join("work")))
         .with_skills(Some(f.dir.path().join("outside")));
     let roots = call(&files, "files_roots", json!({})).unwrap();
     assert_eq!(roots["package/skills"], json!(f.path("work/skills")));
-    assert_eq!(roots["skills"], json!(f.path("outside")));
+    assert_eq!(roots["shared-skills"], json!(f.path("outside")));
     assert_eq!(
         call(
             &files,

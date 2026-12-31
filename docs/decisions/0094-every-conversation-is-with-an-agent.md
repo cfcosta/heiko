@@ -64,8 +64,12 @@ anything.
 - Turning **Local changes** off stops new changes. Sessions already started
   keep their checkout and shell.
 - A plugin's `audience = "interactive"` is gone with the sessions it named.
-- `~/.agents/skills/`, which Personal read, is read by no session. An agent
-  has its own `skills/`.
+- Every agent reads the person's skills in `~/.agents/skills/`, which only
+  Personal did, and writes none of them. The person chose this over picking
+  skills for each agent. A skill of the agent's own hides one of the
+  person's with its name, and the person's hides one of heiko's. In the
+  instructions the agent's come first, then heiko's, then as many of the
+  person's as fit. The rest are named, and `search_skills` finds them.
 - MCP servers set up for a repository, with a relative working directory,
   run for an agent in its private home, as all its servers do.
 

@@ -1585,6 +1585,59 @@ fn a_learned_skill_survives_sessions_and_is_private_to_its_owner() {
     }
 }
 
+/// Found with 77 skills in `~/.agents/skills` and no agent offered one: only
+/// the workspace that belonged to nobody read them (ADR 0094).
+#[test]
+fn every_agent_has_the_persons_skills_and_changes_none() {
+    use heiko_luau_plugins::names::SKILLS;
+
+    let f = Fixture::with(QUIET);
+    let peer = block_on_io(common::register(
+        &f.agents,
+        "peer",
+        QUIET,
+        Settings::default(),
+    ));
+    let given = f._home.path().join("person-skills/humanizer/SKILL.md");
+    std::fs::create_dir_all(given.parent().unwrap()).unwrap();
+    let text = "---\ndescription: Edits prose\n---\nCut the filler.";
+    std::fs::write(&given, text).unwrap();
+    let name = json!({"name": "humanizer"});
+    let query = json!({"query": "filler"});
+    for owner in ["greet", "peer"] {
+        let call = |tool, args: &Value| {
+            call_as(&f, owner, tool, args.clone())
+                .unwrap()
+                .text_content()
+        };
+        assert!(call("skill", &name).contains("Cut the filler."));
+        assert!(call("search_skills", &query).contains("humanizer"));
+    }
+    let own = json!({
+        "name": "humanizer",
+        "description": "Edits prose our way",
+        "instructions": "Keep the jokes."
+    });
+    call(&f, "save_skill", own).unwrap();
+    assert!(
+        call(&f, "skill", name.clone())
+            .unwrap()
+            .contains("Keep the jokes.")
+    );
+    let others = call_as(&f, "peer", "skill", name).unwrap().text_content();
+    assert!(others.contains("Cut the filler."), "{others}");
+    assert_eq!(std::fs::read_to_string(&given).unwrap(), text);
+
+    let registry = tool_registry(&f, &[SKILLS]);
+    for (owner, about) in [
+        (f.id().scope(), "Edits prose our way"),
+        (peer.scope(), "Edits prose"),
+    ] {
+        let values = block_on_io(registry.owner_data(owner));
+        assert_eq!(values.0[SKILLS]["commands"]["humanizer"], about);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_skill_can_load_a_reference_in_codemode_without_a_checkout() {
@@ -1725,6 +1778,7 @@ fn local_registry(
         || {},
         heiko_luau_plugins::registry::Setup {
             built_in,
+            skills: Some(home.join("person-skills")),
             ..Default::default()
         },
     );
@@ -1764,6 +1818,7 @@ fn local_plugin(
         Bindings {
             searches: Some(registry.searches()),
             stores: Some(registry.stores()),
+            folders: registry.folders(None),
             dispatch: Some(Dispatch {
                 registry,
                 chats: None,

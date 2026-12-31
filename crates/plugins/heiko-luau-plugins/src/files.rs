@@ -106,10 +106,7 @@ impl Files {
         )
         .writing(&declaration.uses.writes)
         .with_package(crate::runtime::package_dir(&declaration.name))
-        .with_skills(match (owner, declaration.name.as_str()) {
-            (Some(_), _) | (_, crate::names::AGENTS_TOOLS) => None,
-            _ => folders.skills.clone(),
-        })
+        .with_skills(folders.skills.clone())
         .with_home(folders.home.clone())
         .with_repository(folders.repository.clone());
         if let Some(data) = &folders.data {
@@ -160,7 +157,8 @@ impl Files {
         }
     }
 
-    /// With the person's skills folder at `dir` (`uses.files`' `skills`).
+    /// With the person's skills folder at `dir` (`uses.files`'
+    /// `shared-skills`).
     pub fn with_skills(mut self, dir: Option<PathBuf>) -> Self {
         self.skills = dir;
         self
@@ -444,7 +442,7 @@ impl Files {
         }
         if let Some(path) = under(&self.package, crate::PACKAGE)
             .or_else(|| under(&self.data, crate::DATA))
-            .or_else(|| under(&self.skills, crate::SKILLS))
+            .or_else(|| under(&self.skills, crate::SHARED_SKILLS))
             .or_else(|| under(&self.repository, crate::REPOSITORY))
         {
             return Some(path);

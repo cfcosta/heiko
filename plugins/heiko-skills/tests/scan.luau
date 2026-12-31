@@ -44,29 +44,56 @@ t.case("a folder with a SKILL.md and a description is a skill", function()
 	t.equal(app.nav, { detail = "1 skill" })
 end)
 
-t.case("a skill of the person's is offered over one heiko ships", function()
+t.case("an agent's skill is offered over the person's, and theirs over heiko's", function()
 	local r = t.run({
 		files = {
+			["/own/tdd/SKILL.md"] = skill("tdd", "Own"),
 			["/mine/tdd/SKILL.md"] = skill("tdd", "Mine"),
+			["/mine/how/SKILL.md"] = skill("how", "Mine too"),
 			["/shipped/tdd/SKILL.md"] = skill("tdd", "Shipped"),
+			["/shipped/how/SKILL.md"] = skill("how", "Shipped"),
 			["/shipped/architect/SKILL.md"] = skill("architect", "Shipped too"),
 		},
-		roots = { skills = "/mine", ["package/skills"] = "/shipped" },
+		roots = { skills = "/own", ["shared-skills"] = "/mine", ["package/skills"] = "/shipped" },
 	})
 	local skills = r:app().skills
 	local names = {}
 	for _, found in ipairs(skills.found) do
-		table.insert(names, found.name .. ":" .. found.description .. ":" .. tostring(found.builtin))
+		table.insert(names, found.name .. ":" .. found.description .. ":" .. found.source)
 	end
-	t.equal(names, { "architect:Shipped too:true", "tdd:Mine:false" })
+	t.equal(names, { "architect:Shipped too:heiko", "how:Mine too:person", "tdd:Own:agent" })
+	t.equal(#skills.problems, 0)
+end)
+
+t.property("each name is offered once, from the first folder that has it", function(draw)
+	local folders = { { root = "skills", source = "agent" }, { root = "shared-skills", source = "person" }, { root = "package/skills", source = "heiko" } }
+	local files, roots, first = {}, {}, {}
+	for _, folder in ipairs(folders) do
+		if draw(g.booleans()) then
+			roots[folder.root] = "/" .. folder.source
+			for name in pairs(draw(g.dicts(g.sampled_from({ "a", "b", "c", "d" }), g.booleans(), { max = 4 }))) do
+				files["/" .. folder.source .. "/" .. name .. "/SKILL.md"] = skill(name, "From " .. folder.source)
+				first[name] = first[name] or folder.source
+			end
+		end
+	end
+	local skills = t.run({ files = files, roots = roots }):app().skills
+	local found = {}
+	for _, held in ipairs(skills.found) do
+		t.equal(found[held.name], nil, "offered once")
+		t.equal(held.description, "From " .. held.source)
+		found[held.name] = held.source
+	end
+	t.equal(found, first)
+	t.equal(#skills.problems, 0)
 end)
 
 t.case("the instructions list each skill by name without exposing host paths", function()
 	local section = scan.section({
 		found = {
-			{ name = "playbook-feature", dir = "/s/playbook-feature", description = "Ship a feature" },
-			{ name = "principle-small", dir = "/s/principle-small", description = "Keep it small" },
-			{ name = "tdd", dir = "/s/tdd", description = "Test first" },
+			{ name = "playbook-feature", dir = "/s/playbook-feature", source = "agent", description = "Ship a feature" },
+			{ name = "principle-small", dir = "/s/principle-small", source = "agent", description = "Keep it small" },
+			{ name = "tdd", dir = "/s/tdd", source = "agent", description = "Test first" },
 		},
 	})
 	t.starts_with(section, "# Skills\n\n")
@@ -83,9 +110,9 @@ end)
 t.case("skills past the section budget appear by name in the overflow footer", function()
 	local section = scan.section({
 		found = {
-			{ name = "alpha", dir = "/s/alpha", description = string.rep("a", 120) },
-			{ name = "beta", dir = "/s/beta", description = string.rep("b", 120) },
-			{ name = "gamma", dir = "/s/gamma", description = "Deploy gamma service safely" },
+			{ name = "alpha", dir = "/s/alpha", source = "agent", description = string.rep("a", 120) },
+			{ name = "beta", dir = "/s/beta", source = "agent", description = string.rep("b", 120) },
+			{ name = "gamma", dir = "/s/gamma", source = "agent", description = "Deploy gamma service safely" },
 		},
 	}, 400)
 	t.contains(section, "- alpha: ", section)
@@ -98,20 +125,19 @@ t.case("skills past the section budget appear by name in the overflow footer", f
 	)
 end)
 
-t.case("the person's skills appear before built-in skills under a tight budget", function()
-	local section = scan.section({
-		found = {
-			{ name = "alpha", dir = "/shipped/alpha", description = string.rep("a", 160), builtin = true },
-			{ name = "zebra", dir = "/mine/zebra", description = "My own skill", builtin = false },
-		},
-	}, 320)
-	t.contains(section, "- zebra: My own skill", section)
-	t.equal(string.find(section, "- alpha:", 1, true), nil, section)
-	t.contains(
-		section,
-		"Also available (use `search_skills` for details): alpha.",
-		section
-	)
+t.case("many of the person's skills never push out heiko's or the agent's", function()
+	local found = {
+		{ name = "heiko-apps", dir = "/shipped/heiko-apps", description = "Make an app", source = "heiko" },
+		{ name = "zebra", dir = "/own/zebra", description = "My own skill", source = "agent" },
+	}
+	for i = 1, 76 do
+		local name = string.format("a-%02d", i)
+		table.insert(found, 1, { name = name, dir = "/mine/" .. name, description = string.rep("a", 270), source = "person" })
+	end
+	local section = scan.section({ found = found })
+	t.contains(section, "\n- zebra: My own skill\n- heiko-apps: Make an app\n- a-", section)
+	t.contains(section, "Also available (use `search_skills` for details): a-", section)
+	t.equal(#section < scan.SECTION_BUDGET_CHARS + 76 * #"a-01, " + 80, true, tostring(#section))
 end)
 
 t.case("scanning more than 64 skills batches heiko.all calls cleanly", function()
@@ -141,16 +167,23 @@ t.property("every skill is either listed in full or named in the overflow footer
 			name = name,
 			dir = "/s/" .. name,
 			description = draw(g.from_regex("[a-z ]{10,80}")),
+			source = draw(g.sampled_from(scan.SOURCES)),
 		})
 	end
 	local section = scan.section({ found = found }, budget)
 	t.equal(section ~= nil, true)
+	local listed = {}
 	for _, item in ipairs(found) do
 		local full = string.find(section, "\n- " .. item.name .. ": ", 1, true) ~= nil
 		local footer = string.find(section, "Also available", 1, true) ~= nil
 			and string.find(section, item.name, (string.find(section, "Also available", 1, true)), true) ~= nil
 		t.equal(full ~= footer, true, item.name .. " in:\n" .. section)
+		listed[item.source .. tostring(full)] = true
 	end
+	-- One of the person's takes no space from heiko's, nor heiko's from the
+	-- agent's own.
+	t.equal(listed.persontrue and (listed.heikofalse or listed.agentfalse), nil, section)
+	t.equal(listed.heikotrue and listed.agentfalse, nil, section)
 end)
 
 t.property("a description is one line, its white space one space, at most 1024 characters", function(draw)
