@@ -6,7 +6,7 @@ it to build an interactive tracker, hire specialist teammates, or work on a
 repository. Agents run in parallel, hand off tasks, and publish live apps
 you use on your computer and paired Android phone.
 
-![Heiko desktop workspace showing the Team sidebar, a live agent session with tool cards, and the run inspector](docs/screenshots/hero-run.png)
+![A customer app built by an agent, open in a tab beside the agent's session, with the steps that changed its records](docs/screenshots/hero-app.png)
 
 [Run Heiko](#run-heiko) · [Start with `ceo`](#start-with-ceo) ·
 [Build a tracker with Milo](#make-a-customer-tracker-with-milo) ·
@@ -39,6 +39,12 @@ you use on your computer and paired Android phone.
 Open **Conversations** on desktop or **Chats** on your phone to return to a
 session in the selected workspace. **Active work** shows what needs
 attention across the team.
+
+Every open app and session has a tab. A tab shows the app, the session that
+works on it, or both beside each other. A record that an agent changed
+leads to the step that changed it, and the step leads back to the record.
+
+![A session with its steps on one line and the run's details beside it](docs/screenshots/hero-run.png)
 
 ![Manage team overview showing active agents, triggers, and daily budget meters](docs/screenshots/hero-team.png)
 
@@ -81,7 +87,7 @@ workspace, ready to ask in plain English:
 > a research agent to help prepare for interviews.
 
 Once an agent publishes an app, opening that agent lands directly in its
-app with its chat rail alongside it. Any record you add or edit on desktop
+app with its session beside it. Any record you add or edit on desktop
 replicates live to your paired Android phone.
 
 ## Make a customer tracker with Milo
@@ -120,7 +126,7 @@ Set a customer’s follow-up date to today and leave it open. While Heiko
 runs, Milo’s program checks the saved records every 15 minutes without
 starting a model session. The first check that finds due or overdue
 follow-ups posts a **Needs you** notice at the top of Milo’s workspace (and
-badges **milo** in the **Team** sidebar). Further checks stay quiet until
+badges **milo** in the sidebar). Further checks stay quiet until
 the next local day. If nothing is due, there’s no notice.
 
 ## How agents work together
@@ -262,7 +268,7 @@ add a record on desktop and it shows up on your phone, or edit on your phone
 and sync back when online.
 
 <p align="center">
-  <img src="docs/screenshots/hero-phone.png" alt="Heiko Android companion showing the Issues board and bottom navigation tabs" width="320" />
+  <img src="docs/screenshots/hero-phone.png" alt="A customer app on a phone, with a switch to its agent's chat" width="320" />
 </p>
 
 Install the arm64 debug preview APK from a
