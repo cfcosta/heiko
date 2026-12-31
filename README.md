@@ -22,9 +22,9 @@ update the reminder and test both while the published versions keep working.
 
 ## What stays between sessions
 
-Each agent has its own Inbox, memory, skills, local issue tracker and
-workspace. Your personal workspace and tracker stay separate. You can
-start with one agent and no repository or GitHub account.
+Each agent has its own home page, chat, memory, skills, local issue tracker
+and workspace. Heiko starts with a default lead agent (`ceo`), and you can
+add specialist agents anytime with no repository or GitHub account.
 
 Open **Conversations** on desktop or **Chats** on your phone to return
 to a session in the selected workspace. **Active work** shows what needs
@@ -34,8 +34,9 @@ Agents can save procedures as skills and write Luau programs to handle
 routine work. While Heiko is running, a message, a schedule or an event
 from a connected tool can start a new session when a task needs judgment.
 
-You choose which [MCP servers](docs/reference/mcp.md) and repositories
-each agent can use. Editing its own code never gives an agent more access.
+Enabled [MCP servers](docs/reference/mcp.md) are shared across the team,
+while you choose which repositories each agent can access in **Agent
+settings**. Editing its own code never gives an agent more access.
 
 ## Run Heiko
 
@@ -59,34 +60,37 @@ open result/Applications/Heiko.app
 ```
 
 For live sessions, [sign in with ChatGPT](docs/reference/chatgpt-sign-in.md)
-using a plan that supports it. You can also connect Google or OpenRouter under
-**Models and accounts**. Plugins that use the
-[TypeSafe decider](crates/plugins/heiko-decide/README.md) read
-`TYPESAFE_API_KEY` from the environment.
+using a plan that supports it. You can also connect OpenRouter under
+**Models and accounts** (Google AI Ultra is also supported when
+`HEIKO_GOOGLE_CLIENT_ID` and `HEIKO_GOOGLE_CLIENT_SECRET` are set). To
+enable plugins that use the
+[TypeSafe decider](crates/plugins/heiko-decide/README.md), add a TypeSafe
+key under **Models and accounts**.
 
 ## Make a customer tracker with Milo
 
 1. Under **Team**, choose **Add agent**. Enter `milo` as the name and
    “Help me manage customer relationships and follow-ups” as the role.
-   You can leave MCP servers unselected.
-2. In Milo’s Inbox, send this message.
+   Choose **Create agent** to open Milo’s workspace.
+2. In Milo’s chat, send this message.
 
    > Use the Customers example in the heiko-apps skill to build an empty
    > customer tracker. Keep the Customers, Pipeline and Follow-ups pages.
    > Run the tests and publish it in your workspace.
 
-3. Once Milo publishes the app, open **Customers** in Milo’s Inbox or sidebar.
-   Choose **Add customer**, enter a company and a deal value, set **Follow up
-   on** to today in `YYYY-MM-DD` format, and choose **Save customer**.
-4. Open **Pipeline** and move the deal to **In talks**. In Milo’s Inbox,
-   ask “Show the deal value on each follow-up card. Keep my records, add a
-   test and publish the update.”
+3. Once Milo publishes the app, open **Customers** from Milo’s home page or
+   sidebar. Choose **Add customer**, enter a company and a deal value, set
+   **Follow up on** to today in `YYYY-MM-DD` format, and choose **Save
+   customer**.
+4. Open **Pipeline** and move the deal to **In talks**. In **Chat with
+   milo**, ask “Show the deal value on each follow-up card. Keep my records,
+   add a test and publish the update.”
 5. After publication, open **Follow-ups**, check the value and choose **Mark done**.
 
 The [example source and tests](plugins/heiko-skills/skills/heiko-apps/examples/customers/)
 show how the pages work.
 
-### Add an optional Inbox reminder
+### Add an optional follow-up reminder
 
 After publishing Customers, ask Milo to add the
 [`due-follow-ups` example](plugins/heiko-skills/skills/heiko-agents/examples/due-follow-ups/).
@@ -97,8 +101,9 @@ After publishing Customers, ask Milo to add the
 Set a customer’s follow-up date to today and leave it open. While Heiko
 runs, Milo’s program checks the saved records every 15 minutes without
 starting a model session. The first check that finds due or overdue
-follow-ups posts the count in Milo’s Inbox. Further checks stay quiet
-until the next local day. If nothing is due, there’s no notice.
+follow-ups posts a **Needs you** notice at the top of Milo’s workspace (and
+badges **milo** in the **Team** sidebar). Further checks stay quiet until
+the next local day. If nothing is due, there’s no notice.
 
 ## How agents work together
 
@@ -108,7 +113,7 @@ criteria for success. The sender can check the answer and report back to
 you in the original conversation.
 
 To try it, add a second agent named `atlas` and send Milo this message in
-his Inbox.
+**Chat with milo**.
 
 > Ask Atlas to show the total value of deals due for follow-up. Include
 > overdue deals and count every page. Have Atlas test it with sample
@@ -124,8 +129,10 @@ See the [app handoff guide](plugins/heiko-skills/skills/heiko-apps/SKILL.md#work
 
 An agent edits its own Luau files. The entry point `agent.luau` loads
 programs that decide when to act. Each app has its own `app.luau` for
-the pages and actions you use. App code can work with its records but has
-no direct access to the agent’s credentials, files or tools.
+the pages and actions you use, built from Heiko’s UI kit (tables, boards,
+charts, metrics, timelines and drawers). Apps can work with their own
+records and declared harness state, but have no direct access to the
+agent’s credentials, filesystem or shell.
 
 Here is Milo’s workspace with the tracker, a memory brief and two
 [example triggers](plugins/heiko-agents-tools/src/program.luau).
@@ -163,13 +170,14 @@ The full check runs the app tests and tries any local reminders against
 each app’s initial data. It uses no live records or grants and leaves the
 running version alone. Heiko checks the agent’s grants at publication.
 
-To use the files, create Milo under **Team** first. In Milo’s Inbox choose
-**Agent settings → Open workspace folder** on desktop. You can also reach
-settings from Milo’s row in **Manage team**. Copy `agent.luau`, `programs/`,
-`tests/` and `apps/` directly into the folder that opens. Merge any existing
-work before replacing files. Ask Milo to read the drafts, save any further
-edits, then test and publish Customers before the program. The published
-versions keep running until then. Renaming Milo preserves the workspace.
+To use the files, create Milo under **Team** first. Open Milo under **Team**
+and choose **Agent settings → Open workspace folder** on desktop. You can
+also reach settings from Milo’s row in **Manage team**. Copy `agent.luau`,
+`programs/`, `tests/` and `apps/` directly into the folder that opens. Merge
+any existing work before replacing files. Ask Milo to read the drafts, save
+any further edits, then test and publish Customers before the program. The
+published versions keep running until then. Renaming Milo preserves the
+workspace.
 The [agent guide](plugins/heiko-skills/skills/heiko-agents/SKILL.md)
 covers memory, private skills, schedules and trigger programs.
 
@@ -179,21 +187,22 @@ Each change uses one repository and gets its own checkout. Local issues
 belong to the agent’s tracker. GitHub issues and pull requests are separate.
 
 For [repository work](docs/reference/vcs.md#requesting-a-code-change),
-send Milo’s Inbox a request like “Fix the broken sign-in link in
-acme/widgets.” If Milo needs local access, look under **Waiting**.
-Choose **Clone and allow** for a new GitHub clone, **Allow local changes**
-for an existing clone, or **Decline**. Approval lets Milo start future
-changes there until you turn off **Local changes** in **Agent settings →
-Repositories**. GitHub permissions stay separate.
+ask Milo in chat to “Fix the broken sign-in link in acme/widgets.” If Milo
+needs local access, a **Needs you** banner appears at the top of the
+workspace. Choose **Clone and allow** for a new GitHub clone, **Allow local
+changes** for an existing clone, or **Decline**. Approval lets Milo start
+future changes there until you turn off **Local changes** in **Agent
+settings → Repositories**. GitHub permissions stay separate.
 
-Milo reports the result in the Inbox. On a **Ready for review** proposal,
-choose **Review** to inspect the change before deciding whether to publish.
-You can also open the run from its local issue.
+Milo reports the result in chat and updates its local issue under **Issues**
+(where a **Ready for review** move waits for confirmation). Open the run
+from the issue’s **Runs** list and choose **Review** to inspect the change
+before deciding whether to publish.
 
 To [delegate publication](docs/reference/vcs.md#delegating-a-pull-request),
 use a clone from the built-in GitHub connection. In Milo’s **Agent settings**,
 **Open pull requests** and **Merge pull requests** start off for each
-repository. Enable only the action you want and request it in Milo’s Inbox.
+repository. Enable only the action you want and ask Milo in chat.
 Milo can then act on its own change without asking again. A squash merge
 requires approval of the published commit. Any checks must pass.
 
