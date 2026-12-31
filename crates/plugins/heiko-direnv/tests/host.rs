@@ -533,7 +533,6 @@ fn a_grant_does_not_follow_a_reused_name() {
         name: fixture.repo.name.clone(),
         checkout: root.join("checkout"),
         dir: root.clone(),
-        ..fixture.repo.clone()
     };
     let theirs = fixture.runtime.block_on(host.launcher(&other)).unwrap();
     let asked = root.join("runs/a");
