@@ -223,6 +223,10 @@ impl DemoHost {
             heiko_mcp::NAME.to_owned(),
             PluginValue::typed(heiko_mcp::demo::servers()),
         );
+        catalog.plugin_data.insert(
+            heiko_agents::NAME.to_owned(),
+            PluginValue::typed(crate::screens::team()),
+        );
         let slots = hosted::fills(&self.hosted);
         catalog.slots = slots
             .slots()
@@ -362,19 +366,16 @@ fn luau_built_ins(
             if declaration.name == names::GITHUB {
                 return github.clone();
             }
-            let (app, setup) = match declaration.name.as_str() {
-                names::SKILLS => (Some(skills.clone()), None),
+            let app = match declaration.name.as_str() {
+                names::SKILLS => Some(skills.clone()),
                 names::MEMORY => {
                     let demo = crate::luau_fixture(names::MEMORY, "demo");
-                    (
-                        Some(heiko_luau_plugins::AppView {
-                            value: demo["app"].clone(),
-                            ..Default::default()
-                        }),
-                        Some(demo["setup"].clone()),
-                    )
+                    Some(heiko_luau_plugins::AppView {
+                        value: demo["app"].clone(),
+                        ..Default::default()
+                    })
                 }
-                _ => (None, None),
+                _ => None,
             };
             Entry {
                 name: declaration.name.clone(),
@@ -384,7 +385,7 @@ fn luau_built_ins(
                     declaration: declaration.clone(),
                     app: app.map(std::sync::Arc::new),
                     origin: PluginOrigin::BuiltIn {
-                        setup,
+                        setup: None,
                         overridden: false,
                     },
                 },

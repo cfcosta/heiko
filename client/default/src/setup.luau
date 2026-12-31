@@ -11,7 +11,7 @@ type Step = { kind: "welcome" | "repos" | "ready" } | { kind: "plugin", package:
 type View = {
 	current: Step,
 	providers: { { step: Step, label: string, disabled: string? } },
-	cancel: string?, skip: string?, slot: string?,
+	in_app: boolean, cancel: string?, skip: string?, slot: string?,
 }
 
 local function welcome_step(num: string, title: string, desc: string): heiko.Piece
@@ -35,18 +35,16 @@ local function render(window: heiko.Window, setup_view: View, nav: heiko.Navigat
 	local setup_repos = window.state.setup_repos
 	local compact = window.viewport.width < 720
 
-	local header_items = {kit.heading("Heiko")}
 	local cancel = kit.non_empty(setup_view.cancel)
-	if cancel then
-		table.insert(header_items, kit.button(cancel, kit.dispatch({ kind = "setup_cancel" }), "setup-cancel", "ghost"))
-	end
-	local header = kit.between(header_items, "normal", "center")
+	local leave: heiko.Piece? = if cancel
+		then kit.button(cancel, kit.dispatch({ kind = "setup_cancel" }), "setup-cancel", "ghost")
+		else nil
 
 	if setup_ready then
-		return ui.with_header(header, ready.render(setup_ready, window.virtual_lists["setup-clones"]))
+		return ready.render(setup_ready, window.virtual_lists["setup-clones"], compact)
 	end
 	if setup_repos then
-		return ui.with_header(header, repositories.render(setup_repos, window.virtual_lists["setup-repositories"], compact, children))
+		return repositories.render(setup_repos, window.virtual_lists["setup-repositories"], compact, children, leave)
 	end
 	if setup_view.current.kind == "welcome" then
 		local welcome_column = ui.style(
@@ -67,7 +65,7 @@ local function render(window: heiko.Window, setup_view: View, nav: heiko.Navigat
 			}),
 			{ max_width = 560, spacing = "large" }
 		)
-		return ui.with_header(header, kit.stack({ welcome_column }, "none"))
+		return kit.stack({ welcome_column }, "none")
 	end
 
 	-- A row does not wrap: provider tabs that do not fit the column continue
@@ -136,8 +134,11 @@ local function render(window: heiko.Window, setup_view: View, nav: heiko.Navigat
 			{ align = "center" }
 		)
 	end
-	-- The page does not scroll: on a phone a tall step would push the skip
-	-- action below the screen, so it stays in a footer there.
+	if compact and leave then
+		skip = leave
+	end
+	-- The page does not scroll: on a phone a tall step would push the way
+	-- out below the screen, so it stays in a footer there.
 	if skip and not compact then
 		table.insert(step_items, skip)
 	end
@@ -146,7 +147,13 @@ local function render(window: heiko.Window, setup_view: View, nav: heiko.Navigat
 	if skip and compact then
 		body = ui.with_footer(body, skip)
 	end
-	return ui.with_header(header, body)
+	-- The bar of a phone already says where this is.
+	if setup_view.in_app and not compact then
+		local bar: { heiko.Piece } = { kit.heading("Add a repository") }
+		if leave then table.insert(bar, leave) end
+		return ui.with_header(kit.between(bar, "normal", "center"), body)
+	end
+	return body
 end
 
 return table.freeze({render = render})

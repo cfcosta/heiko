@@ -14,16 +14,20 @@ type View = {
 	more: string?, submit: string, can_submit: boolean,
 }
 
-local function render(repos: View, viewport: heiko.VirtualViewport?, compact: boolean, children: heiko.RootChildren): heiko.Piece
-	local header: { heiko.Piece } = { kit.heading("Add a repository") }
+local function render(repos: View, viewport: heiko.VirtualViewport?, compact: boolean, children: heiko.RootChildren, leave: heiko.Piece?): heiko.Piece
+	-- The bar of a phone already says where this is.
+	local title: { heiko.Piece } = if compact then {} else { kit.heading("Add a repository") }
+	if repos.total_repositories > 0 or repos.state.kind == "ready" then
+		table.insert(title, kit.caption(string.format("%d of %d", repos.selected - repos.unavailable_selected, repos.total_repositories)))
+	end
+	local top: { heiko.Piece } = { kit.row(title, "small", "center") }
+	if leave then table.insert(top, leave) end
+	local header: { heiko.Piece } = { kit.between(top, "normal", "center") }
 	local filter = children["native/setup-repository-filter"]
 	if filter then table.insert(header, filter) end
-	if repos.total_repositories > 0 or repos.state.kind == "ready" then
-		table.insert(header, kit.caption(string.format("%d of %d", repos.selected - repos.unavailable_selected, repos.total_repositories)))
-	end
 	local state = repos.state
 	if state.kind == "loading" then
-		table.insert(header, ui.text("Loading repositories from GitHub"))
+		table.insert(header, kit.caption("Loading repositories from GitHub"))
 	elseif state.kind == "failed" then
 		table.insert(header, ui.style(ui.text("Could not load repositories: " .. state.message), { tone = "bad" }))
 		table.insert(header, ui.button("Try again", kit.dispatch({ kind = "setup_repos_retry" }), "retry"))

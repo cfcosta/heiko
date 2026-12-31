@@ -117,7 +117,7 @@ local function render(view: View, window: heiko.Window, _nav: heiko.Navigation, 
 			elseif view.phase == "not_eligible" then "Use another ChatGPT account"
 			else "Continue with ChatGPT →"
 		table.insert(actions, kit.button(label, kit.dispatch({ kind = "chatgpt_sign_in", consent = false }),
-			"chatgpt-sign-in", if setup then "primary" else nil))
+			"chatgpt-sign-in", if setup and not view.can_enable_plan_use then "primary" else nil))
 	end
 	if view.can_cancel then
 		table.insert(actions, kit.button("Cancel", kit.dispatch({ kind = "chatgpt_cancel", attempt = view.attempt }),

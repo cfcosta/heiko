@@ -41,8 +41,6 @@ use crate::*;
 /// from the demo's host.
 pub type Screen = fn(&mut HeadlessWorkspace, &DemoHost);
 
-const MEMORY_STEP: &str = "import";
-
 fn nav(ws: &mut HeadlessWorkspace, route: Route) {
     let _ = ws.navigate(route);
 }
@@ -73,7 +71,9 @@ fn assistant_msg(model: impl Into<String>, body: &str) -> Message {
 /// Every named screen `--open` and `t.screen` support.
 pub static SCREENS: &[(&str, Screen)] = &[
     // Home & Issues
-    ("home", |ws, _| nav(ws, Route::Home)),
+    ("home", |ws, _| {
+        let _ = ws.select_owner(docbert());
+    }),
     // Phone top-level tabs & runs
     ("more", |ws, _| nav(ws, Route::More)),
     ("run", open_run),
@@ -117,21 +117,8 @@ pub static SCREENS: &[(&str, Screen)] = &[
             .param("note", "0"),
         );
     }),
-    ("memory-import-setup", |ws, _| {
-        setup_at(
-            ws,
-            SetupStep::Plugin(heiko_ui_state::setup::SetupPage {
-                plugin: heiko_luau_plugins::NAME,
-                step: MEMORY_STEP,
-                at: heiko_ui_plugin::points::SetupAt::Extension,
-            }),
-        );
-    }),
-    ("memory-import-banner", |ws, _| {
-        let owner: OwnerId = "agent-0199b283-f06a-722b-8c75-476700ee1001"
-            .parse()
-            .unwrap();
-        luau_page(ws, luau_names::MEMORY, "notes", owner.into())
+    ("memory-agent", |ws, _| {
+        luau_page(ws, luau_names::MEMORY, "notes", docbert().into())
     }),
     ("mcp", |ws, _| {
         nav(
@@ -228,6 +215,12 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("setup", open_welcome),
     ("github", |ws, host| {
         github_step(ws, host, github::State::of(github::SignIn::Waiting))
+    }),
+    // The same sign-in, on the way to add a repository.
+    ("repo-sign-in", |ws, host| {
+        github_sign_in(ws, host, github::State::of(github::SignIn::Waiting));
+        let _ = ws.start_setup(SetupStep::Repos);
+        nav(ws, Route::Setup(GITHUB_STEP));
     }),
     ("token", |ws, host| {
         github_step(
@@ -579,6 +572,8 @@ fn outputs_at(ws: &mut HeadlessWorkspace, fixture: &str) {
 }
 
 fn setup_at(ws: &mut HeadlessWorkspace, step: SetupStep) {
+    // Whatever was open before, this one is the first setup.
+    nav(ws, Route::board());
     ws.setup = setup(step);
     nav(ws, Route::Setup(step));
 }
@@ -769,60 +764,18 @@ impl AgentsAt {
     }
 }
 
-fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
-    use heiko_agents::{
-        Agent,
-        Overview,
-        Status,
-        Trigger,
-        TriggerKind,
-        event::{Batch, Event, Kind},
-    };
+fn docbert() -> OwnerId {
+    "agent-0199b283-f06a-722b-8c75-476700ee1001"
+        .parse()
+        .unwrap()
+}
 
-    let now = heiko_agents::shown::now();
-    let main = rid("agent-pr-triage");
-    let mut overview = Overview {
+/// The agents of the demo that wait for work.
+pub(crate) fn team() -> heiko_agents::Overview {
+    use heiko_agents::{Agent, Overview, Status};
+
+    Overview {
         agents: vec![
-            Agent {
-                id: "0199b283-f06a-722b-8c75-476700ee3488"
-                    .to_owned()
-                    .try_into()
-                    .unwrap(),
-                name: "pr-triage".into(),
-                purpose: "Triages incoming pull requests and summarizes diffs."
-                    .into(),
-                status: Status::Working,
-                triggers: vec![Trigger {
-                    name: "pulls".into(),
-                    kind: TriggerKind::Poll(
-                        heiko_ui_plugin::agents::PollStatus {
-                            action: heiko_agents::TimerAction::Wake,
-                            source: "mcp__github__list_pull_requests".into(),
-                            every: "5m".parse().unwrap(),
-                            next: Some(now + 60),
-                            error: None,
-                        },
-                    ),
-                    last: Some(now - 240),
-                }],
-                used_today: 42_000,
-                grant: heiko_agents::DailyGrant {
-                    since: 0,
-                    tokens: 0,
-                },
-                queued: 0,
-                last: None,
-                settings: heiko_agents::Settings {
-                    model: Some(heiko_agents::default_model()),
-                    ..heiko_agents::Settings::default()
-                },
-                chat: Some(main.0.to_string()),
-                secrets: Default::default(),
-                sandbox: None,
-                notices: Vec::new(),
-                scheduled: Vec::new(),
-                apps: Vec::new(),
-            },
             Agent {
                 id: "0199b283-f06a-722b-8c75-476700ee1001"
                     .to_owned()
@@ -886,7 +839,62 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             .map(str::to_owned)
             .collect(),
         ..Overview::default()
+    }
+}
+
+fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
+    use heiko_agents::{
+        Agent,
+        Status,
+        Trigger,
+        TriggerKind,
+        event::{Batch, Event, Kind},
     };
+
+    let now = heiko_agents::shown::now();
+    let main = rid("agent-pr-triage");
+    let mut overview = team();
+    overview.agents.insert(
+        0,
+        Agent {
+            id: "0199b283-f06a-722b-8c75-476700ee3488"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            name: "pr-triage".into(),
+            purpose: "Triages incoming pull requests and summarizes diffs."
+                .into(),
+            status: Status::Working,
+            triggers: vec![Trigger {
+                name: "pulls".into(),
+                kind: TriggerKind::Poll(heiko_ui_plugin::agents::PollStatus {
+                    action: heiko_agents::TimerAction::Wake,
+                    source: "mcp__github__list_pull_requests".into(),
+                    every: "5m".parse().unwrap(),
+                    next: Some(now + 60),
+                    error: None,
+                }),
+                last: Some(now - 240),
+            }],
+            used_today: 42_000,
+            grant: heiko_agents::DailyGrant {
+                since: 0,
+                tokens: 0,
+            },
+            queued: 0,
+            last: None,
+            settings: heiko_agents::Settings {
+                model: Some(heiko_agents::default_model()),
+                ..heiko_agents::Settings::default()
+            },
+            chat: Some(main.0.to_string()),
+            secrets: Default::default(),
+            sandbox: None,
+            notices: Vec::new(),
+            scheduled: Vec::new(),
+            apps: Vec::new(),
+        },
+    );
     let owner = overview.agents[0].id.scope();
     let owners = ws.synced.catalog.owners.as_mut().expect("demo catalog");
     let keeper = overview.agents[1].clone();

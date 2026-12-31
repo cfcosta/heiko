@@ -11,6 +11,8 @@ use crate::Seam;
 /// The host plugin's name, shared by the registry and both clients.
 pub const MANAGER: &str = "heiko-luau-plugins";
 pub const MANAGER_PAGE: &str = "luau-plugins";
+/// The param that names the page of a package on [`MANAGER_PAGE`].
+pub const PAGE_PARAM: &str = "page";
 
 /// What a plugin may reach. The host refuses anything else.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -360,10 +360,11 @@ impl Live {
             }
             _ => {}
         }
-        if self.input.as_ref().is_some_and(|input| {
-            input.ui_state.contains_key("setup")
-                || input.ui_state.contains_key("pair_flow")
-        }) {
+        if self
+            .input
+            .as_ref()
+            .is_some_and(|input| input.ui_state.is_alone())
+        {
             return;
         }
         if let Some(effect) = self.registry.resolve(&owner, handle).cloned() {

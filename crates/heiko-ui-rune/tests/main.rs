@@ -153,13 +153,18 @@ impl ShellStateMachine {
             ])
             .print_as_debug(),
         );
-        if self.expected_route != target {
+        // Only an agent has a home. Without one it is the board.
+        let lands = match &target {
+            Route::Home => Route::default_for(self.state.active_owner()),
+            target => target.clone(),
+        };
+        if self.expected_route != lands {
             self.expected_back_stack.push(self.expected_route.clone());
             if self.expected_back_stack.len() > MAX_BACK_STACK {
                 let excess = self.expected_back_stack.len() - MAX_BACK_STACK;
                 self.expected_back_stack.drain(0..excess);
             }
-            self.expected_route = target.clone();
+            self.expected_route = lands;
         }
         self.state.apply(ShellAction::Navigate(target));
         assert!(!self.state.overlay.is_phone_drawer());

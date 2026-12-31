@@ -33,14 +33,19 @@ pub(crate) fn draw_pair_flow(
         Route::Pair(step) => Some(*step),
         _ => None,
     })?;
-    Some(
+    let body = pairing_body(state, step, frame.layout, frame.theme);
+    // On a phone the actions stay in view below it. On a wide window the
+    // whole page scrolls.
+    Some(if frame.layout.is_phone() {
         col()
             .w_full()
             .h_full()
             .min_h(0.)
             .scroll(Default::default())
-            .child(pairing_body(state, step, frame.layout, frame.theme)),
-    )
+            .child(body)
+    } else {
+        col().w_full().child(body)
+    })
 }
 
 fn btn_size(layout: ShellLayout) -> BtnSize {
@@ -48,6 +53,15 @@ fn btn_size(layout: ShellLayout) -> BtnSize {
         BtnSize::Touch
     } else {
         BtnSize::Medium
+    }
+}
+
+/// A button fills a phone's width, and only its own on a wide window.
+fn as_wide_as_it_needs(button: El, layout: ShellLayout) -> El {
+    if layout.is_phone() {
+        button
+    } else {
+        button.self_start()
     }
 }
 
@@ -217,7 +231,7 @@ fn pairing_body(
                                 )
                             });
                         });
-                card = card.child(trust_btn);
+                card = card.child(as_wide_as_it_needs(trust_btn, layout));
             }
             Progress::Connecting { address } => {
                 card = card.child(
@@ -312,7 +326,7 @@ fn pairing_body(
                             }
                         });
                     });
-                card = card.child(connect);
+                card = card.child(as_wide_as_it_needs(connect, layout));
             }
         },
 
@@ -360,7 +374,9 @@ fn pairing_body(
                         ((), events)
                     });
                 });
-            card = card.child(summary).child(unpair_btn);
+            card = card
+                .child(summary)
+                .child(as_wide_as_it_needs(unpair_btn, layout));
         }
 
         PairStep::Unreachable => {
@@ -440,7 +456,9 @@ fn pairing_body(
                         ((), vec![WorkspaceEvent::Pair(PairRequest::Retry)])
                     });
                 });
-            card = card.child(guidance).child(retry_btn);
+            card = card
+                .child(guidance)
+                .child(as_wide_as_it_needs(retry_btn, layout));
         }
     }
 

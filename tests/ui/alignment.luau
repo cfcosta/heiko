@@ -48,12 +48,13 @@ end)
 
 t.screen("the setup and the pairing stay narrow in a wide window", function(app)
 	app:resize(1920, 900)
-	for _, screen in ipairs({ "repos", "ready", "pair", "welcome" }) do
+	for _, screen in ipairs({ "github", "model", "pair", "welcome" }) do
 		app:open(screen)
 		ui.assert_default_root(app)
 		for _, el in ipairs(app:elements()) do
-			if el.kind == "button" or el.kind == "text" then
-				local inside = el.x >= 1920 / 2 - 381 and el.x + el.w <= 1920 / 2 + 381
+			-- The brand stands at the top left, as it does over the sidebar.
+			if (el.kind == "button" or el.kind == "text") and el.text ~= "heiko" then
+				local inside = el.x >= 1920 / 2 - 321 and el.x + el.w <= 1920 / 2 + 321
 				t.equal(inside, true, screen .. ": " .. tostring(el.text) .. " stays in the column")
 			end
 		end

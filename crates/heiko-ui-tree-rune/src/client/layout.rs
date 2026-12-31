@@ -399,8 +399,15 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         {
             base = base.w_full();
         }
-        // A phone breaks a row that is too long for it.
-        let wraps = self.compact
+        // Words with one thing at the far end stay beside it: a long text
+        // breaks into lines of its own.
+        let words_first = matches!(children, [words, gap, end]
+            if is_words(words) && is_spacer(gap) && !grows(end));
+        // A phone breaks a row that is too long for it. So does a narrow
+        // column of a wide window when the row has only buttons, which
+        // cannot shrink.
+        let wraps = (self.compact || children.iter().all(is_control))
+            && !words_first
             && matches!(chrome, Chrome::Main | Chrome::MainAligned)
             && !matches!(
                 style.surface,
@@ -464,6 +471,8 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 && matches!(node, Node::Mount { .. });
             if rail_nav_index == Some(index) || flexible(node) || fills {
                 item = item.grow(1.0).w(0.0).min_w(0.0);
+            } else if words_first && index == 0 && self.compact {
+                item = item.shrink().min_w(0.0);
             }
             // On a line of its own it is no wider than the phone.
             if wraps && !is_spacer(node) {
@@ -693,6 +702,25 @@ fn on_the_line(el: El, surface: Surface, palette: &Palette) -> El {
             .radius(radius::BAR)
             .fill(to_rune_color(color)),
     )
+}
+
+/// A button, a badge or the space between them.
+fn is_control(node: &Node) -> bool {
+    match node {
+        Node::Row { children, .. } => children.iter().all(is_control),
+        node => is_spacer(node) || is_badge(node) || is_button_node(node),
+    }
+}
+
+/// Text, toned or not, that does not take the free space.
+fn is_words(node: &Node) -> bool {
+    match node {
+        Node::Text { .. } => true,
+        Node::Styled { style, content } => {
+            style.grow != Some(true) && is_words(content)
+        }
+        _ => false,
+    }
 }
 
 fn is_tab_strip(node: &Node) -> bool {

@@ -53,6 +53,7 @@ const ACTIVE_WORK_MAX_ROWS: usize = 64;
 pub(in crate::shell::luau_root) use heiko_ui_plugin::luau::catalog::{
     MANAGER,
     MANAGER_PAGE,
+    PAGE_PARAM,
 };
 
 /// Populates Nav, Lists & Discovery domain keys into `window.state`.
@@ -471,7 +472,14 @@ impl Menu<'_> {
                     Route::Issues { .. } | Route::Issue { .. }
                 ),
                 Route::Pair(_) => matches!(self.route, Route::Pair(_)),
-                _ => self.route == *route,
+                Route::Repositories => {
+                    self.route == Route::Repositories
+                        || self.state.with_workspace(|ws| ws.is_setup_import())
+                }
+                Route::Plugins => {
+                    self.route == Route::Plugins || is_plugin_entry(&self.route)
+                }
+                _ => self.route == *route || same_package(route, &self.route),
             },
         };
         if self.actions.insert(id.clone(), target).is_none() {
@@ -582,6 +590,36 @@ impl Menu<'_> {
             page
         })
     }
+}
+
+/// The package whose own page `route` shows.
+fn package_page(route: &Route) -> Option<&str> {
+    match route {
+        Route::Plugin {
+            plugin,
+            page,
+            params,
+        } if plugin == MANAGER
+            && page == MANAGER_PAGE
+            && params.contains_key(PAGE_PARAM) =>
+        {
+            params.get(ENTRY).map(String::as_str)
+        }
+        _ => None,
+    }
+}
+
+/// One memory is still Memory: a page deeper in a package keeps the row
+/// that leads to the package.
+fn same_package(row: &Route, shown: &Route) -> bool {
+    package_page(row).is_some_and(|name| package_page(shown) == Some(name))
+}
+
+/// The list of your plugins, or the settings of one of them.
+fn is_plugin_entry(route: &Route) -> bool {
+    matches!(route, Route::Plugin { plugin, page, .. }
+        if plugin == MANAGER && page == MANAGER_PAGE)
+        && package_page(route).is_none()
 }
 
 fn page_id(page: &Route) -> String {

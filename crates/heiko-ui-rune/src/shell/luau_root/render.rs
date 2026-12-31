@@ -11,7 +11,7 @@ use heiko_ui_client::{
     bridge::search as search_contract,
     plan::{NodeKey, VirtualList, VirtualViewport},
 };
-use heiko_ui_data::theme::{Palette, size};
+use heiko_ui_data::theme::{Palette, radius, size};
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::sp,
@@ -35,7 +35,49 @@ use crate::{
 };
 
 /// How wide a page of the setup or the pairing grows in a wide window.
-const SETUP_PAGE: f32 = 760.;
+const SETUP_PAGE: f32 = 640.;
+
+/// A page without a sidebar: the brand on the window's ground and the page
+/// on the same panel that holds every other one.
+fn alone(page: El, frame: &ContentFrame<'_>) -> El {
+    let theme = frame.theme;
+    let page = page.max_w(SETUP_PAGE).key("luau-setup-page");
+    if frame.layout.is_phone() {
+        return page.px(sp(3.)).pt(sp(6.)).pb(sp(2.));
+    }
+    let corners = [radius::LARGE; 4];
+    col()
+        .w_full()
+        .h_full()
+        .fill(theme.panel)
+        .px(sp(2.))
+        .pb(sp(2.))
+        .child(
+            row()
+                .w_full()
+                .h(size::TAB_STRIP)
+                .shrink_by(0.)
+                .center_y()
+                .px(sp(2.))
+                .child(crate::shell::sidebar_brand(
+                    frame.titlebar_inset,
+                    theme,
+                )),
+        )
+        .child(
+            col()
+                .w_full()
+                .h(0.)
+                .grow(1.)
+                .items_center()
+                .fill(theme.bg)
+                .pt(sp(10.))
+                .pb(sp(4.))
+                .corners(corners)
+                .clip_corners(corners)
+                .child(page),
+        )
+}
 
 impl Live {
     fn wrap_virtual_scroll(
@@ -261,24 +303,12 @@ impl Live {
                 rendered_overlays.push(panel);
             }
             let mut view = base.view.w_full().h_full();
-            if self.input.as_ref().is_some_and(|input| {
-                input.ui_state.contains_key("setup")
-                    || input.ui_state.contains_key("pair_flow")
-            }) {
-                // The inset is how far the window's own buttons reach
-                // along the top bar. Below them there is one bar's height.
-                let top = if frame.titlebar_inset > 0. {
-                    size::TOP_BAR
-                } else {
-                    sp(2.)
-                };
-                let page = view
-                    .pt(top)
-                    .px(sp(4.))
-                    .pb(sp(4.))
-                    .max_w(SETUP_PAGE)
-                    .key("luau-setup-page");
-                view = col().w_full().h_full().items_center().child(page);
+            if self
+                .input
+                .as_ref()
+                .is_some_and(|input| input.ui_state.is_alone())
+            {
+                view = alone(view, &frame);
             }
             let view = view.key("luau-window-root");
             let search = current

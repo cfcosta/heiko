@@ -268,18 +268,6 @@ impl Route {
         }
     }
 
-    /// Screens that take the whole window, without the sidebar or the
-    /// phone's bars: a task to finish before going back to the runs.
-    /// Setup and pairing do everywhere; a run's pull request does on a
-    /// `phone` only, as a desktop draws it beside the sidebar.
-    pub fn is_focused(&self, phone: bool) -> bool {
-        match self {
-            Self::Setup(_) | Self::Pair(_) => true,
-            Self::PullRequest(_) => phone,
-            _ => false,
-        }
-    }
-
     /// Top-level screens get the phone's bar of places: the board, active
     /// work, conversations and More.
     pub fn is_top_level(&self) -> bool {

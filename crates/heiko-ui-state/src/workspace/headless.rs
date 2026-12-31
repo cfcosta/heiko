@@ -941,6 +941,11 @@ impl HeadlessWorkspace {
     }
 
     pub fn navigate(&mut self, route: Route) -> Vec<WorkspaceEvent> {
+        // Only an agent has a home. Without one it is the board.
+        let route = match route {
+            Route::Home => Route::default_for(self.owner),
+            route => route,
+        };
         if route == self.route {
             return Vec::new();
         }
@@ -1790,6 +1795,19 @@ mod inbox_scope_tests {
         run.status = RunStatus::Running;
         run.items.push(Item::Text("Waiting for reply".into()));
         run
+    }
+
+    #[test]
+    fn home_without_an_agent_is_the_board() {
+        let mut ws = HeadlessWorkspace::new(replica(1));
+        ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
+        ws.navigate(Route::Models);
+        ws.navigate(Route::Home);
+        assert_eq!(ws.route(), &Route::board());
+        ws.select_owner(docbert());
+        ws.navigate(Route::Models);
+        ws.navigate(Route::Home);
+        assert_eq!(ws.route(), &Route::Home);
     }
 
     #[test]

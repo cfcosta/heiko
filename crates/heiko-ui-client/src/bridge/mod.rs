@@ -71,6 +71,15 @@ impl UiStateSnapshot {
         self.domains.contains_key(key)
     }
 
+    /// Whether the page has the window to itself. Pairing and the first
+    /// setup do: there is nothing yet for a sidebar to lead to.
+    pub fn is_alone(&self) -> bool {
+        self.contains_key("pair_flow")
+            || self
+                .domain("setup")
+                .is_some_and(|setup| setup["in_app"] != true)
+    }
+
     pub fn domain(&self, key: &str) -> Option<&serde_json::Value> {
         self.domains.get(key)
     }

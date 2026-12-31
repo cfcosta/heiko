@@ -15,7 +15,9 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 	local function unavailable(): heiko.Piece
 		return heiko.ui.text("This page is unavailable.")
 	end
-	if state.route ~= nil and state.route.route == "home" then
+	if state.setup then
+		return require("./setup").render(window, state.setup, navigation, children)
+	elseif state.route ~= nil and state.route.route == "home" then
 		if state.agent_team then
 			return require("./agent-home").render(
 				state.agent_team,
@@ -122,9 +124,9 @@ end
 function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body: heiko.Piece, children: heiko.RootChildren): heiko.Piece | heiko.WindowLayout
 	local state = window.state
 	if state.pair_flow then
-		return require("./pair-flow").render(state.pair_flow, navigation, children)
+		return require("./pair-flow").render(state.pair_flow, window, children)
 	end
-	if state.setup then
+	if state.setup and not state.setup.in_app then
 		return require("./setup").render(window, state.setup, navigation, children)
 	end
 	local overlays: { heiko.Overlay } = {}

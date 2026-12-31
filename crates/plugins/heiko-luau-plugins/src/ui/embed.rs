@@ -32,7 +32,7 @@ pub(super) const LUAU_APP: &str = "luau-app/";
 pub(super) const ANSWER: &str = "luau-answer";
 
 /// The page parameter naming which of a plugin's pages it shows.
-pub const PAGE_PARAM: &str = "page";
+pub use heiko_ui_plugin::luau::catalog::PAGE_PARAM;
 
 /// The page parameter naming the workspace a plugin's page shows, by its id.
 pub const OWNER_PARAM: &str = "owner";

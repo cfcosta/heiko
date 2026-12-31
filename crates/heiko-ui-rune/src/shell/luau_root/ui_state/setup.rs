@@ -114,7 +114,9 @@ fn capture_setup(
     let provider = active.filter(|view| view.disabled.is_none());
     let skip = match (&current, provider) {
         (SetupStep::Plugin(_), None) => Some("Continue"),
-        (SetupStep::Plugin(_), Some(view)) if !view.required => {
+        (SetupStep::Plugin(_), Some(view))
+            if !view.required && !setup_import =>
+        {
             Some("Skip for now")
         }
         _ => None,
@@ -122,7 +124,7 @@ fn capture_setup(
     Some(SetupState {
         current: step_ref(current),
         revision: state.setup_revision().to_string(),
-
+        in_app: setup_import,
         providers,
         cancel: (setup_import && current != SetupStep::Cloning)
             .then_some("Cancel"),

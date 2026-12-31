@@ -130,7 +130,10 @@ impl NavigationModel {
             tc.draw(gs::integers::<usize>().max_value(self.routes.len() - 1));
         let target = self.routes[idx].clone();
         self.ws.navigate(target.clone());
-        self.model_navigate(target);
+        self.model_navigate(match target {
+            Route::Home => Route::default_for(self.ws.owner),
+            target => target,
+        });
     }
 
     #[rule(weight = 2)]
@@ -241,6 +244,11 @@ impl NavigationModel {
 
     #[invariant(always_run)]
     fn navigation_and_seen_invariants_hold(&self, _tc: TestCase) {
+        assert!(
+            self.ws.route() != &Route::Home
+                || self.ws.owner != OwnerId::Personal,
+            "only an agent has a home"
+        );
         assert_eq!(self.ws.route(), &self.route);
         assert_eq!(
             self.ws.back_stack().cloned().collect::<Vec<_>>(),

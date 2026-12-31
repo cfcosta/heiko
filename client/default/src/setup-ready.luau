@@ -26,9 +26,9 @@ local function clone_row(repo: Clone): heiko.Piece
 	return kit.row(row, "normal")
 end
 
-local function render(ready: Ready, viewport: heiko.VirtualViewport?): heiko.Piece
-	local title = kit.heading("Repository setup")
-	local skip = ui.button("Back to repositories", kit.dispatch({kind = "setup_ready_skip"}), "skip")
+local function render(ready: Ready, viewport: heiko.VirtualViewport?, compact: boolean): heiko.Piece
+	local title = kit.heading("Cloning repositories")
+	local skip = kit.button("Back to repositories", kit.dispatch({kind = "setup_ready_skip"}), "skip", "ghost")
 	local area = kit.virtual_list({
 		key = KEY,
 		count = ready.count,
@@ -40,7 +40,10 @@ local function render(ready: Ready, viewport: heiko.VirtualViewport?): heiko.Pie
 		id = kit.row_id,
 		render_row = clone_row,
 	})
-	return ui.with_header(title, ui.with_footer(area, kit.action_row({ skip })))
+	if compact then
+		return ui.with_footer(area, kit.action_row({ skip }))
+	end
+	return ui.with_header(kit.between({ title, skip }, "normal", "center"), area)
 end
 
 return table.freeze({render = render})

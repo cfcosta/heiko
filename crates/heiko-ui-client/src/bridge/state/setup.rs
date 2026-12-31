@@ -28,6 +28,9 @@ pub struct SetupProviderChoice {
 pub struct SetupState {
     pub current: SetupStepRef,
     pub revision: String,
+    /// Adds a repository to a heiko that is already set up, so the page
+    /// stands beside the sidebar as any other does.
+    pub in_app: bool,
     pub providers: Vec<SetupProviderChoice>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cancel: Option<&'static str>,

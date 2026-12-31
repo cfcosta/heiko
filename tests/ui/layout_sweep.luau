@@ -54,6 +54,43 @@ t.screen("demo screens stay within viewport width on desktop, phone, and phone p
 	end
 end)
 
+-- A label squeezed to nothing stands as a column of its letters.
+local function assert_words_whole(app, screen)
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "text" and #(el.text or "") > 4 then
+			assert(el.w > 14, screen .. " breaks " .. el.text .. " into a column of letters")
+		end
+	end
+end
+
+t.screen("every screen has the sidebar until heiko is set up", function(app)
+	app:desktop()
+	local alone = 0
+	for _, screen in ipairs(app.screens()) do
+		app:open(screen)
+		assert_words_whole(app, screen)
+		local route = app:route()
+		local importing = screen == "repo-sign-in" or route == "Setup(Repos)" or route == "Setup(Cloning)"
+		local first = not importing and (string.find(route, "^Setup%(") or string.find(route, "^Pair%(")) ~= nil
+		local sidebar = ui.find_button(app, "Conversations") ~= nil
+		t.equal(sidebar, not first, screen .. " at " .. route)
+		t.equal(ui.has_text(app, "This page is unavailable."), false, screen .. " shows its page")
+		t.equal(ui.has_text(app, "This setup step is unavailable."), false, screen .. " shows its step")
+		if first then alone += 1 end
+	end
+	t.equal(alone > 0, true, "the demo shows the first setup")
+end)
+
+-- Pins the case the property below found: the actions of a question ran out
+-- of a narrow window.
+t.screen("the actions of a question break into lines in a narrow window", function(app)
+	for _, screen in ipairs({ "ask", "ask-note", "ask-review" }) do
+		app:resize(720, 600)
+		app:open(screen)
+		assert_screen(app)
+	end
+end)
+
 t.screen_property("demo screens stay within viewport width before and after resize", function(draw, app)
 	local screens = app.screens()
 	local screen = draw(g.sampled_from(screens))

@@ -495,7 +495,18 @@ impl<'a> PieceLowerer<'a> {
                     .map(|entry| {
                         let DetailRowWire { label, value } =
                             entry.unwrap_or_default();
-                        let val_node = self.lower(&value, next);
+                        let mut val_node = self.lower(&value, next);
+                        // A row is as wide as it can be. Beside its label it
+                        // takes what the label leaves.
+                        if matches!(val_node, PlanNode::Row { .. }) {
+                            val_node = PlanNode::Styled {
+                                style: Style {
+                                    grow: Some(true),
+                                    ..Default::default()
+                                },
+                                content: Box::new(val_node),
+                            };
+                        }
                         PlanNode::Styled {
                             style: Style {
                                 align: Some(Alignment::Center),

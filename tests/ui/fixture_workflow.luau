@@ -12,14 +12,14 @@ local families = {
 	Repositories = "repositories repository-open",
 	Active = "active",
 	Conversations = "conversations",
-	Plugin = "plugins-memory plugins-compaction memory memory-you memory-note memory-import-banner "
+	Plugin = "plugins-memory plugins-compaction memory memory-you memory-note memory-agent "
 		.. "skills mcp plugins-yours plugins-yours-entry agents agent-new outputs-page phones "
 		.. "app app-alone app-chat app-change",
 	Plugins = "plugins",
 	Models = "models",
 	Accounts = "accounts",
 	NewRun = "new new-run",
-	Setup = "memory-import-setup welcome setup github token model github-signed-in plan-signing-in model-signed-in plan-declined not-eligible ready repos",
+	Setup = "welcome setup github repo-sign-in token model github-signed-in plan-signing-in model-signed-in plan-declined not-eligible ready repos",
 	PullRequest = "pr ship-review ship-local pr-opened ship-draft ship-outdated ship-stale ship-ready ship-checks",
 	Issues = "issues issues-board issues-list issues-proposed",
 	Issue = "issue issue-pr issue-empty issue-edit",
@@ -53,8 +53,8 @@ local function setup(app, name)
 		app:assert_route("Setup(Repos)")
 		t.equal(selection(app), before)
 		t.equal(#app:take_events(), 0)
-	elseif name == "memory-import-setup" then
-		click(app, "Continue")
+	elseif name == "repo-sign-in" then
+		click(app, "Cancel")
 		app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	elseif name == "github" or name == "github-signed-in" or name == "token" then
 		click(app, "Skip for now")

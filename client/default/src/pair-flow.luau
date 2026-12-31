@@ -11,7 +11,7 @@ type View = {
 	can_cancel: boolean,
 }
 
-local function render(data: View, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+local function render(data: View, window: heiko.Window, children: heiko.RootChildren): heiko.Piece
 	local step = data.step
 
 	local heading: string
@@ -129,6 +129,18 @@ local function render(data: View, _nav: heiko.Navigation, children: heiko.RootCh
 	local header = kit.action_row(header_row_items)
 	local body = kit.stack(body_items, "normal")
 
+	if window.viewport.width >= 720 then
+		-- The actions stay with what they are about. Only a phone keeps
+		-- them at the bottom, where the thumb is.
+		local page: { heiko.Piece } = { header }
+		for _, piece in body_items do
+			table.insert(page, piece)
+		end
+		if #footer_actions > 0 then
+			table.insert(page, kit.action_row(footer_actions))
+		end
+		return ui.style(ui.stack(page), { max_width = 580, spacing = "large" })
+	end
 	if #footer_actions > 0 then
 		return ui.with_header(header, ui.with_footer(body, kit.action_row(footer_actions)))
 	end
