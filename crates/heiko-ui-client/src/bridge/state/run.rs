@@ -113,6 +113,9 @@ pub enum TranscriptPageItem {
     },
     User {
         text: String,
+        /// The names of the records that the message is about.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        about: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         slot: Option<String>,
     },

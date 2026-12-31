@@ -171,6 +171,10 @@ fn rebase_plan_node(
             rebase_plan_node(rail, binding_offset, mount_offset, child_idx);
             rebase_plan_node(content, binding_offset, mount_offset, child_idx);
         }
+        PlanNode::Press { press, content, .. } => {
+            rebase_plan_node(press, binding_offset, mount_offset, child_idx);
+            rebase_plan_node(content, binding_offset, mount_offset, child_idx);
+        }
         PlanNode::Button { key, binding, .. } => {
             if binding_offset > 0 {
                 binding.0 += binding_offset;

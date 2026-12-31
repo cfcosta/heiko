@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use heiko_agent::tool::RunId;
 use heiko_ai::responses::request::ReasoningEffort;
 use heiko_ui_client::bridge::state::run::ChangedLink;
-use heiko_ui_data::theme::ToolKind;
+use heiko_ui_data::theme::{IconSize, ToolKind};
 use heiko_ui_kit_rune::{
-    assets::{Icon, State},
+    assets::{Icon, State, icon},
     pieces::{self, BtnKind, BtnSize, ComposerLook, Hang, Phrase},
     theme::{
         Theme,
@@ -20,7 +20,10 @@ use heiko_ui_kit_rune::{
         text_style_weighted,
     },
 };
-use heiko_ui_plugin::{OwnerId, agents::apps::App};
+use heiko_ui_plugin::{
+    OwnerId,
+    agents::apps::{App, read_about},
+};
 use heiko_ui_state::view::{Item, ToolCard, ToolState};
 use rune::{El, TextEdit, col, edit_access, el, row, text, text_input};
 use serde_json::{Value, json};
@@ -319,6 +322,8 @@ pub(crate) struct TeamChatComposer {
     effort: ReasoningEffort,
     available_models: Vec<String>,
     agent_commands: Vec<(String, Option<String>)>,
+    /// The names of the records that the message is about.
+    about: Vec<String>,
 }
 
 impl TeamChatComposer {
@@ -335,6 +340,16 @@ impl TeamChatComposer {
             .get("first_request")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let about = team_view
+            .get("about")
+            .and_then(Value::as_array)
+            .map(|names| {
+                names
+                    .iter()
+                    .filter_map(|name| name.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
         state.with_workspace(|ws| {
             let overview = read_overview(ws)?;
             let agent = overview.owner(ws.owner)?;
@@ -360,6 +375,7 @@ impl TeamChatComposer {
                 token,
                 pending,
                 first_request,
+                about,
                 model,
                 effort: agent.settings.effort,
                 available_models,
@@ -431,6 +447,29 @@ impl TeamChatComposer {
                 }
                 submit_team_message(s, &submit_key, &submit_token);
             });
+
+        let input = if self.about.is_empty() {
+            input
+        } else {
+            let chips = self.about.iter().enumerate().map(|(at, name)| {
+                let payload = json!({
+                    "kind": "agent_drop_about", "token": self.token, "at": at,
+                });
+                pieces::record_chip(name, t)
+                    .key(format!("team-about-{at}"))
+                    .label(format!("Remove {name} from the message"))
+                    .child(icon(Icon::Close, IconSize::SMALL, t.dim))
+                    .on_press(move |state: &mut RuneShellState| {
+                        try_dispatch(state, &payload);
+                    })
+            });
+            col()
+                .w_full()
+                .min_w(0.0)
+                .gap(sp(2.0))
+                .child(row().w_full().flex_wrap().gap(sp(1.5)).children(chips))
+                .child(input)
+        };
 
         let model_display = crate::shell::luau_root::display_capped(
             &self.model,
@@ -689,7 +728,19 @@ fn render_run_item(
     match item {
         Item::Events(card) => Some(render_event_card(idx, card, is_phone, t)),
         Item::User(body) => {
-            Some(transcript_user_row().child(pieces::you_message("C", body, t)))
+            let (said, about) = read_about(body);
+            let chips = about.iter().enumerate().map(|(at, about)| {
+                let payload =
+                    json!({ "kind": "agent_show_about", "about": about });
+                pieces::record_chip(about.name(), t)
+                    .key(format!("about-{idx}-{at}"))
+                    .label(format!("Show {}", about.name()))
+                    .on_press(move |state: &mut RuneShellState| {
+                        try_dispatch(state, &payload);
+                    })
+            });
+            let message = pieces::you_message("C", said, chips.collect(), t);
+            Some(transcript_user_row().child(message))
         }
         Item::Heiko(body) => {
             include_heiko.then(|| render_assistant_body(body, is_phone, t))
@@ -1134,6 +1185,7 @@ mod tests {
             effort: ReasoningEffort::Medium,
             available_models: vec!["gpt-5.4-mini".into(), "gpt-5.4".into()],
             agent_commands: vec![("triage".into(), Some("<id>".into()))],
+            about: Vec::new(),
         }
     }
 

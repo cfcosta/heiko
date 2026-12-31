@@ -195,7 +195,8 @@ fn headless_feed_and_composer_fit_without_overflow() {
     fn view(width: &f32, _: &mut Cx<f32>) -> El {
         let t = Theme::heiko();
         let feed_el = col().w_full().min_w(0.).gap(sp(2.)).children([
-            message_box("Implement the Rune UI kit.", &t).key("msg-box"),
+            message_box("Implement the Rune UI kit.", Vec::new(), &t)
+                .key("msg-box"),
             feed_row(
                 feed_icon(tool_icon("grep", None), &t),
                 "grep",

@@ -11,7 +11,7 @@ use heiko_ui_client::bridge::state::run::{
     TranscriptPageRow,
     TranscriptPageState,
 };
-use heiko_ui_plugin::RunInfo;
+use heiko_ui_plugin::{RunInfo, agents::apps::read_about};
 use heiko_ui_state::{
     route::Route,
     run_display::RunDisplay,
@@ -286,10 +286,17 @@ fn project_item(
             }
         }
 
-        Item::User(body) => TranscriptPageItem::User {
-            slot: native.and_then(|n| n.user(state, run, id, idx, body)),
-            text: capped(body, MAX_TEXT_BYTES),
-        },
+        Item::User(body) => {
+            let (said, about) = read_about(body);
+            TranscriptPageItem::User {
+                slot: native.and_then(|n| n.user(state, run, id, idx, said)),
+                text: capped(said, MAX_TEXT_BYTES),
+                about: about
+                    .iter()
+                    .map(|about| capped(about.name(), MAX_LABEL_BYTES))
+                    .collect(),
+            }
+        }
         Item::Text(body) | Item::Heiko(body) => TranscriptPageItem::Assistant {
             slot: native.map(|n| n.assistant(id, idx, body)),
             text: capped(body, MAX_TEXT_BYTES),

@@ -9,6 +9,7 @@ use heiko_ui_client::binding::MountId;
 use heiko_ui_plugin::{
     OwnerId,
     PluginValue,
+    agents::apps::read_about,
     client_surface::{
         ChatLine,
         ClientActionHost,
@@ -219,7 +220,9 @@ impl ClientSurfaceHost for RuneShellState {
                 .filter_map(|item| {
                     let (line, text): (fn(String) -> ChatLine, &str) =
                         match item {
-                            Item::User(text) => (ChatLine::Person, text),
+                            Item::User(text) => {
+                                (ChatLine::Person, read_about(text).0)
+                            }
                             Item::Text(text) => (ChatLine::Assistant, text),
                             _ => return None,
                         };

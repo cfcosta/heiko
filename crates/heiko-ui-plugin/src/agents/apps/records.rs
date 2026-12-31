@@ -202,6 +202,15 @@ impl Page {
         out
     }
 
+    /// The records the page draws one by one, with their names. A page
+    /// that shows one record is not among them.
+    pub fn named_records(&self) -> impl Iterator<Item = (&Label, String)> {
+        self.drawn()
+            .into_iter()
+            .filter(|drawn| !drawn.whole_page)
+            .map(|drawn| (drawn.record, drawn.title))
+    }
+
     /// The records the page draws, in order.
     pub fn records(&self) -> impl Iterator<Item = &Label> {
         self.drawn().into_iter().map(|drawn| drawn.record)

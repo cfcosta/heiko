@@ -13,7 +13,7 @@ local ROW_HEIGHT = 56
 
 type Item = agent_panel.EventCard | transcript_tools.ToolRow
 	| { kind: "notice", label: string, detail: string?, error: boolean, retry: boolean }
-	| { kind: "user" | "assistant", text: string, slot: string? }
+	| { kind: "user" | "assistant", text: string, slot: string?, about: { string }? }
 	| { kind: "duplicate_tool", verb: string, subject: string, receipt: string, status: string }
 	| { kind: "turn_end", turn: number }
 	| { kind: "pictures", count: number }
@@ -41,12 +41,18 @@ local function render_row(
 		local fallback = if item.kind == "user" then "Message" else "Assistant"
 		local label = kit.non_empty(item.text) or fallback
 		if mounts and item.kind == "user" then
+			local said: { heiko.Piece } = { ui.prose(label) }
+			local about: { heiko.Piece } = {}
+			for _, name in item.about or {} do
+				table.insert(about, ui.badge(name))
+			end
+			if #about > 0 then table.insert(said, 1, kit.row(about, "small")) end
 			return ui.style({
 				piece = "row",
 				key = "transcript-user-" .. row.id,
 				children = {
 					ui.style(ui.badge("C"), { tone = "info" }),
-					ui.style(ui.stack({ ui.prose(label) }), { surface = "card", grow = true }),
+					ui.style(ui.stack(said), { surface = "card", grow = true }),
 				},
 			}, { spacing = "small", align = "start" })
 		end

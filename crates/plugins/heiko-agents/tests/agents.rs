@@ -298,6 +298,28 @@ fn a_message_from_an_app_reuses_the_agents_chat_and_never_wakes_a_peer() {
 }
 
 #[test]
+fn a_message_can_say_which_records_it_is_about() {
+    let f = Fixture::new();
+    let about: heiko_ui_plugin::agents::apps::About =
+        serde_json::from_value(json!({
+            "app": "customers", "page": "Customers", "record": "customer-2",
+            "title": "Orbit Freight",
+        }))
+        .unwrap();
+    let message = heiko_ui_plugin::agents::apps::write_about(
+        "Remind me on Saturday",
+        std::slice::from_ref(&about),
+    );
+    let say = json!({"act":"for","agent":f.id(),"operation":{"say":message}});
+    block_on_io(f.agents.act(serde_json::from_value(say).unwrap())).unwrap();
+    let sent = f.host.conversation.messages.lock().unwrap();
+    assert_eq!(
+        heiko_ui_plugin::agents::apps::read_about(&sent[0].2),
+        ("Remind me on Saturday", vec![about])
+    );
+}
+
+#[test]
 fn commands_wait_for_the_window_and_a_turn_that_is_going() {
     let f = Fixture::new();
     f.tick();

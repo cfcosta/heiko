@@ -178,6 +178,9 @@ local function map_piece(node: any, lift: (any) -> any): any
 		end
 	elseif kind == "styled" then
 		out.content = map_piece(out.content, lift)
+	elseif kind == "press" then
+		out.press = map_piece(out.press, lift)
+		out.content = map_piece(out.content, lift)
 	elseif kind == "row" or kind == "stack" or kind == "disclosure" or kind == "drawer" then
 		if type(out.children) == "table" then
 			local children = table.create(#out.children)
@@ -331,6 +334,11 @@ function heiko.ui.button(label: any, binding: any, key: string?): Piece
 		error("ui.button needs a native action binding or dispatch table", 2)
 	end
 	return { piece = "button", label = tostring(label), binding = binding, key = key }
+end
+
+-- Content that can be pressed as a whole, through `button`.
+function heiko.ui.press(content: any, button: any, selected: boolean?): Piece
+	return { piece = "press", press = button, selected = selected == true, content = content }
 end
 
 table.freeze(heiko.ui)

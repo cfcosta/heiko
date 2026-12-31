@@ -31,7 +31,7 @@ use crate::{
     NAME,
     Overview,
     Setting,
-    apps::{App, Page, Proposed, Step},
+    apps::{App, Page, Proposed, Step, write_about},
 };
 
 const TEAM: &str = "agent_team";
@@ -279,6 +279,11 @@ impl ClientSurface for TeamSurface {
                 "name": author.map_or("Former teammate", |a| a.name.as_str()),
             });
         }
+        let about = super::apps::pointed(host, agent.id);
+        if !about.is_empty() {
+            view["about"] =
+                about.iter().map(|record| json!(record.name())).collect();
+        }
         if let Some(recent) = recent {
             view["recent"] = json!(recent);
         }
@@ -302,6 +307,20 @@ impl ClientSurface for TeamSurface {
         if kind == "agent_open_tab" {
             if let Some(token) = payload["token"].as_str() {
                 open_tab(host, token);
+            }
+            return true;
+        }
+        if kind == "agent_drop_about" {
+            if let Some(agent) = verified_agent(host, payload)
+                && let Some(at) = payload["at"]
+                    .as_u64()
+                    .and_then(|at| usize::try_from(at).ok())
+            {
+                let mut about = super::apps::pointed(host, agent);
+                if at < about.len() {
+                    about.remove(at);
+                    super::apps::set_pointed(host, agent, &about);
+                }
             }
             return true;
         }
@@ -396,11 +415,18 @@ impl ClientSurface for TeamSurface {
         let mut drafts: Drafts = host.local_ui(NAME, TEAM);
         for (&agent, phase) in &mut drafts {
             let key = field(agent);
-            match phase.finish(event, || host.plugin_input_text(&key)) {
+            let current = || {
+                (
+                    host.plugin_input_text(&key),
+                    super::apps::pointed(host, agent),
+                )
+            };
+            match phase.finish(event, current) {
                 Reply::Unrelated => continue,
                 Reply::Keep => (),
                 Reply::Clear(_) => {
                     host.remove_plugin_input(&key);
+                    super::apps::set_pointed(host, agent, &[]);
                     drafts.remove(&agent);
                 }
             }
@@ -422,10 +448,17 @@ fn verified_agent(
 fn send_message(agent: AgentId, host: &mut dyn ClientActionHost) {
     let mut drafts: Drafts = host.local_ui(NAME, TEAM);
     let raw = host.plugin_input_text(&field(agent));
+    let about = super::apps::pointed(host, agent);
+    // The person's own words are required. Records alone ask for nothing.
     let act = ChatMessage::try_from(raw.as_str())
+        .and_then(|_| ChatMessage::try_from(write_about(raw.trim(), &about)))
         .map(|text| AgentAction::Say(text).for_agent(agent))
         .map_err(String::from);
-    let request = drafts.entry(agent).or_default().begin(NAME, act, &raw);
+    let request =
+        drafts
+            .entry(agent)
+            .or_default()
+            .begin(NAME, act, (&raw, &about));
     host.save_local_ui(NAME, TEAM, &drafts);
     if let Some((id, act)) = request {
         host.emit_plugin_act_with_request(NAME, json!(act), Some(id));

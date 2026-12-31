@@ -762,6 +762,63 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         Ok(button)
     }
 
+    /// The whole of `content` takes a press. The writing in another field
+    /// keeps the keyboard.
+    pub(super) fn render_press(
+        &self,
+        press: &Node,
+        selected: bool,
+        content: &Node,
+        content_el: El,
+        controls: &mut BTreeMap<String, Handle>,
+    ) -> Result<El, String> {
+        let Node::Button {
+            key,
+            label,
+            binding,
+        } = press
+        else {
+            return Err("content is pressed through a button".to_owned());
+        };
+        let palette = self.palette;
+        let (id, handle) = self.control(*binding, key, None, controls)?;
+        let on_press = Rc::clone(&self.on_press);
+        let mut area = col()
+            .key(id)
+            .role("button")
+            .label(label.clone())
+            .min_w(0.0)
+            .focusable(true)
+            .keyboard_focus_only()
+            .preserve_focus_on_press(true)
+            .press_on_return()
+            .checked(selected)
+            .cursor(Cursor::Pointer)
+            .radius(radius::BOX)
+            .on_press_tx::<S>(move |state, tx| on_press(state, handle, tx));
+        let framed = matches!(
+            content,
+            Node::Styled { style, .. }
+                if style.surface.is_some_and(|s| s != Surface::None)
+        );
+        if framed {
+            // The line of a selected frame goes around the frame's own.
+            area = area.w_full().px(size::LINE).py(size::LINE);
+        } else {
+            area = area
+                .mx(-sp(2.0))
+                .my(-sp(1.0))
+                .px(sp(2.0))
+                .py(sp(1.0))
+                .self_stretch()
+                .hover_fill(to_rune_color(palette.card));
+        }
+        if selected {
+            area = area.border(size::LINE, to_rune_color(palette.accent));
+        }
+        Ok(area.child(content_el))
+    }
+
     pub(super) fn control(
         &self,
         binding: BindingRef,

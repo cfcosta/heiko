@@ -49,6 +49,7 @@ use crate::{
     NAME,
     Overview,
     apps::{
+        About,
         App,
         Drawn,
         Edition,
@@ -63,6 +64,7 @@ use crate::{
         Step,
         Submit,
         View,
+        point_at,
     },
 };
 
@@ -153,6 +155,10 @@ enum Action {
     ToggleFile {
         path: String,
     },
+    /// Puts a record in the next message to the agent, or takes it out.
+    Point {
+        record: String,
+    },
     /// Leads to the step that proposed the change.
     ShowProposal,
     /// Leads from a record to the step that changed it.
@@ -204,22 +210,42 @@ fn show_change(payload: &Value, host: &mut dyn ClientActionHost) -> Option<()> {
     let place = payload["record"]
         .as_u64()
         .and_then(|at| change.records.get(usize::try_from(at).ok()?));
-    let title = place.map_or(&change.page, |place| &place.page);
+    let page = place.map_or(&change.page, |place| &place.page);
+    show_place(host, agent, app, page, place.map(|place| &place.record))
+}
+
+/// Opens the page of an app, and marks a record on it.
+fn show_place(
+    host: &mut dyn ClientActionHost,
+    agent: &Agent,
+    app: &App,
+    page: &Label,
+    record: Option<&Label>,
+) -> Option<()> {
     let pages = app.view.pages();
     let page = pages
         .iter()
-        .find(|page| page.title == *title)
+        .find(|shown| shown.title == *page)
         .or(pages.first());
     let key = shown_key(agent, app);
     let old: Shown = host.local_ui(NAME, &key);
     let shown = Shown {
-        record: place.map(|place| place.record.clone()),
+        record: record.cloned(),
         count: old.count + 1,
     };
     host.save_local_ui(NAME, &key, &shown);
     open_tab(host, agent, app, page?);
     host.show_thing();
     Some(())
+}
+
+/// A record in a message leads to its place in the app.
+fn show_about(payload: &Value, host: &mut dyn ClientActionHost) -> Option<()> {
+    let about = About::deserialize(&payload["about"]).ok()?;
+    let catalog = host.catalog_plugin_data(NAME)?;
+    let agent = catalog.get::<Overview>().owner(host.active_owner())?;
+    let app = agent.apps.iter().find(|app| app.target.app == about.app)?;
+    show_place(host, agent, app, &about.page, Some(&about.record))
 }
 
 fn desk_key(agent: &Agent, app: &App) -> String {
@@ -294,6 +320,37 @@ fn answer_desk(
     }
     host.save_local_ui(NAME, &key, &desk);
     true
+}
+
+fn pointed_key(agent: AgentId) -> String {
+    format!("about/{agent}")
+}
+
+/// The records the next message to `agent` is about.
+pub(super) fn pointed(
+    host: &(impl ClientSurfaceExt + ?Sized),
+    agent: AgentId,
+) -> Vec<About> {
+    host.local_ui(NAME, &pointed_key(agent))
+}
+
+pub(super) fn set_pointed(
+    host: &mut dyn ClientActionHost,
+    agent: AgentId,
+    records: &[About],
+) {
+    let key = pointed_key(agent);
+    if records.is_empty() {
+        host.local_ui_remove(NAME, &key);
+    } else {
+        host.save_local_ui(NAME, &key, &records);
+    }
+}
+
+fn point(host: &mut dyn ClientActionHost, agent: AgentId, about: About) {
+    let mut records = pointed(host, agent);
+    point_at(&mut records, about);
+    set_pointed(host, agent, &records);
 }
 
 /// The change on show in the app's tab, whose session takes the place of
@@ -755,6 +812,24 @@ impl<'a> Open<'a> {
         if !self.app.proposed.is_empty() {
             self.capture_change(host, &mut view, &mut slots);
         }
+        if self.desk.side(self.app) == Side::Now {
+            let names: BTreeMap<_, _> = self
+                .page
+                .named_records()
+                .map(|(record, title)| (record.as_str(), title))
+                .collect();
+            if !names.is_empty() {
+                view["records"] = json!(names);
+            }
+            let pointed: Vec<_> = pointed(host, self.agent.id)
+                .into_iter()
+                .filter(|about| about.app == self.app.target.app)
+                .map(|about| about.record)
+                .collect();
+            if !pointed.is_empty() {
+                view["pointed"] = json!(pointed);
+            }
+        }
         let marks: BTreeMap<_, _> = self
             .page
             .records()
@@ -986,6 +1061,10 @@ impl ClientSurface for AppSurface {
             show_change(payload, host);
             return true;
         }
+        if kind == "agent_show_about" {
+            show_about(payload, host);
+            return true;
+        }
         if kind != SURFACE && kind != EDIT {
             return false;
         }
@@ -1048,6 +1127,26 @@ impl ClientSurface for AppSurface {
                     });
                 if let Some(step) = step {
                     host.show_step(&step.run, &step.call);
+                }
+                return true;
+            }
+            Action::Point { record } => {
+                let named = open
+                    .page
+                    .named_records()
+                    .find(|(id, _)| id.as_str() == record);
+                if let Some((record, title)) = named {
+                    point(
+                        host,
+                        open.agent.id,
+                        About {
+                            app: open.app.target.app.clone(),
+                            page: open.page.title.clone(),
+                            record: record.clone(),
+                            title,
+                        },
+                    );
+                    host.show_session();
                 }
                 return true;
             }

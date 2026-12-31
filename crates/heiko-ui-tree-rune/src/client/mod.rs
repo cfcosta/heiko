@@ -162,7 +162,9 @@ impl<S: 'static, T: Clone + Eq + 'static> PluginView<'_, S, T> {
 
 fn collapse_rows_for_compact(node: &mut Node) {
     match node {
-        Node::Styled { content, .. } => collapse_rows_for_compact(content),
+        Node::Styled { content, .. } | Node::Press { content, .. } => {
+            collapse_rows_for_compact(content);
+        }
         Node::Row { key, children } => {
             for child in children.iter_mut() {
                 collapse_rows_for_compact(child);
@@ -444,6 +446,17 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 controls,
                 shortcuts,
             )?,
+            Node::Press {
+                press,
+                selected,
+                content,
+            } => {
+                let content_el =
+                    self.node(content, chrome, controls, input, shortcuts)?;
+                self.render_press(
+                    press, *selected, content, content_el, controls,
+                )?
+            }
             Node::Button {
                 key,
                 label,

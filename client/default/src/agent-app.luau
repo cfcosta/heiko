@@ -100,6 +100,10 @@ type View = {
 	-- The records an agent changed last, and the one a step led to.
 	marks: { [string]: string }?,
 	shown: { record: string, count: number }?,
+	-- The names of the records on the page, and those that the next message
+	-- to the agent is about.
+	records: { [string]: string }?,
+	pointed: { string }?,
 	can_restore: boolean,
 	choices: { [string]: string }?,
 	disclosures: { number }?,
@@ -115,6 +119,7 @@ type View = {
 type Request = { op: "select", page: number }
 	| { op: "press", button: number }
 	| { op: "show_step", record: string }
+	| { op: "point", record: string }
 	| { op: "export", download: number }
 	| { op: "pick_choice", id: string, value: string }
 	| { op: "toggle_disclosure", index: number }
@@ -335,6 +340,30 @@ local function render(
 		end
 	end
 
+	-- A page can draw one record in several places, and each control needs a
+	-- key of its own.
+	local placed: { [string]: number } = {}
+	local function key_for(kind: string, record: string): string
+		local key = kind .. "-" .. record
+		local at = (placed[key] or 0) + 1
+		placed[key] = at
+		return if at > 1 then key .. "-" .. at else key
+	end
+
+	-- A press on a record puts it in the next message to the agent.
+	local function pointable(record: string?, piece: heiko.Piece): heiko.Piece
+		local name = if record ~= nil and view.records ~= nil then view.records[record] else nil
+		if record == nil or name == nil then
+			return piece
+		end
+		if name == "" then name = record end
+		local pointed = view.pointed ~= nil and table.find(view.pointed, record) ~= nil
+		local label = if pointed then "Leave " .. name .. " out of the message" else "Ask " .. view.agent .. " about " .. name
+		return ui.press(piece, ui.button(
+			label, action(view, { op = "point" :: "point", record = record }), key_for("app-point", record)
+		), pointed)
+	end
+
 	local function mark_of(record: string?): string?
 		return if record ~= nil and view.marks ~= nil then view.marks[record] else nil
 	end
@@ -347,7 +376,7 @@ local function render(
 			return piece
 		end
 		local face = ui.style(
-			ui.button(kit.initial(view.agent), action(view, { op = "show_step", record = record }), "app-face-" .. record),
+			ui.button(kit.initial(view.agent), action(view, { op = "show_step" :: "show_step", record = record }), key_for("app-face", record)),
 			{ variant = "chip", accessible_name = view.agent .. " changed " .. name .. ". Show the step" }
 		)
 		return kit.row({ piece, face }, "small", "center")
@@ -624,9 +653,9 @@ local function render(
 				for _, child in item.children do
 					table.insert(body_parts, draw(child))
 				end
-				table.insert(entries, kit.card(body_parts, {
+				table.insert(entries, pointable(item.record, kit.card(body_parts, {
 					surface = "inset", spacing = "small", reveal = revealed(item.record),
-				}))
+				})))
 			end
 			if #entries == 0 then
 				return kit.caption("No events", "neutral")
@@ -685,6 +714,7 @@ local function render(
 				texts: { string },
 				wide: { string | heiko.Piece }?,
 				card: heiko.Piece?,
+				record: string?,
 				reveal: string?,
 			}
 			local visible: { RenderedRow } = {}
@@ -754,13 +784,14 @@ local function render(
 						table.insert(visible, {
 							original_index = row_idx,
 							texts = cell_texts,
-							card = kit.card(fields, { spacing = "normal", reveal = revealed(key) }),
+							card = pointable(key, kit.card(fields, { spacing = "normal", reveal = revealed(key) })),
 						})
 					else
 						table.insert(visible, {
 							original_index = row_idx,
 							texts = cell_texts,
 							wide = row,
+							record = key,
 							reveal = revealed(key),
 						})
 					end
@@ -840,30 +871,40 @@ local function render(
 				end
 				local rows: { { string | heiko.Piece } } = {}
 				local reveals: { [number]: string } = {}
+				local records: { [number]: string } = {}
 				for _, entry in visible do
 					if entry.wide then
 						table.insert(rows, entry.wide)
 						if entry.reveal then reveals[#rows] = entry.reveal end
+						if entry.record then records[#rows] = entry.record end
 					end
 				end
 				table_body = kit.table(head_cells, rows, {
 					row_spacing = "normal",
 					reveals = reveals,
+					around = function(row: number, line: heiko.Piece): heiko.Piece
+						return pointable(records[row], line)
+					end,
 					empty = if filter_query then "No matching rows" else "No rows",
 					empty_tone = "neutral",
 				})
 			else
 				local rows: { { string | heiko.Piece } } = {}
 				local reveals: { [number]: string } = {}
+				local records: { [number]: string } = {}
 				for _, entry in visible do
 					if entry.wide then
 						table.insert(rows, entry.wide)
 						if entry.reveal then reveals[#rows] = entry.reveal end
+						if entry.record then records[#rows] = entry.record end
 					end
 				end
 				table_body = kit.table(node.head, rows, {
 					row_spacing = "normal",
 					reveals = reveals,
+					around = function(row: number, line: heiko.Piece): heiko.Piece
+						return pointable(records[row], line)
+					end,
 					empty = if filter_query then "No matching rows" else nil,
 				})
 			end
@@ -959,7 +1000,7 @@ local function render(
 			table.insert(pieces, item)
 		end
 		if node.piece == "card" then
-			return kit.card(pieces, { spacing = "small", reveal = revealed(record) })
+			return pointable(record, kit.card(pieces, { spacing = "small", reveal = revealed(record) }))
 		elseif node.piece == "row" then
 			local first, last = node.children[1], node.children[#node.children]
 			if first and first.piece == "heading" and last.piece == "row"

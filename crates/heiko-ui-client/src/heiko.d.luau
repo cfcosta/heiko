@@ -350,6 +350,7 @@ export type HeikoUi = {
 	graph: (spec: GraphSpec) -> Piece,
 	virtual_list: (spec: VirtualListSpec, viewport: VirtualViewport?) -> Piece,
 	button: (label: any, binding: Action, key: string?) -> Piece,
+	press: (content: Piece, button: Piece, selected: boolean?) -> Piece,
 }
 
 export type ClientSdk = {

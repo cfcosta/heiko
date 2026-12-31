@@ -117,6 +117,15 @@ pub enum Node {
         label: String,
         binding: BindingRef,
     },
+    /// Content that can be pressed as a whole. Controls inside it still
+    /// take their own presses.
+    Press {
+        /// The button that gives the press its action and its name.
+        press: Box<Node>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        selected: bool,
+        content: Box<Node>,
+    },
     Input {
         key: NodeKey,
         label: String,
@@ -178,6 +187,7 @@ impl Node {
     pub fn key(&self) -> Option<&NodeKey> {
         match self {
             Self::Styled { content, .. } => content.key(),
+            Self::Press { press, .. } => press.key(),
             Self::Split { .. } | Self::Header { .. } | Self::Footer { .. } => {
                 None
             }
@@ -570,6 +580,21 @@ impl Budget {
                     ));
                 }
                 self.charge(label, &path)?;
+            }
+            Node::Press { press, content, .. } => {
+                if !matches!(**press, Node::Button { .. }) {
+                    return Err(error(
+                        &format!("{path}.press"),
+                        "content is pressed through a button",
+                    ));
+                }
+                self.check(press, depth + 1, &format!("{path}.press"), None)?;
+                self.check(
+                    content,
+                    depth + 1,
+                    &format!("{path}.content"),
+                    None,
+                )?;
             }
             Node::Input {
                 label,
@@ -1026,6 +1051,26 @@ mod tests {
         .unwrap_err();
         assert_eq!(too_large.path, "plan.children[199].text");
         assert!(too_large.message.contains("byte"));
+    }
+
+    #[test]
+    fn content_is_pressed_through_a_button_and_keeps_its_own_controls() {
+        let press = |press, content| {
+            stack(vec![Node::Press {
+                press: Box::new(press),
+                selected: false,
+                content: Box::new(content),
+            }])
+        };
+        let inside = stack(vec![button("open", 1)]);
+        let plan =
+            Plan::new(press(button("ask", 2), inside), Limits::default())
+                .unwrap();
+        assert_eq!(plan.root().key(), None);
+        let failure =
+            Plan::new(press(text("ask"), text("Orbit")), Limits::default())
+                .unwrap_err();
+        assert_eq!(failure.path, "plan.children[0].press");
     }
 
     #[test]

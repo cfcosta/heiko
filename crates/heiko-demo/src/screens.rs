@@ -18,7 +18,13 @@ use heiko_ai::message::{
     UserMessage,
 };
 use heiko_luau_plugins::names as luau_names;
-use heiko_ui_plugin::{OwnerId, PluginValue, Scope, UiEvent};
+use heiko_ui_plugin::{
+    OwnerId,
+    PluginValue,
+    Scope,
+    UiEvent,
+    agents::apps::{About, write_about},
+};
 use heiko_ui_state::{
     pairing::PairStep,
     route::{IssuesView, Route},
@@ -1056,6 +1062,12 @@ fn sales_chat(owner: OwnerId) -> heiko_ui_state::view::RunView {
          text(saved.changed)",
         "Orbit Freight",
     );
+    let orbit = About {
+        app: "customers".to_owned().try_into().expect("an app id"),
+        page: "Customers".to_owned().try_into().expect("a page title"),
+        record: "customer-2".to_owned().try_into().expect("a record key"),
+        title: "Orbit Freight".into(),
+    };
     let messages = [
         user_msg(
             "Met Rui Costa from Tern Studio at the fair. Around $12,900, \
@@ -1064,7 +1076,10 @@ fn sales_chat(owner: OwnerId) -> heiko_ui_state::view::RunView {
         new,
         added,
         says("Tern Studio is in Customers as a lead."),
-        user_msg("Orbit want to talk about the pilot. Remind me on Saturday."),
+        user_msg(write_about(
+            "They want to talk about the pilot. Remind me on Saturday.",
+            &[orbit],
+        )),
         set,
         moved,
         says(

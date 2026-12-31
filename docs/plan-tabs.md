@@ -60,10 +60,15 @@ change. No step keeps a shim for what it replaces.
 - The session that proposed it takes the place of the chat, and its step
   leads back to the change. The app's row in the sidebar gets an arrow.
 
-## 6. Point at a record
+## 6. Point at a record (built 2026-12-31)
 
-- A card or a row can be attached to a message. The agent gets the app,
-  the page and the record.
+- A press on a card, a table row or a timeline entry with a record puts
+  it in the next message to the app's agent, and a second press takes it
+  out. Buttons in it keep their own press. It has the accent line, and
+  its name stands in the message field.
+- The agent reads one `<about>` line for each record after the text: the
+  app, the page, the record and its name. The conversation shows the
+  names, and a press on one leads to the record.
 
 ## 7. The look
 

@@ -7,9 +7,11 @@ use std::{
     num::NonZeroU16,
 };
 
+mod about;
 mod proposed;
 mod records;
 mod sheet;
+pub use about::{About, point_at, read_about, write_about};
 pub use heiko_identity::AppId;
 use heiko_identity::RequestId;
 pub use proposed::{ChangedFile, Drawn, FileChange, Preview, Proposed, Review};

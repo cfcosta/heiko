@@ -526,21 +526,54 @@ pub fn ask_card(
     .child(answer_box)
 }
 
-/// A user's message box in the transcript.
-pub fn message_box(content: impl Into<String>, t: &Theme) -> El {
-    col()
+/// A user's message box in the transcript. `about` stands above the text.
+pub fn message_box(
+    content: impl Into<String>,
+    about: Vec<El>,
+    t: &Theme,
+) -> El {
+    let mut frame = col()
         .min_w(0.0)
+        .gap(sp(2.0))
         .px(sp(3.5))
         .py(sp(2.5))
         .fill(t.raised)
         .border(1.0, t.border_strong)
-        .radius(radius::LARGE)
+        .radius(radius::LARGE);
+    if !about.is_empty() {
+        frame = frame
+            .child(row().w_full().flex_wrap().gap(sp(1.5)).children(about));
+    }
+    frame.child(
+        text(content)
+            .font(text_style(Type::MESSAGE))
+            .color(t.text)
+            .wrap()
+            .selectable(true),
+    )
+}
+
+/// The name of a record of an app, in a message about it.
+pub fn record_chip(name: impl Into<String>, t: &Theme) -> El {
+    row()
+        .role("button")
+        .min_w(0.0)
+        .center_y()
+        .gap(sp(1.5))
+        .px(sp(2.0))
+        .py(sp(0.75))
+        .fill(t.card)
+        .border(size::LINE, t.border_strong)
+        .radius(radius::CONTROL)
+        .hover_fill(t.raised)
+        .cursor(Cursor::Pointer)
+        .focusable(true)
+        .press_on_return()
         .child(
-            text(content)
-                .font(text_style(Type::MESSAGE))
+            text(name)
+                .font(text_style(Type::LABEL))
                 .color(t.text)
-                .wrap()
-                .selectable(true),
+                .truncate(),
         )
 }
 
@@ -548,6 +581,7 @@ pub fn message_box(content: impl Into<String>, t: &Theme) -> El {
 pub fn you_message(
     letter: impl Into<String>,
     content: impl Into<String>,
+    about: Vec<El>,
     t: &Theme,
 ) -> El {
     row()
@@ -556,7 +590,7 @@ pub fn you_message(
         .items_start()
         .gap(sp(3.0))
         .child(avatar(letter, t).mt(size::AVATAR_DROP))
-        .child(message_box(content, t).grow(1.0))
+        .child(message_box(content, about, t).grow(1.0))
 }
 
 /// Added and removed line counts (`+3 −1`).

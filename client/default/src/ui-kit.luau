@@ -70,6 +70,8 @@ export type CardOptions = {
 export type TableOptions = {
 	-- By row number: the row the person was led to.
 	reveals: { [number]: string }?,
+	-- What stands around the row with this number.
+	around: ((row: number, line: heiko.Piece) -> heiko.Piece)?,
 	spacing: Spacing?,
 	row_spacing: Spacing?,
 	empty: string?,
@@ -645,9 +647,10 @@ local function table_view(
 					table.insert(rendered_cells, ui.style(ui.row({ cell :: heiko.Piece }), { grow = true }))
 				end
 			end
-			table.insert(lines, ui.style(ui.row(rendered_cells), {
+			local line = ui.style(ui.row(rendered_cells), {
 				spacing = cell_spacing, align = "center", reveal = reveals[index],
-			}))
+			})
+			table.insert(lines, if opts ~= nil and opts.around ~= nil then opts.around(index, line) else line)
 		end
 	end
 
