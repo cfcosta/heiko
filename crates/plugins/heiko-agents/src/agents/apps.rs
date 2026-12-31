@@ -1,14 +1,18 @@
 //! Agent-facing app operations. Only the owner can act on live data.
 
+use anyhow::ensure;
 use heiko_ui_plugin::agents::{
     Actor,
     AgentId,
-    apps::{App, Command, Step},
-    work::Answer,
+    apps::{App, Command, Review, Step},
+    work::{Answer, RequestKey},
 };
 use serde_json::{Value, json};
 
-use super::Agents;
+use super::{
+    Agents,
+    work::{Received, ReviewStage},
+};
 
 /// The first tick after startup or local midnight checks every owner.
 /// Keep only failed owners for the next attempt, never a copy of their apps.
@@ -102,14 +106,19 @@ impl Agents {
                 summary,
             } => {
                 let share = self.assignment(owner, &request).await?;
-                let proposal = registry.propose(&share, files, summary).await?;
+                let proposal =
+                    registry.propose(&share, files, summary, step).await?;
                 self.send_answer(actor, request, Answer::Proposal(proposal))
                     .await?;
                 return Ok(json!({"submitted":true}));
             }
             Command::Review { key } => {
-                let (share, proposal) = self.proposal(owner, &key).await?;
-                return registry.review(owner, &share, &proposal).await;
+                let Received {
+                    source, proposal, ..
+                } = self.proposal(owner, &key).await?;
+                let review = registry.review(owner, &source, &proposal).await?;
+                self.reviewed(owner, &key, ReviewStage::Read).await?;
+                return Ok(review);
             }
             Command::Test(request) => {
                 let ctx = self.full_app_context().await;
@@ -141,6 +150,44 @@ impl Agents {
             }
         };
         Ok(published(response))
+    }
+}
+
+impl Agents {
+    /// What the person asks about a change to an app of `owner`.
+    pub(super) async fn review_change(
+        &self,
+        owner: AgentId,
+        key: RequestKey,
+        review: Review,
+    ) -> anyhow::Result<Option<Value>> {
+        let registry = self.registry();
+        let Received {
+            source, proposal, ..
+        } = self.proposal(owner, &key).await?;
+        let ctx = self.full_app_context().await;
+        match review {
+            Review::Read => {
+                let preview = registry
+                    .preview_change(owner, &source, &proposal, ctx)
+                    .await?;
+                return Ok(Some(serde_json::to_value(preview)?));
+            }
+            Review::Publish { revision } => {
+                ensure!(
+                    revision == proposal.revision(),
+                    "Another version was on show. Open the change again."
+                );
+                let app = registry
+                    .publish_change(owner, &source, &proposal, ctx)
+                    .await?;
+                self.0.live_views.invalidate(owner, &app.target.app);
+            }
+            Review::Dismiss => {}
+        }
+        self.reviewed(owner, &key, ReviewStage::Decided).await?;
+        self.0.env.refresh();
+        Ok(None)
     }
 }
 

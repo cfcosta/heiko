@@ -7,10 +7,12 @@ use std::{
     num::NonZeroU16,
 };
 
+mod proposed;
 mod records;
 mod sheet;
 pub use heiko_identity::AppId;
 use heiko_identity::RequestId;
+pub use proposed::{ChangedFile, Drawn, FileChange, Preview, Proposed, Review};
 pub use records::{Change, MAX_CHANGES, Place, Seen, Step};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -802,6 +804,9 @@ pub struct App {
     /// The last presses, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<Change>,
+    /// Changes that wait for the person or the owner, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proposed: Vec<Proposed>,
 }
 
 impl App {

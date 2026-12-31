@@ -2869,6 +2869,169 @@ return installed.target
     );
 }
 
+/// `greet` has a notes app with a record of its own, and `atlas` proposed an
+/// export for it.
+fn a_proposed_export() -> (Fixture, heiko_luau_plugins::registry::Registry) {
+    let f = Fixture::with(QUIET);
+    let tracker = common::issue_tracker(f._home.path());
+    assert!(f.host.tracker.set(tracker.tracker()).is_ok());
+    f.create("atlas", "Build apps");
+    let start = r#"
+local draft = tools.workspace_read({app="notes"})
+draft.files = tools.app_guide({}).example.files
+local app = tools.app_publish(tools.workspace_save(draft).revision)
+local saved = tools.app_press({target=app.target, page=1, button=1, fields={note="Call Ana"}})
+tools.agent_handoff({to="atlas", key="export", brief={title="Export notes as CSV"}, app=saved.target})
+return {}
+"#;
+    let _: Value = script(&f, "greet", start);
+    f.tick();
+    f.clock.advance(30);
+    f.tick();
+    let propose = format!(
+        "local request = {{sender={}, key=\"export\"}}\n",
+        json!(f.id())
+    ) + r#"
+local files = tools.app_checkout({request=request}).files
+files["app.luau"] = files["app.luau"]:gsub("Notes", "Calls")
+files["tests/calls.luau"] = [==[
+local t = require("heiko").test
+t.case("the app has a view", function() t.equal(require("app").view ~= nil, true) end)
+]==]
+return tools.app_propose({request=request, files=files, summary="Notes are calls"})
+"#;
+    let sent: Value = script(&f, "atlas", &propose);
+    assert_eq!(sent["submitted"], true);
+    (f, tracker)
+}
+
+fn review(
+    f: &Fixture,
+    review: heiko_agents::apps::Review,
+) -> Result<Option<Value>, String> {
+    let act = AgentAction::ReviewChange {
+        key: "export".to_owned().try_into().unwrap(),
+        review,
+    };
+    block_on_io(f.agents.act(act.for_agent(f.id())))
+        .map_err(|error| format!("{error:#}"))
+}
+
+fn notes_app(f: &Fixture) -> heiko_agents::apps::App {
+    let overview = block_on_io(f.agents.overview());
+    overview.owner(f.id().scope()).unwrap().apps[0].clone()
+}
+
+#[test]
+fn a_person_reads_a_proposed_change_and_publishes_what_they_saw() {
+    use heiko_agents::apps::{Drawn, FileChange, Preview, Review};
+
+    let (f, _tracker) = a_proposed_export();
+    let app = notes_app(&f);
+    let [change] = app.proposed.as_slice() else {
+        panic!("one change waits, not {:?}", app.proposed);
+    };
+    assert_eq!(change.from, f.agents.identity("atlas").unwrap().id);
+    assert!(!change.outdated);
+
+    let reply = review(&f, Review::Read).unwrap().unwrap();
+    let preview: Preview = serde_json::from_value(reply).unwrap();
+    assert_eq!(preview.revision, change.revision);
+    let Drawn::View(view) = &preview.drawn else {
+        panic!("the change draws");
+    };
+    assert_eq!(view.title(), "Calls");
+    assert!(json!(view).to_string().contains("Call Ana"));
+    assert!(preview.tests.iter().all(|test| test.passed));
+    let files: Vec<_> = preview
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.kind))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("app.luau", FileChange::Modified),
+            ("tests/calls.luau", FileChange::Added),
+        ]
+    );
+    assert!(
+        preview.files[0].diff.contains("\n-") && preview.files[0].added > 0
+    );
+    // Reading changes nothing.
+    assert_eq!(json!(notes_app(&f)), json!(app));
+
+    let publish = |revision: &str| {
+        review(
+            &f,
+            Review::Publish {
+                revision: revision.into(),
+            },
+        )
+    };
+    assert!(publish("another").unwrap_err().contains("Another version"));
+    // Records written since the person looked are kept.
+    let more = r#"
+local app = tools.app_read({app="notes"}).app
+return tools.app_press({target=app.target, page=1, button=1, fields={note="Call Rui"}}).target
+"#;
+    let _: Value = script(&f, "greet", more);
+    publish(&change.revision).unwrap();
+    let live = notes_app(&f);
+    assert_eq!(live.view.title(), "Calls");
+    let drawn = json!(live.view).to_string();
+    assert!(drawn.contains("Call Ana") && drawn.contains("Call Rui"));
+    assert!(live.can_revert && live.proposed.is_empty());
+    let read: Value =
+        script(&f, "greet", "return tools.app_review({key=\"export\"})");
+    assert_eq!(read["published"], true);
+}
+
+#[test]
+fn a_change_to_an_older_program_waits_for_its_owner_and_cannot_be_published() {
+    use heiko_agents::apps::Review;
+
+    let edit = r#"
+local draft = tools.workspace_read({app="notes"})
+draft.files["app.luau"] = draft.files["app.luau"]:gsub("Notes", "Lines")
+return tools.app_publish(tools.workspace_save(draft).revision).target
+"#;
+    let (f, _tracker) = a_proposed_export();
+    let _: Value = script(&f, "greet", edit);
+    let app = notes_app(&f);
+    assert!(app.proposed[0].outdated);
+    let error = review(
+        &f,
+        Review::Publish {
+            revision: app.proposed[0].revision.clone(),
+        },
+    )
+    .unwrap_err();
+    assert!(error.contains("changed after this was proposed"), "{error}");
+    assert_eq!(notes_app(&f).view.title(), "Lines");
+    // The owner read it, so its next program answers it.
+    let _: Value =
+        script(&f, "greet", "return tools.app_review({key=\"export\"})");
+    assert!(notes_app(&f).proposed.is_empty());
+
+    // An owner that read the change and did nothing yet leaves it open.
+    let (f, _tracker) = a_proposed_export();
+    let _: Value =
+        script(&f, "greet", "return tools.app_review({key=\"export\"})");
+    assert_eq!(notes_app(&f).proposed.len(), 1);
+    let _: Value = script(&f, "greet", edit);
+    assert!(notes_app(&f).proposed.is_empty());
+
+    // A dismissed change never comes back.
+    let (mut f, _tracker) = a_proposed_export();
+    review(&f, Review::Dismiss).unwrap();
+    assert!(notes_app(&f).proposed.is_empty());
+    let _: Value =
+        script(&f, "greet", "return tools.app_review({key=\"export\"})");
+    f.agents = f.restarted();
+    assert!(notes_app(&f).proposed.is_empty());
+}
+
 #[test]
 fn codemode_can_publish_edit_and_restore_a_working_app_from_its_guide() {
     let f = Fixture::with(QUIET);

@@ -31,7 +31,7 @@ use crate::{
     NAME,
     Overview,
     Setting,
-    apps::{App, Page},
+    apps::{App, Page, Proposed, Step},
 };
 
 const TEAM: &str = "agent_team";
@@ -76,6 +76,17 @@ fn selected<'a>(
         _ => return None,
     }
     catalog.get::<Overview>().owner(owner)
+}
+
+/// While a change to an app shows, so does the session that proposed it.
+fn proposal_on_show<'a>(
+    host: &dyn ClientSurfaceHost,
+    agent: &'a Agent,
+) -> Option<(&'a Proposed, &'a Step)> {
+    let change = super::apps::change_on_show(host, agent)?;
+    let step = change.step.as_ref()?;
+    host.open_run_owner(&step.run)?;
+    Some((change, step))
 }
 
 pub(super) struct TeamSurface;
@@ -261,6 +272,13 @@ impl ClientSurface for TeamSurface {
                 view["show_handoffs"] = json!(true);
             }
         }
+        if let Some((change, step)) = proposal_on_show(host, agent) {
+            let author = catalog.get::<Overview>().owner(change.from.scope());
+            view["proposer"] = json!({
+                "run": step.run,
+                "name": author.map_or("Former teammate", |a| a.name.as_str()),
+            });
+        }
         if let Some(recent) = recent {
             view["recent"] = json!(recent);
         }
@@ -346,6 +364,16 @@ impl ClientSurface for TeamSurface {
                     NAME,
                     json!(AgentAction::Chat.for_agent(agent)),
                 )
+            },
+            "agent_open_proposer" => |_, host| {
+                let run = host.catalog_plugin_data(NAME).and_then(|catalog| {
+                    let agent = selected(host, &catalog)?;
+                    let (_, step) = proposal_on_show(host, agent)?;
+                    Some(step.run.clone())
+                });
+                if let Some(run) = run {
+                    host.navigate_run(run);
+                }
             },
             "agent_message" => send_message,
             _ => return false,

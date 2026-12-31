@@ -408,6 +408,22 @@ impl RichDemoBridge {
                     request,
                     setup_scope,
                 }) => {
+                    let answer = request.and_then(|request| {
+                        heiko_demo::app_change::reply(&plugin, &action).map(
+                            |reply| {
+                                heiko_demo::app_change::answer(
+                                    &plugin, request, reply,
+                                )
+                            },
+                        )
+                    });
+                    if let Some(updates) = answer {
+                        for update in &updates {
+                            state.apply_host_update(update, now_nanos);
+                        }
+                        changed = true;
+                        continue;
+                    }
                     let error = match self.host.act(&plugin, action) {
                         Ok(reply) => {
                             let error = reply

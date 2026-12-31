@@ -9,7 +9,7 @@ use heiko_ui_plugin::agents::{
     Handoff,
     Hop,
     MessageText,
-    apps::Target,
+    apps::{AppId, Proposed, Target},
     work::{Answer, Brief, IssueId, Request, RequestKey},
 };
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,7 @@ use sqlx::{SqliteConnection, types::Json};
 
 use super::{Agents, Notice, WorkStore};
 use crate::{
-    registry::{Proposal, SharedApp},
+    registry::{Proposal, SharedApp, Standing},
     state::Kept,
 };
 
@@ -38,7 +38,43 @@ enum Job {
     App {
         source: SharedApp,
         phase: Phase<Proposal>,
+        #[serde(default)]
+        review: ReviewStage,
     },
+}
+
+/// How far a proposal got after it arrived. The owner agent merges a
+/// change in its own workspace, so its next publication ends a proposal it
+/// has read. The person's decision ends one at once.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::agents) enum ReviewStage {
+    #[default]
+    Unread,
+    Read,
+    Decided,
+}
+
+impl ReviewStage {
+    /// Whether the change still waits for someone.
+    fn open(self, standing: &Standing) -> bool {
+        match self {
+            Self::Decided => false,
+            _ if standing.published => false,
+            Self::Read => !standing.outdated,
+            Self::Unread => true,
+        }
+    }
+}
+
+/// A proposal as its owner keeps it.
+pub(in crate::agents) struct Received {
+    pub(in crate::agents) source: SharedApp,
+    pub(in crate::agents) proposal: Proposal,
+    from: AgentId,
+    review: ReviewStage,
 }
 
 /// Only a filed issue has somewhere to put an answer. The job determines
@@ -57,19 +93,29 @@ enum Pending {
     Retrying { at: i64, error: String },
 }
 
-trait Report: PartialEq {
+trait Report {
     fn summary(&self) -> Answer;
+    /// Whether a retry sends what is already there.
+    fn repeats(&self, sent: &Self) -> bool;
 }
 
 impl Report for MessageText {
     fn summary(&self) -> Answer {
         Answer::Reply(self.clone())
     }
+
+    fn repeats(&self, sent: &Self) -> bool {
+        self == sent
+    }
 }
 
 impl Report for Proposal {
     fn summary(&self) -> Answer {
         Answer::Proposal(self.summary.clone())
+    }
+
+    fn repeats(&self, sent: &Self) -> bool {
+        self.same_change(sent)
     }
 }
 
@@ -80,7 +126,7 @@ impl<A: Report> Phase<A> {
         };
         if let Some(previous) = answer {
             ensure!(
-                *previous == incoming,
+                incoming.repeats(previous),
                 "This handoff already has a different answer"
             );
             return Ok(None);
@@ -106,6 +152,26 @@ impl Order {
         match &self.job {
             Job::Issue(_) => None,
             Job::App { source, .. } => Some(source),
+        }
+    }
+
+    fn received(self) -> Option<Received> {
+        match self.job {
+            Job::App {
+                source,
+                phase:
+                    Phase::Filed {
+                        answer: Some(proposal),
+                        ..
+                    },
+                review,
+            } => Some(Received {
+                source,
+                proposal,
+                from: self.recipient,
+                review,
+            }),
+            _ => None,
         }
     }
 
@@ -203,6 +269,25 @@ impl WorkStore {
             .collect())
     }
 
+    async fn received(
+        &self,
+        owner: AgentId,
+    ) -> Result<Vec<(RequestKey, Received)>> {
+        let rows: Vec<(String, Json<Order>)> = sqlx::query_as(
+            "SELECT key,body FROM handoff WHERE sender=? ORDER BY rowid",
+        )
+        .bind(owner.to_string())
+        .fetch_all(&self.db)
+        .await?;
+        rows.into_iter()
+            .filter_map(|(key, Json(order))| Some((key, order.received()?)))
+            .map(|(key, received)| {
+                let key = key.try_into().map_err(anyhow::Error::msg)?;
+                Ok((key, received))
+            })
+            .collect()
+    }
+
     /// The caller owns a snapshot across the tracker call. A duplicate or
     /// late completion must not overwrite the original filing or an answer.
     async fn filed(
@@ -281,6 +366,7 @@ impl Agents {
         }
         let job = match target.clone() {
             Some(target) => Job::App {
+                review: ReviewStage::default(),
                 source: self.registry().share_app(actor.id, target).await?,
                 phase: Phase::Pending(Pending::Queued),
             },
@@ -348,6 +434,7 @@ impl Agents {
             Job::App {
                 source,
                 phase: Phase::Filed { .. },
+                ..
             } => Ok(source),
             _ => bail!("No app shared with you for that request"),
         }
@@ -408,7 +495,7 @@ impl Agents {
         &self,
         owner: AgentId,
         key: &RequestKey,
-    ) -> Result<(SharedApp, Proposal)> {
+    ) -> Result<Received> {
         let order = self
             .0
             .work
@@ -418,17 +505,72 @@ impl Agents {
             })
             .await?
             .context("No such handoff")?;
-        match order.job {
-            Job::App {
-                source,
-                phase:
-                    Phase::Filed {
-                        answer: Some(change),
-                        ..
-                    },
-            } => Ok((source, change)),
-            _ => bail!("No proposal for that handoff"),
+        order.received().context("No proposal for that handoff")
+    }
+
+    /// Records that someone read or decided on a proposal. A decision is
+    /// final.
+    pub(in crate::agents) async fn reviewed(
+        &self,
+        owner: AgentId,
+        key: &RequestKey,
+        next: ReviewStage,
+    ) -> Result<()> {
+        let request = Request {
+            sender: owner,
+            key: key.clone(),
+        };
+        let mut tx = self.0.work.write().await?;
+        let mut order =
+            load(&mut tx, &request).await?.context("No such handoff")?;
+        let Job::App { review, .. } = &mut order.job else {
+            bail!("No proposal for that handoff")
+        };
+        if *review == next || *review == ReviewStage::Decided {
+            return Ok(());
         }
+        *review = next;
+        sqlx::query("UPDATE handoff SET body=? WHERE sender=? AND key=?")
+            .bind(Json(&order))
+            .bind(owner.to_string())
+            .bind(key.as_str())
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The changes to an owner's apps that still wait, by app.
+    pub(in crate::agents) async fn waiting_changes(
+        &self,
+        owner: AgentId,
+    ) -> Result<Vec<(AppId, Proposed)>> {
+        let mut waiting = Vec::new();
+        for (key, received) in self.0.work.received(owner).await? {
+            let Received {
+                source,
+                proposal,
+                from,
+                review,
+            } = received;
+            let standing =
+                self.registry().standing(owner, &source, &proposal).await?;
+            let Some(standing) = standing.filter(|s| review.open(s)) else {
+                continue;
+            };
+            waiting.push((
+                source.target.app,
+                Proposed {
+                    key,
+                    from,
+                    revision: proposal.revision(),
+                    summary: proposal.summary,
+                    step: proposal.step,
+                    outdated: standing.outdated,
+                },
+            ));
+        }
+        Ok(waiting)
     }
 
     pub(in crate::agents) async fn dispatch_work(

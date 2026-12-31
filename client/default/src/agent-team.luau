@@ -30,6 +30,8 @@ type View = {
     first_request: boolean?,
     can_suggest: boolean?,
     apps: { App }?,
+    -- The session of the change to an app on show.
+    proposer: { run: string, name: string }?,
 }
 
 local CHAT = 324
@@ -224,7 +226,13 @@ local function wrap(
             else kit.stack(kit.chunk_rows(tools, 2), "small")
         return ui.with_header(bar, content)
     end
-    local header = kit.heading(if shown then view.name else "Chat with " .. view.name)
+    local proposer = view.proposer
+    local header = kit.heading(
+        if proposer then proposer.name elseif shown then view.name else "Chat with " .. view.name
+    )
+    if proposer then
+        tools = { kit.button("Open session", { kind = "agent_open_proposer", token = view.token }, "team-open-proposer", "ghost") }
+    end
     if #tools > 0 and shown == "session" then
         header = kit.between({ header, kit.row(tools, "small") }, "small", "center")
     elseif #tools > 0 then
@@ -246,7 +254,7 @@ local function wrap(
         )
     else
         local lines: { heiko.Piece } = {}
-        local recent = view.recent
+        local recent = if proposer then nil else view.recent
         if recent and #recent.messages > 0 then
             for _, line in recent.messages do
                 local person = line.from == "person"
@@ -257,7 +265,7 @@ local function wrap(
                 table.insert(lines, if person then kit.card(message, "small") else kit.stack(message, "small"))
             end
         else
-            table.insert(lines, kit.body(view.purpose))
+            table.insert(lines, kit.body(if proposer then "This session is closed." else view.purpose))
         end
         if recent and recent.running then
             table.insert(lines, kit.caption(view.name .. " is working…", "info"))
@@ -271,6 +279,7 @@ local function wrap(
             { spacing = "large", stick_bottom = true, max_width = measure }
         )
     end
+    if proposer then return beside(ui.with_header(header, body)) end
     local message = composer(view, children)
     if measure then message = ui.style(ui.stack({ message }), { max_width = measure }) end
     local panel = ui.with_footer(ui.with_header(header, body), message)

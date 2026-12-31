@@ -4,6 +4,8 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local team = require("./agent-team")
 local kit = require("./ui-kit")
+local app_change = require("./app-change")
+local tabs = require("./tabs")
 
 type Tone = kit.Tone
 type ButtonKind = "primary" | "plain" | "ghost"
@@ -103,6 +105,7 @@ type View = {
 	disclosures: { number }?,
 	table_sorts: { [string]: TableSort }?,
 	table_filters: { [string]: string }?,
+	change: app_change.Change?,
 	draft_limit: number?,
 	draft: { count: number, review: { index: number, page: string, labels: { string } }? }?,
 } & ({ confirm: true, pending: nil, error: nil }
@@ -117,6 +120,7 @@ type Request = { op: "select", page: number }
 	| { op: "toggle_disclosure", index: number }
 	| { op: "sort_table", table: number, column: number }
 	| { op: "review_draft" | "close_draft" | "discard_draft" | "ask_to_restore" | "restore" | "cancel" }
+	| app_change.Request
 
 local function action(view: View, request: Request): heiko.Action
 	return { kind = "agent_app", token = view.token, action = request }
@@ -279,6 +283,8 @@ local function render(
 			kit.button("Close", action(view, { op = "close_draft" }), "app-draft-close", "secondary"),
 		}, "small"), kit.stack(fields, "small"))
 	end
+	local change = view.change
+	local side = if change then change.side else "now"
 	local locked = view.pending == true or view.confirm == true
 	local ordinal, downloads, table_ordinal, disclosure_ordinal, drawer_ordinal = 0, 0, 0, 0, 0
 
@@ -353,7 +359,16 @@ local function render(
 		return record .. "-" .. tostring(shown.count)
 	end
 
+	local draw_piece: (node: Piece, link: ("fills" | "fits")?) -> heiko.Piece
+
+	-- What a new version changes on the page has a line around it.
 	local function draw(node: Piece, link: ("fills" | "fits")?): heiko.Piece
+		local piece = draw_piece(node, link)
+		if not (node :: { changed: boolean? }).changed then return piece end
+		return ui.style(ui.stack({ piece }), { surface = "outline" })
+	end
+
+	function draw_piece(node: Piece, link: ("fills" | "fits")?): heiko.Piece
 		if node.piece == "heading" then
 			return kit.heading(node.text)
 		elseif node.piece == "text" then
@@ -976,19 +991,38 @@ local function render(
 			error = view.error,
 		}))
 	end
-	if #view.pages > 1 then
-		local tabs: { heiko.Piece } = {}
+	local function change_action(request: app_change.Request): heiko.Action
+		return action(view, request)
+	end
+	local page_tabs: { heiko.Piece } = {}
+	if #view.pages > 1 and (side == "now" or side == "new") then
+		local links: { heiko.Piece } = {}
 		for index, label in view.pages do
 			local select = action(view, { op = "select", page = index })
-			table.insert(tabs, ui.style(ui.button(label, select, "app-page-" .. index), {
+			table.insert(links, ui.style(ui.button(label, select, "app-page-" .. index), {
 				variant = "tab",
 				selected = view.selected == index,
 				disabled = locked,
 			}))
 		end
-		for _, row in kit.chunk_rows(tabs, if compact then 3 else 6, "small") do
-			table.insert(heading, row)
+		page_tabs = kit.chunk_rows(links, if compact then 3 else 6, "small")
+	end
+	if change then
+		local controls = app_change.controls(change, change_action, compact)
+		if compact or #page_tabs > 1 then
+			table.insert(heading, controls)
+			table.move(page_tabs, 1, #page_tabs, #heading + 1, heading)
+		else
+			table.insert(heading, kit.between({ page_tabs[1] or kit.caption(""), controls }, "normal", "center"))
 		end
+		local about = app_change.about(change, change_action, view.agent, view.title)
+		if about then table.insert(heading, about) end
+		local shown = app_change.body(change, change_action, compact, tabs.size(window) == "thing", children)
+		if shown then
+			return ui.with_header(kit.stack(heading, "normal"), shown)
+		end
+	else
+		table.move(page_tabs, 1, #page_tabs, #heading + 1, heading)
 	end
 
 	local contents = { draw(view.body) }

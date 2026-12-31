@@ -124,7 +124,7 @@ local function changes(change: Change, review: Review?, compact: boolean, childr
 end
 
 local function test_row(test: Test, passed: boolean): heiko.Piece
-	local line = kit.between({
+	local line = kit.row({
 		ui.style(ui.text(test.name), { text = "body", mark = if passed then "done" else "failed", grow = true }),
 		kit.caption((string.gsub(test.time or "", "(%d)(m?s)$", "%1 %2"))),
 	}, "small", "center")

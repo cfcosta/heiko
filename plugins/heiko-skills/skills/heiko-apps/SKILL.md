@@ -100,7 +100,7 @@ return tools.agent_handoff({
 
 As the assignee, read the local issue. Pass the event’s `request` to `tools.app_checkout({request = request})`. Edit the returned `files` in memory. Include a test using invented data. Submit one proposal using `tools.app_propose({request = request, files = files, summary = "Export one note per row"})`. It runs against fresh data. The owner gets a proposal event. An identical retry is safe.
 
-As the owner, inspect `tools.app_review({key = "export-notes"})`. Check the code, criteria and tests. When `outdated` is true, the published program changed after the handoff. Even a current proposal can miss unpublished edits. Compare `review.files` with the latest workspace and merge approved edits into the draft. Save, test against current records and publish as above.
+As the owner, inspect `tools.app_review({key = "export-notes"})`. The person sees the same proposal in the app’s tab and can publish or dismiss it. When `published` is true, it is already live and there is nothing left to merge. Check the code, criteria and tests. When `outdated` is true, the published program changed after the handoff. Even a current proposal can miss unpublished edits. Compare `review.files` with the latest workspace and merge approved edits into the draft. Save, test against current records and publish as above.
 
 ## Worked examples
 

@@ -50,7 +50,7 @@ export type Style = {
 	badge: string?,
 	variant: ("primary" | "secondary" | "ghost" | "danger" | "chip" | "tab" | "segment" | "pill" | "check")?,
 	justify: ("start" | "between" | "end")?,
-	surface: ("none" | "card" | "panel" | "inset" | "segmented" | "drop_zone" | "table_head")?,
+	surface: ("none" | "card" | "panel" | "inset" | "segmented" | "drop_zone" | "outline" | "table_head")?,
 	grow: boolean?,
 	max_width: number?,
 	meter: string?,

@@ -157,6 +157,10 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("app-chat", |ws, host| {
         agents(ws, host, AgentsAt::App(TabSize::Session))
     }),
+    // The app with a change that another agent proposed.
+    ("app-change", |ws, host| {
+        agents(ws, host, AgentsAt::AppChange)
+    }),
     // Background commands & Ask & PR
     ("background-commands", |ws, _| open_background_commands(ws)),
     ("ask", |ws, _| ask_at(ws, "ask")),
@@ -745,6 +749,18 @@ enum AgentsAt {
     New,
     Home,
     App(TabSize),
+    AppChange,
+}
+
+impl AgentsAt {
+    /// How much of the app's tab shows.
+    fn app(&self) -> Option<TabSize> {
+        match self {
+            Self::App(size) => Some(*size),
+            Self::AppChange => Some(TabSize::Both),
+            _ => None,
+        }
+    }
 }
 
 fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
@@ -868,7 +884,8 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
     let owner = overview.agents[0].id.scope();
     let owners = ws.synced.catalog.owners.as_mut().expect("demo catalog");
     let keeper = overview.agents[1].clone();
-    if matches!(at, AgentsAt::App(_)) {
+    let mut author = None;
+    if at.app().is_some() {
         let id: heiko_ui_plugin::agents::AgentId =
             "0199b283-f06a-722b-8c75-476700ee1003"
                 .to_owned()
@@ -883,17 +900,39 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             purpose: "Keeps track of customers and who to call next.".into(),
             chat: Some(SALES_CHAT.into()),
             apps: vec![customers_app()],
-            ..keeper
+            ..keeper.clone()
         });
     }
     let sales = overview.agents.last().expect("demo agents").id.scope();
+    if matches!(at, AgentsAt::AppChange) {
+        let id: heiko_ui_plugin::agents::AgentId =
+            "0199b283-f06a-722b-8c75-476700ee1004"
+                .to_owned()
+                .try_into()
+                .unwrap();
+        owners
+            .agents
+            .insert(id, heiko_ui_state::catalog::OwnerInfo::new("frontend"));
+        let app = &mut overview.agents.last_mut().expect("sales").apps[0];
+        app.proposed.push(proposed_change(id));
+        overview.agents.push(Agent {
+            id,
+            name: "frontend".into(),
+            purpose: "Builds and improves the apps of the team.".into(),
+            ..keeper
+        });
+        author = Some(id.scope());
+    }
     owners.agents.insert(
         overview.agents[0].id,
         heiko_ui_state::catalog::OwnerInfo::new("pr-triage"),
     );
     pin_plugin_data(ws, host, heiko_agents::NAME, PluginValue::typed(overview));
-    if matches!(at, AgentsAt::App(_)) {
+    if at.app().is_some() {
         let _ = ws.apply(&HostUpdate::Run(Box::new(sales_chat(sales))), 0);
+    }
+    if let Some(author) = author {
+        let _ = ws.apply(&HostUpdate::Run(Box::new(change_chat(author))), 0);
     }
 
     let batch = Batch::from(Event {
@@ -943,7 +982,7 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
         AgentsAt::Conversation => Route::Run(main),
         AgentsAt::New => agent_page(heiko_agents::ui::NEW),
         AgentsAt::Home => Route::Home,
-        AgentsAt::App(_) => {
+        AgentsAt::App(_) | AgentsAt::AppChange => {
             nav(ws, Route::Run(main));
             ws.settle_tab(false, 1);
             Route::Plugin {
@@ -959,8 +998,8 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
         }
     };
     nav(ws, route);
-    ws.settle_tab(matches!(at, AgentsAt::App(_)), 2);
-    if let AgentsAt::App(size) = at
+    ws.settle_tab(at.app().is_some(), 2);
+    if let Some(size) = at.app()
         && let Some(app) = Thing::of(ws.route())
     {
         ws.resize_tab(&app, size, 3);
@@ -969,37 +1008,39 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
 
 const SALES_CHAT: &str = "0199b283-f06a-722b-8c75-476700ee3001";
 
+/// A script that ran, and what it wrote.
+fn press(id: &str, code: &str, title: &str) -> [Message; 2] {
+    let call = AssistantBlock::ToolCall(ToolCall {
+        id: id.into(),
+        name: heiko_codemode::description::NAME.into(),
+        arguments: [("code".to_owned(), json!(code))].into_iter().collect(),
+        arguments_error: None,
+    });
+    let result = Message::ToolResult(ToolResultMessage {
+        tool_call_id: id.into(),
+        tool_name: heiko_codemode::description::NAME.into(),
+        content: vec![InputBlock::Text(TextContent {
+            text: format!("Script completed\nOutput:\n{title}"),
+            text_signature: None,
+        })],
+        details: None,
+        meter: None,
+        is_error: false,
+        timestamp: 0,
+    });
+    let Message::Assistant(mut reply) =
+        assistant_msg(heiko_agents::default_model(), "")
+    else {
+        unreachable!("an assistant's message")
+    };
+    reply.content = vec![call];
+    reply.stop_reason = AiStop::ToolUse;
+    [Message::Assistant(reply), result]
+}
+
 /// What a person asked of `sales`, and the scripts that pressed the app's
 /// buttons for it. `customers_app` remembers the same steps.
 fn sales_chat(owner: OwnerId) -> heiko_ui_state::view::RunView {
-    let press = |id: &str, code: &str, title: &str| {
-        let call = AssistantBlock::ToolCall(ToolCall {
-            id: id.into(),
-            name: heiko_codemode::description::NAME.into(),
-            arguments: [("code".to_owned(), json!(code))].into_iter().collect(),
-            arguments_error: None,
-        });
-        let result = Message::ToolResult(ToolResultMessage {
-            tool_call_id: id.into(),
-            tool_name: heiko_codemode::description::NAME.into(),
-            content: vec![InputBlock::Text(TextContent {
-                text: format!("Script completed\nOutput:\n{title}"),
-                text_signature: None,
-            })],
-            details: None,
-            meter: None,
-            is_error: false,
-            timestamp: 0,
-        });
-        let Message::Assistant(mut reply) =
-            assistant_msg(heiko_agents::default_model(), "")
-        else {
-            unreachable!("an assistant's message")
-        };
-        reply.content = vec![call];
-        reply.stop_reason = AiStop::ToolUse;
-        [Message::Assistant(reply), result]
-    };
     let says = |text| assistant_msg(heiko_agents::default_model(), text);
     let [new, added] = press(
         "call_add",
@@ -1043,12 +1084,63 @@ fn sales_chat(owner: OwnerId) -> heiko_ui_state::view::RunView {
     chat
 }
 
+fn proposed_change(
+    from: heiko_ui_plugin::agents::AgentId,
+) -> heiko_ui_plugin::agents::apps::Proposed {
+    use crate::app_change::{CALL, KEY, REVISION, SESSION, SUMMARY};
+    serde_json::from_value(json!({
+        "key": KEY, "from": from, "summary": SUMMARY, "revision": REVISION,
+        "step": {"run": SESSION, "call": CALL}, "outdated": false,
+    }))
+    .expect("the demo's change is a change")
+}
+
+/// The session of `frontend` that proposed the change.
+fn change_chat(owner: OwnerId) -> heiko_ui_state::view::RunView {
+    let says = |text| assistant_msg(heiko_agents::default_model(), text);
+    let [read, files] = press(
+        "call_checkout",
+        "local shared = tools.app_checkout({request=request})\n\
+         text(shared.files['customers.luau'])",
+        "4 files",
+    );
+    let [send, sent] = press(
+        "call_propose",
+        "text(tools.app_propose({request=request, files=files, \
+         summary=summary}).submitted)",
+        "true",
+    );
+    let messages = [
+        user_msg(
+            "sales asks: show in Customers how much open value each stage \
+             has.",
+        ),
+        read,
+        files,
+        says(
+            "The page has a bar for the won share, which the Won metric \
+             already says. A chart of the open stages fits there.",
+        ),
+        send,
+        sent,
+        says("Proposed to sales. All 10 tests pass."),
+    ];
+    let mut chat = heiko_ui_state::view::RunView::from_messages(
+        rid(crate::app_change::SESSION),
+        "Open value by stage",
+        "coder",
+        heiko_agents::default_model(),
+        &messages,
+    );
+    chat.owner = owner;
+    chat.status = RunStatus::Finished(StopReason::Stop);
+    chat
+}
+
 /// The Customers example that ships with the heiko-apps skill, as its
 /// `app.view` draws it with a few records.
 fn customers_app() -> heiko_ui_plugin::agents::apps::App {
-    let view: Value =
-        serde_json::from_str(include_str!("../fixtures/customers-app.json"))
-            .expect("the app's view is JSON");
+    let view = crate::app_change::customers_view();
     serde_json::from_value(json!({
         "target": {
             "app": "customers",

@@ -650,7 +650,7 @@ impl HeadlessWorkspace {
             .map(ComposerTarget::Reply)
     }
 
-    fn run(&self, id: &RunId) -> Option<&RunView> {
+    pub fn run(&self, id: &RunId) -> Option<&RunView> {
         self.synced.runs.iter().find(|run| &run.id == id)
     }
 

@@ -194,6 +194,11 @@ pub enum AgentAction {
     SubmitApp(apps::Submit),
     ExportApp(apps::Export),
     RevertApp(apps::Target),
+    /// What the person asks about a change a teammate proposed.
+    ReviewChange {
+        key: heiko_ui_plugin::agents::work::RequestKey,
+        review: apps::Review,
+    },
     AllowMore(Allowance),
     Delivery(DeliveryControl),
     /// A text answer cannot grant repository access.

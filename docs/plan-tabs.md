@@ -46,12 +46,19 @@ change. No step keeps a shim for what it replaces.
 - `heiko --demo --snap` takes `--script` and `--at`, for a picture after
   a click.
 
-## 5. A change to an app
+## 5. A change to an app (built 2026-12-31)
 
-- The host gives clients an open proposal: its view on a copy of the
-  current records, its files against the published ones, and its tests.
-- Views Now, New, Code and Tests. Publish by hand, bound to the
-  revision on show. Undo.
+- A proposal stays open until a person or its agent decides. The app
+  carries it: who proposed it, in which step, and whether the app changed
+  since.
+- The app's tab has Now, New, Code and Tests. The host draws New on a
+  copy of the current records. Its buttons do nothing. A thin line goes
+  around each piece that the page does not have now.
+- Publish installs the revision on show. The host refuses it when the
+  app changed after the handoff, and the person can ask the agent to
+  bring it up to date. Restoring the previous version keeps the records.
+- The session that proposed it takes the place of the chat, and its step
+  leads back to the change. The app's row in the sidebar gets an arrow.
 
 ## 6. Point at a record
 

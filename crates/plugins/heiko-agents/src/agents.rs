@@ -766,15 +766,27 @@ impl Agents {
                     .is_some_and(|chat| conversations.running(chat))
             });
             let allowance = kept.allowance(since, settings.daily_cap);
-            let (apps, apps_error) = match self.0.registry.apps(name).await {
+            let (mut apps, apps_error) = match self.0.registry.apps(name).await
+            {
                 Ok(apps) => (apps, None),
                 Err(error) => {
                     (Vec::new(), Some(format!("Cannot load apps: {error}")))
                 }
             };
-            let work_error = match self.0.work.handoffs(name).await {
-                Ok(orders) => {
+            let work = async {
+                let orders = self.0.work.handoffs(name).await?;
+                anyhow::Ok((orders, self.waiting_changes(name).await?))
+            };
+            let work_error = match work.await {
+                Ok((orders, waiting)) => {
                     handoffs.extend(orders);
+                    for (id, change) in waiting {
+                        let mut apps = apps.iter_mut();
+                        if let Some(app) = apps.find(|app| app.target.app == id)
+                        {
+                            app.proposed.push(change);
+                        }
+                    }
                     None
                 }
                 Err(error) => Some(format!("Cannot load handoffs: {error:#}")),
@@ -987,6 +999,9 @@ impl Agents {
                     .await?;
                 self.0.live_views.invalidate(agent, &app_id);
                 return Ok(None);
+            }
+            AgentAction::ReviewChange { key, review } => {
+                return self.review_change(agent, key, review).await;
             }
             AgentAction::AllowMore(expected) => {
                 self.0

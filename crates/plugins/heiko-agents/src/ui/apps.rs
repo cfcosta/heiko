@@ -1,6 +1,7 @@
 //! The app renderer is ordinary client Luau. Only this surface can read
 //! native edits, bind them to the selected owner, or emit an operation.
 
+mod change;
 mod session;
 
 use std::{
@@ -14,6 +15,7 @@ use heiko_ui_plugin::{
     Link,
     NavEntry,
     PluginValue,
+    agents::work::RequestKey,
     client_surface::{
         ActionResult,
         ClientActionHost,
@@ -23,6 +25,9 @@ use heiko_ui_plugin::{
         ClientSurfaceOutput,
         InputKind,
         InputSlot,
+        MAX_DIFF_BYTES,
+        MountedNativeSlot,
+        NativeSlot,
         OperationId,
         SurfaceRoute,
         canonical_digest as digest,
@@ -32,12 +37,33 @@ use heiko_ui_plugin::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use self::session::{Draft, Effect, Event, Release, Session, State};
+use self::{
+    change::{Desk, Side},
+    session::{Draft, Effect, Event, Release, Session, State},
+};
 use crate::{
     Agent,
+    AgentAction,
+    AgentId,
+    ChatMessage,
     NAME,
     Overview,
-    apps::{App, Edition, Export, Field, FieldText, Label, Page, Step, Submit},
+    apps::{
+        App,
+        Drawn,
+        Edition,
+        Export,
+        Field,
+        FieldText,
+        Label,
+        Page,
+        Preview,
+        Proposed,
+        Review,
+        Step,
+        Submit,
+        View,
+    },
 };
 
 pub(super) const PAGE: &str = "app";
@@ -76,7 +102,12 @@ pub(super) fn entries(agent: &Agent) -> Vec<NavEntry> {
         .apps
         .iter()
         .map(|app| {
-            NavEntry::new(app.view.title(), Icon::Panel, link(agent, app))
+            let entry =
+                NavEntry::new(app.view.title(), Icon::Panel, link(agent, app));
+            match app.proposed.len() {
+                0 => entry,
+                waiting => entry.detail(waiting.to_string()),
+            }
         })
         .collect()
 }
@@ -110,6 +141,20 @@ enum Action {
     AskToRestore,
     Restore,
     Cancel,
+    /// Shows the app, or one side of a change to it.
+    ShowChange {
+        side: Side,
+        key: Option<RequestKey>,
+    },
+    PublishChange,
+    DismissChange,
+    /// Asks the owner to bring the change up to date with the app.
+    UpdateChange,
+    ToggleFile {
+        path: String,
+    },
+    /// Leads to the step that proposed the change.
+    ShowProposal,
     /// Leads from a record to the step that changed it.
     ShowStep {
         record: String,
@@ -135,6 +180,18 @@ fn show_change(payload: &Value, host: &mut dyn ClientActionHost) -> Option<()> {
         call: payload["call"].as_str()?.to_owned(),
     };
     let catalog = host.catalog_plugin_data(NAME)?;
+    let proposed = catalog.get::<Overview>().agents.iter().find_map(|agent| {
+        let mut all = agent.apps.iter().flat_map(|app| {
+            app.proposed.iter().map(move |change| (app, change))
+        });
+        let (app, change) =
+            all.find(|(_, change)| change.step.as_ref() == Some(&step))?;
+        Some((agent, app, change))
+    });
+    if let Some((agent, app, change)) = proposed {
+        open_change(host, agent, app, change);
+        return Some(());
+    }
     let agent = catalog.get::<Overview>().owner(host.active_owner())?;
     let (app, change) = agent.apps.iter().find_map(|app| {
         let change = app
@@ -163,6 +220,95 @@ fn show_change(payload: &Value, host: &mut dyn ClientActionHost) -> Option<()> {
     open_tab(host, agent, app, page?);
     host.show_thing();
     Some(())
+}
+
+fn desk_key(agent: &Agent, app: &App) -> String {
+    digest(("change", agent.id, &app.target.app))
+}
+
+/// Opens a change in the tab of its app.
+pub(super) fn open_change(
+    host: &mut dyn ClientActionHost,
+    agent: &Agent,
+    app: &App,
+    change: &Proposed,
+) {
+    show_side(host, agent, app, change, Side::New);
+    host.navigate_plugin(NAME, PAGE, link(agent, app).params);
+    host.show_thing();
+}
+
+fn show_side(
+    host: &mut dyn ClientActionHost,
+    agent: &Agent,
+    app: &App,
+    change: &Proposed,
+    side: Side,
+) {
+    let mut desk: Desk = host.local_ui(NAME, &desk_key(agent, app));
+    let ask = desk.show(side, change, app.target.version);
+    send_review(host, agent, app, &desk, change, ask);
+}
+
+/// Saves the desk, and sends what it asks with a way back from the reply.
+fn send_review(
+    host: &mut dyn ClientActionHost,
+    agent: &Agent,
+    app: &App,
+    desk: &Desk,
+    change: &Proposed,
+    ask: Option<(OperationId, Review)>,
+) {
+    let key = desk_key(agent, app);
+    host.save_local_ui(NAME, &key, desk);
+    let Some((request, review)) = ask else {
+        return;
+    };
+    host.save_local_ui(NAME, &receipt(request), &key);
+    let act = AgentAction::ReviewChange {
+        key: change.key.clone(),
+        review,
+    };
+    let act = json!(act.for_agent(agent.id));
+    host.emit_plugin_act_with_request(NAME, act, Some(request));
+}
+
+fn receipt(request: OperationId) -> String {
+    format!("change/{request}")
+}
+
+/// Hands a reply to the desk that asked for it.
+fn answer_desk(
+    host: &mut dyn ClientActionHost,
+    request: OperationId,
+    answer: impl FnOnce(&mut Desk),
+) -> bool {
+    let receipt = receipt(request);
+    let Some(key) = host.local_ui_str(NAME, &receipt) else {
+        return false;
+    };
+    let mut desk: Desk = host.local_ui(NAME, &key);
+    answer(&mut desk);
+    if desk.request() != Some(request) {
+        host.local_ui_remove(NAME, &receipt);
+    }
+    host.save_local_ui(NAME, &key, &desk);
+    true
+}
+
+/// The change on show in the app's tab, whose session takes the place of
+/// the owner's chat.
+pub(super) fn change_on_show<'a>(
+    host: &dyn ClientSurfaceHost,
+    agent: &'a Agent,
+) -> Option<&'a Proposed> {
+    let SurfaceRoute::Plugin { params, .. } = host.route() else {
+        return None;
+    };
+    let id = params.get("app")?;
+    let app = agent.apps.iter().find(|a| a.target.app.as_str() == id)?;
+    let desk: Desk = host.local_ui(NAME, &desk_key(agent, app));
+    desk.change(app).filter(|_| desk.side(app) != Side::Now)
 }
 
 // Two full sets of the app's twelve pages, including record-specific forms.
@@ -203,6 +349,11 @@ impl EditedField {
 struct Open<'a> {
     agent: &'a Agent,
     app: &'a App,
+    /// The app's own, or the one of the change on show.
+    view: &'a View,
+    desk: &'a Desk,
+    /// Whether `view` is the new version.
+    preview: bool,
     key: String,
     session: Session,
     page: &'a Page,
@@ -213,6 +364,7 @@ impl<'a> Open<'a> {
     fn read(
         host: &dyn ClientSurfaceHost,
         catalog: &'a PluginValue,
+        desk: &'a mut Desk,
     ) -> Option<Self> {
         let SurfaceRoute::Plugin {
             plugin,
@@ -232,9 +384,33 @@ impl<'a> Open<'a> {
         let agent = catalog.get::<Overview>().owner(owner)?;
         let id = params.get("app")?;
         let app = agent.apps.iter().find(|a| a.target.app.as_str() == id)?;
-        let key = window_key(agent, app);
+        *desk = host.local_ui(NAME, &desk_key(agent, app));
+        let desk = &*desk;
+        // The new version draws from its own copy, with fields and tables
+        // of its own. None of its buttons work.
+        let drawn = desk
+            .change(app)
+            .filter(|_| desk.side(app) == Side::New)
+            .and_then(|change| match &desk.copy(change)?.drawn {
+                Drawn::View(view) => Some((change, view)),
+                Drawn::Failed(_) => None,
+            });
+        let (key, view) = drawn.map_or_else(
+            || (window_key(agent, app), &app.view),
+            |(change, view)| {
+                (
+                    digest((
+                        "preview",
+                        agent.id,
+                        &app.target.app,
+                        &change.revision,
+                    )),
+                    view,
+                )
+            },
+        );
         let session: Session = host.local_ui(NAME, &key);
-        let pages = app.view.pages();
+        let pages = view.pages();
         let title: Option<Label> = host.local_ui(NAME, &tab_key(agent, app));
         let selected = pages
             .iter()
@@ -243,6 +419,9 @@ impl<'a> Open<'a> {
         Some(Self {
             agent,
             app,
+            view,
+            desk,
+            preview: drawn.is_some(),
             key,
             session,
             page: &pages[selected],
@@ -331,6 +510,9 @@ impl<'a> Open<'a> {
     }
 
     fn remember(&self, host: &mut dyn ClientActionHost) {
+        if self.preview {
+            return;
+        }
         let record = self.form_id();
         let mut forms = self.drafts(host, &record);
         if forms.len() >= MAX_DRAFTS {
@@ -361,6 +543,9 @@ impl<'a> Open<'a> {
         &self,
         host: &dyn ClientSurfaceHost,
     ) -> (Vec<EditedForm>, Option<usize>, bool) {
+        if self.preview {
+            return (Vec::new(), None, false);
+        }
         let current = self.form_id();
         let mut forms = self.drafts(host, &current);
         let full =
@@ -373,6 +558,111 @@ impl<'a> Open<'a> {
             .local_ui_str(NAME, &format!("review/{}", self.key))
             .and_then(|id| forms.iter().position(|form| digest(form) == id));
         (forms, selected, full)
+    }
+
+    /// What the page draws. A new version says which of its pieces the app
+    /// does not have now.
+    fn body(&self) -> Value {
+        let mut body = json!(self.page.body);
+        if self.preview {
+            let now = self.app.view.pages();
+            let now = now.iter().find(|page| page.title == self.page.title);
+            change::mark_new(&mut body, now.map(|page| json!(page.body)));
+        }
+        body
+    }
+
+    /// The four sides of the change, and what the one on show needs.
+    fn capture_change(
+        &self,
+        host: &dyn ClientSurfaceHost,
+        view: &mut Value,
+        slots: &mut Vec<MountedNativeSlot>,
+    ) {
+        let desk = self.desk;
+        let Some(change) = desk.change(self.app) else {
+            return;
+        };
+        let name = |id: AgentId| {
+            let catalog = host.catalog_plugin_data(NAME);
+            let agents = catalog.as_ref().map(|c| c.get::<Overview>());
+            agents
+                .and_then(|all| all.owner(id.scope()))
+                .map_or("Former teammate".to_owned(), |a| a.name.clone())
+        };
+        let copy = desk.copy(change);
+        let mut shown = json!({
+            "side": desk.side(self.app), "key": change.key,
+            "from": name(change.from), "summary": change.summary,
+            "outdated": change.outdated, "reading": desk.reading(),
+            "deciding": desk.deciding(), "has_step": change.step.is_some(),
+            "shown": self.preview,
+            "ready": copy.is_some_and(|copy| {
+                matches!(copy.drawn, Drawn::View(_)) && !change.outdated
+            }),
+        });
+        if let [_, _, ..] = self.app.proposed.as_slice() {
+            shown["others"] = self
+                .app
+                .proposed
+                .iter()
+                .map(|c| json!({"key": c.key, "from": name(c.from)}))
+                .collect();
+        }
+        if desk.tried() {
+            shown["tried"] = json!(true);
+        }
+        if let Some(error) = desk.error() {
+            shown["error"] = json!(error);
+        }
+        if let Some(copy) = copy {
+            self.capture_side(copy, &mut shown, slots);
+        }
+        view["change"] = shown;
+    }
+
+    fn capture_side(
+        &self,
+        copy: &Preview,
+        shown: &mut Value,
+        slots: &mut Vec<MountedNativeSlot>,
+    ) {
+        if let Drawn::Failed(error) = &copy.drawn {
+            shown["failed"] = json!(error);
+        }
+        let desk = self.desk;
+        match desk.side(self.app) {
+            Side::Now | Side::New => {}
+            Side::Tests => shown["tests"] = Desk::tests(copy),
+            Side::Code => {
+                let mut room = MAX_DIFF_BYTES;
+                let files = copy.files.iter().map(|file| {
+                    let open = desk.unfolded(&file.path);
+                    let id = format!("native/app-change-{}", file.path);
+                    let mut row = json!({
+                        "path": file.path, "kind": file.kind, "added": file.added,
+                        "removed": file.removed, "open": open,
+                    });
+                    if open && let Some(left) = room.checked_sub(file.diff.len())
+                    {
+                        room = left;
+                        slots.push(MountedNativeSlot::keyed(
+                            id.clone(),
+                            NativeSlot::Diff {
+                                dom_key: format!("app-change-{}", file.path),
+                                label: format!("Changes in {}", file.path),
+                                path: file.path.clone(),
+                                unified: file.diff.clone(),
+                                horizontal_scroll: true,
+                            },
+                        ));
+                        row["slot"] = json!(id);
+                    }
+                    row
+                });
+                shown["files"] = files.collect();
+            }
+        }
     }
 
     fn capture(&self, host: &dyn ClientSurfaceHost) -> ClientSurfaceOutput {
@@ -434,13 +724,16 @@ impl<'a> Open<'a> {
         let table_sorts: BTreeMap<u16, (u16, bool)> =
             host.local_ui(NAME, &self.sorts_key());
         let pages: Vec<_> =
-            self.app.view.pages().iter().map(|p| &p.title).collect();
+            self.view.pages().iter().map(|p| &p.title).collect();
         let (forms, selected, full) = self.previous(host);
         let mut view = json!({
-            "agent": self.agent.name, "title": self.app.view.title(),
+            "agent": self.agent.name, "title": self.view.title(),
             "token": self.token(selected.map(|i| &forms[i])), "pages": pages, "selected": self.ordinal,
-            "body": self.page.body, "can_restore": self.app.can_revert,
+            "body": self.body(), "can_restore": self.app.can_revert && !self.preview,
         });
+        if self.preview {
+            view["preview"] = json!(true);
+        }
         if !choices.is_empty() {
             view["choices"] = json!(choices);
         }
@@ -458,6 +751,9 @@ impl<'a> Open<'a> {
         }
         if !table_filters.is_empty() {
             view["table_filters"] = json!(table_filters);
+        }
+        if !self.app.proposed.is_empty() {
+            self.capture_change(host, &mut view, &mut slots);
         }
         let marks: BTreeMap<_, _> = self
             .page
@@ -531,7 +827,7 @@ impl<'a> Open<'a> {
         let version = app.target.version;
         Some(match action {
             Action::Select { page } => {
-                Event::Select(&app.view.page(page)?.title)
+                Event::Select(&self.view.page(page)?.title)
             }
             Action::AskToRestore if app.can_revert => {
                 Event::AskToRestore(version)
@@ -609,6 +905,58 @@ impl<'a> Open<'a> {
     }
 }
 
+/// Carries out what the person does with a change. Returns false for an
+/// action of the app itself.
+fn review_change(
+    open: &Open<'_>,
+    action: &Action,
+    newest: &Proposed,
+    host: &mut dyn ClientActionHost,
+) -> bool {
+    let (agent, app) = (open.agent, open.app);
+    let mut desk: Desk = host.local_ui(NAME, &desk_key(agent, app));
+    let change = desk.change(app).unwrap_or(newest);
+    let ask = match action {
+        Action::ShowChange { side, key } => {
+            let wanted =
+                app.proposed.iter().find(|c| Some(&c.key) == key.as_ref());
+            show_side(host, agent, app, wanted.unwrap_or(change), *side);
+            return true;
+        }
+        Action::PublishChange => desk.publish(change),
+        Action::DismissChange => desk.decide(Review::Dismiss),
+        Action::ToggleFile { path } => {
+            desk.toggle(path.clone());
+            None
+        }
+        Action::ShowProposal => {
+            if let Some(step) = &change.step {
+                host.show_step(&step.run, &step.call);
+            }
+            return true;
+        }
+        Action::UpdateChange => {
+            let text = format!(
+                "The change \"{}\" to {} was proposed for an older version. \
+                 Read it with app_review, bring it up to date with the app \
+                 as it is now, test it and publish it.",
+                change.key.as_str(),
+                app.view.title(),
+            );
+            if let Ok(text) = ChatMessage::try_from(text) {
+                let act = AgentAction::Say(text).for_agent(agent.id);
+                host.emit_plugin_act(NAME, json!(act));
+            }
+            show_side(host, agent, app, change, Side::Now);
+            host.show_session();
+            return true;
+        }
+        _ => return false,
+    };
+    send_review(host, agent, app, &desk, change, ask);
+    true
+}
+
 pub(super) struct AppSurface;
 
 impl ClientSurface for AppSurface {
@@ -623,7 +971,9 @@ impl ClientSurface for AppSurface {
         &self,
         host: &dyn ClientSurfaceHost,
     ) -> Option<ClientSurfaceOutput> {
-        Some(Open::read(host, &host.catalog_plugin_data(NAME)?)?.capture(host))
+        let catalog = host.catalog_plugin_data(NAME)?;
+        let mut desk = Desk::default();
+        Some(Open::read(host, &catalog, &mut desk)?.capture(host))
     }
 
     fn dispatch(
@@ -642,7 +992,8 @@ impl ClientSurface for AppSurface {
         let Some(catalog) = host.catalog_plugin_data(NAME) else {
             return true;
         };
-        let Some(mut open) = Open::read(host, &catalog) else {
+        let mut desk = Desk::default();
+        let Some(mut open) = Open::read(host, &catalog, &mut desk) else {
             return true;
         };
         if kind == EDIT {
@@ -676,6 +1027,11 @@ impl ClientSurface for AppSurface {
                 }
                 _ => (),
             }
+            return true;
+        }
+        if let Some(change) = open.app.proposed.last()
+            && review_change(&open, &action, change, host)
+        {
             return true;
         }
         let key = shown_key(open.agent, open.app);
@@ -751,6 +1107,13 @@ impl ClientSurface for AppSurface {
             }
             _ => {}
         }
+        if open.preview && !matches!(action, Action::Select { .. }) {
+            let key = desk_key(open.agent, open.app);
+            let mut desk: Desk = host.local_ui(NAME, &key);
+            desk.try_button();
+            host.save_local_ui(NAME, &key, &desk);
+            return true;
+        }
         if let Some(event) = open.event(action, host) {
             let effect =
                 session::step(host, &open.key, &mut open.session, event);
@@ -780,6 +1143,9 @@ impl ClientSurface for AppSurface {
     ) -> bool {
         if plugin != NAME {
             return false;
+        }
+        if answer_desk(host, request, |desk| desk.receive(request, reply)) {
+            return true;
         }
         let receipt = request.to_string();
         let Some(key) = host.local_ui_str(NAME, &receipt) else {
@@ -821,6 +1187,9 @@ impl ClientSurface for AppSurface {
         host: &mut dyn ClientActionHost,
     ) {
         if event.plugin != NAME {
+            return;
+        }
+        if answer_desk(host, event.request, |desk| desk.finish(event)) {
             return;
         }
         let receipt = event.request.to_string();

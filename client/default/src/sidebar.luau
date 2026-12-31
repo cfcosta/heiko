@@ -5,7 +5,7 @@ local ui = heiko.ui
 local kit = require("./ui-kit")
 
 type Row = {
-	id: string, label: string, selected: boolean, detail: string?,
+	id: string, label: string, selected: boolean, detail: string?, proposed: boolean?,
 	kind: { kind: "heading" } | { kind: "link", icon: string } | { kind: "run", status: kit.RunWord },
 }
 
@@ -46,6 +46,9 @@ local function row_piece(entry: Row, key_prefix: string?, compact: boolean?): he
 	local open_key = if key_prefix then key_prefix .. "-" .. entry.id else "open"
 	local open = ui.style(ui.button(entry.label, {kind = "sidebar_open", row = entry.id}, open_key), style)
 	local pieces: {heiko.Piece} = {open}
+	if entry.proposed then
+		table.insert(pieces, kit.caption("↑", "info"))
+	end
 	-- An app's row ends with the mark of the agent that made it.
 	if trailing_detail then
 		table.insert(pieces, ui.style(ui.text(""), { mark = avatar(trailing_detail, false) }))

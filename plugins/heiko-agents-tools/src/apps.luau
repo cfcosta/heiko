@@ -130,9 +130,9 @@ return {
 		object({ request = request, files = strings, summary = author.summary }, { "request", "files", "summary" }),
 		author.submitted),
 	review = command("review",
-		"Read the proposal for an app handoff you sent. Compare review.files with the current workspace draft. Merge approved edits into the current draft, then save, test and publish.",
+		"Read the proposal for an app handoff you sent. Compare review.files with the current workspace draft. Merge approved edits into the current draft, then save, test and publish. The person can publish or dismiss it too. When published is true, it is already live.",
 		object({ key = author.key }, { "key" }),
-		object({ summary = text, outdated = {type="boolean"}, app = id, files = strings }, { "summary", "outdated", "app", "files" })),
+		object({ summary = text, outdated = {type="boolean"}, published = {type="boolean"}, app = id, files = strings }, { "summary", "outdated", "published", "app", "files" })),
 	guide = {
 		description = "Learn to build an interactive Luau app for this agent. Includes a working example and a test.",
 		parameters = empty,

@@ -1,0 +1,102 @@
+{
+  "chart": {
+    "piece": "chart",
+    "kind": "horizontal_bar",
+    "title": "Open value by stage (USD)",
+    "series": [
+      {
+        "label": "Lead",
+        "value": 20550.5,
+        "tone": "info"
+      },
+      {
+        "label": "In talks",
+        "value": 65800,
+        "tone": "info"
+      },
+      {
+        "label": "Proposal",
+        "value": 114400,
+        "tone": "info"
+      }
+    ]
+  },
+  "tests": [
+    {
+      "file": "customers",
+      "name": "one deal moves across three views without copying a customer",
+      "passed": true,
+      "millis": 4
+    },
+    {
+      "file": "customers",
+      "name": "editor drafts follow the customer even when form values match",
+      "passed": true,
+      "millis": 3
+    },
+    {
+      "file": "customers",
+      "name": "editing after a revert keeps fields added by a newer version",
+      "passed": true,
+      "millis": 3
+    },
+    {
+      "file": "customers",
+      "name": "dates are inclusive and invalid edits never replace the old record",
+      "passed": true,
+      "millis": 5
+    },
+    {
+      "file": "customers",
+      "name": "search and removal address stable ids across pages",
+      "passed": true,
+      "millis": 4
+    },
+    {
+      "file": "customers",
+      "name": "export includes every matching page and keeps numeric amounts",
+      "passed": true,
+      "millis": 6
+    },
+    {
+      "file": "customers",
+      "name": "stage filters combine with search and export without narrowing the pipeline",
+      "passed": true,
+      "millis": 5
+    },
+    {
+      "file": "customers",
+      "name": "editor stage select validates and updates the deal stage",
+      "passed": true,
+      "millis": 4
+    },
+    {
+      "file": "customers",
+      "name": "views showcase metrics, board, chart, timeline, alert and typed inputs",
+      "passed": true,
+      "millis": 7
+    },
+    {
+      "file": "customers",
+      "name": "the chart leaves out won deals and empty stages",
+      "passed": true,
+      "millis": 2
+    }
+  ],
+  "files": [
+    {
+      "path": "customers.luau",
+      "kind": "modified",
+      "added": 9,
+      "removed": 4,
+      "diff": "--- customers.luau\n+++ customers.luau\n@@ -212,10 +212,15 @@\n \t\tui.metric(\"Won\", customers.money(wonTotal), { tone = \"good\" }),\n \t\tui.metric(\"Due\", tostring(dueCount), { tone = if dueCount > 0 then \"warn\" else \"good\" }),\n \t}))\n-\tlocal combined = total + wonTotal\n-\tif combined > 0 then\n-\t\tlocal wonPct = math.floor((wonTotal * 100) / combined + 0.5)\n-\t\ttable.insert(items, ui.progress(wonPct, { label = \"Closed won share\", tone = \"good\" }))\n+\tlocal series = {}\n+\tfor _, stage in customers.stages do\n+\t\tlocal open = if stage ~= \"Won\" and pipeline then pipeline[stage] else nil\n+\t\tif open and open.total > 0 then\n+\t\t\ttable.insert(series, { label = stage, value = open.total / 100, tone = \"info\" })\n+\t\tend\n+\tend\n+\tif #series > 0 then\n+\t\ttable.insert(items, ui.chart(\"horizontal_bar\", series, { title = \"Open value by stage (USD)\" }))\n \tend\n \ttable.insert(items, ui.row(toolbar))\n \tlocal function filter(stage)\n"
+    },
+    {
+      "path": "tests/customers.luau",
+      "kind": "modified",
+      "added": 8,
+      "removed": 1,
+      "diff": "--- tests/customers.luau\n+++ tests/customers.luau\n@@ -170,7 +170,7 @@\n \tlocal data = add(app.init(), overdue)\n \tlocal view = pages(data)\n \tt.equal(has_piece(view.Customers.body, \"metric\"), true)\n-\tt.equal(has_piece(view.Customers.body, \"progress\"), true)\n+\tt.equal(has_piece(view.Customers.body, \"chart\"), true)\n \tt.equal(has_piece(view.Customers.body, \"table\"), true)\n \tt.equal(has_piece(view.Pipeline.body, \"board\"), true)\n \tt.equal(has_piece(view.Pipeline.body, \"chart\"), true)\n@@ -183,3 +183,10 @@\n \tt.equal(has_piece(editor, \"choice\"), true)\n \tt.equal(has_piece(editor, \"input\"), true)\n end)\n+\n+t.case(\"the chart leaves out won deals and empty stages\", function()\n+\tlocal data = add(app.init(), fields)\n+\tt.equal(has_piece(pages(data).Customers.body, \"chart\"), true)\n+\tdata.records[1].stage = \"Won\"\n+\tt.equal(has_piece(pages(data).Customers.body, \"chart\"), false)\n+end)\n"
+    }
+  ]
+}

@@ -393,15 +393,30 @@ impl RuneSession {
         }))
     }
 
-    /// Says what a run changed as soon as it is asked, like the demo's
-    /// host. A test sees the page of a session, and not the question.
+    /// Says what a run or a proposal changes as soon as it is asked, like
+    /// the demo's host. A test sees the page, and not the question.
     fn answer_changes(&mut self) -> bool {
+        use heiko_ui_state::HostCommand;
+
         let state = self.runner.state_mut();
         let mut asked = Vec::new();
+        let mut proposed = Vec::new();
         state.pending_workspace_events.retain(|event| match event {
-            WorkspaceEvent::Command(heiko_ui_state::HostCommand::Change {
-                run,
-            }) => {
+            WorkspaceEvent::Command(HostCommand::PluginAct {
+                plugin,
+                action,
+                request: Some(request),
+                ..
+            }) => match crate::app_change::reply(plugin, action) {
+                Some(reply) => {
+                    proposed.extend(crate::app_change::answer(
+                        plugin, *request, reply,
+                    ));
+                    false
+                }
+                None => true,
+            },
+            WorkspaceEvent::Command(HostCommand::Change { run }) => {
                 asked.push(run.clone());
                 false
             }
@@ -415,7 +430,10 @@ impl RuneSession {
                 state.with_workspace(|ws| crate::change_update(ws, run));
             state.apply_host_update(&update, 0);
         }
-        !asked.is_empty()
+        for update in &proposed {
+            state.apply_host_update(update, 0);
+        }
+        !asked.is_empty() || !proposed.is_empty()
     }
 
     fn settle(&mut self) {

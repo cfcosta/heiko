@@ -67,6 +67,9 @@ pub struct SidebarRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     pub selected: bool,
+    /// A change to this app waits.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub proposed: bool,
     pub kind: SidebarRowKind,
 }
 

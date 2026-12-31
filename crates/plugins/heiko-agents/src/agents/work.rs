@@ -35,6 +35,7 @@ use crate::{
 
 mod changes;
 mod handoffs;
+pub(in crate::agents) use handoffs::{Received, ReviewStage};
 
 pub(super) struct WorkStore {
     db: SqlitePool,

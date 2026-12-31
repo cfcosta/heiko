@@ -2,7 +2,10 @@
 //! package archive as agent definitions. The live selection, data and
 //! rendered view change in one transaction, after all Luau has returned.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use anyhow::{Context, ensure};
 use heiko_ui_plugin::{
@@ -17,12 +20,16 @@ use heiko_ui_plugin::{
             AppRevision,
             AppValue,
             Change,
+            ChangedFile,
+            Drawn,
             Edition,
             Export,
+            FileChange,
             Label,
             MAX_CHANGES,
             MAX_EFFECTS,
             Place,
+            Preview,
             Seen,
             Sheet,
             Step,
@@ -106,6 +113,7 @@ impl Installed {
             installation: self.installation,
             can_revert: self.previous.is_some(),
             changes: self.changes.clone(),
+            proposed: Vec::new(),
         }
     }
 
@@ -262,10 +270,71 @@ pub(crate) struct SharedApp {
     code: Revision,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Proposal {
     code: Revision,
     pub(crate) summary: MessageText,
+    #[serde(default)]
+    pub(crate) step: Option<Step>,
+}
+
+impl Proposal {
+    pub(crate) fn revision(&self) -> String {
+        self.code.key()
+    }
+
+    /// A retry comes from another step.
+    pub(crate) fn same_change(&self, other: &Self) -> bool {
+        self.code == other.code && self.summary == other.summary
+    }
+}
+
+/// How a proposal stands against what is installed now.
+pub(crate) struct Standing {
+    pub(crate) published: bool,
+    pub(crate) outdated: bool,
+}
+
+/// What a change does to each file, against the published ones.
+fn changed_files(
+    old: &Files<Application>,
+    new: &Files<Application>,
+) -> Vec<ChangedFile> {
+    use similar::{ChangeTag, TextDiff};
+
+    let (old, new) = (old.to_modules(), new.to_modules());
+    let paths: BTreeSet<_> = old.keys().chain(new.keys()).collect();
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let (before, after) = (old.get(path), new.get(path));
+            if before == after {
+                return None;
+            }
+            let kind = match (before, after) {
+                (None, _) => FileChange::Added,
+                (_, None) => FileChange::Removed,
+                _ => FileChange::Modified,
+            };
+            let [before, after] =
+                [before, after].map(|text| text.map_or("", String::as_str));
+            let diff = TextDiff::from_lines(before, after);
+            let count = |tag| {
+                diff.iter_all_changes().filter(|c| c.tag() == tag).count()
+            };
+            Some(ChangedFile {
+                path: path.clone(),
+                kind,
+                added: count(ChangeTag::Insert),
+                removed: count(ChangeTag::Delete),
+                diff: diff
+                    .unified_diff()
+                    .context_radius(3)
+                    .header(path, path)
+                    .to_string(),
+            })
+        })
+        .collect()
 }
 
 /// A trial always runs on a copy and cannot switch the live target.
@@ -329,6 +398,11 @@ impl super::Sandbox<'_> {
         Ok((report, trial.data.snapshot(self.clock)))
     }
 }
+
+const BUSY: &str =
+    "The app's records keep changing. Publish again when editing slows down.";
+const CHANGED_SINCE: &str = "The app changed after this was proposed. Ask its \
+                             agent to bring the change up to date.";
 
 /// Only an owner's candidate has a publication path. A teammate's
 /// proposal or an offline test can produce a Trial, never a Candidate.
@@ -507,6 +581,7 @@ impl Registry {
         share: &SharedApp,
         files: Files<Application>,
         summary: MessageText,
+        step: Option<Step>,
     ) -> anyhow::Result<Proposal> {
         let source = Package::new(files)?;
         ensure!(
@@ -519,7 +594,86 @@ impl Registry {
         Ok(Proposal {
             code: trial.package.revision(),
             summary,
+            step,
         })
+    }
+
+    /// None once the app is gone.
+    pub(crate) async fn standing(
+        &self,
+        owner: AgentId,
+        share: &SharedApp,
+        proposal: &Proposal,
+    ) -> anyhow::Result<Option<Standing>> {
+        let current = self.current(owner, &share.target.app).await?;
+        Ok(current.map(|current| Standing {
+            published: current.code == proposal.code,
+            outdated: current.installation != share.installation,
+        }))
+    }
+
+    /// The change on a copy of the current records, as the person sees it
+    /// before it is live.
+    pub(crate) async fn preview_change(
+        &self,
+        owner: AgentId,
+        share: &SharedApp,
+        proposal: &Proposal,
+        extra_ctx: Map<String, Value>,
+    ) -> anyhow::Result<Preview> {
+        let current = self
+            .current(owner, &share.target.app)
+            .await?
+            .context("The shared app is gone")?;
+        let old = self.modules(current.code).await?;
+        let package = Package::open(self, proposal.code).await?;
+        let files = changed_files(&old, &package.stage);
+        let trial =
+            Trial::run(self.sandbox()?, Some(current.data), package, extra_ctx)
+                .await;
+        let (drawn, tests) = match trial {
+            Ok(trial) => (Drawn::View(trial.view), trial.package.stage.tests),
+            Err(error) => (Drawn::Failed(format!("{error:#}")), Vec::new()),
+        };
+        Ok(Preview {
+            revision: proposal.revision(),
+            drawn,
+            tests,
+            files,
+        })
+    }
+
+    /// Installs exactly the proposed code, by the same path as the owner's
+    /// own publication. A program installed since the handoff is never
+    /// overwritten.
+    pub(crate) async fn publish_change(
+        &self,
+        owner: AgentId,
+        share: &SharedApp,
+        proposal: &Proposal,
+        extra_ctx: Map<String, Value>,
+    ) -> anyhow::Result<App> {
+        for _ in 0..3 {
+            let app = share.target.app.clone();
+            let old = self
+                .current(owner, &app)
+                .await?
+                .context("The shared app is gone")?;
+            ensure!(old.installation == share.installation, CHANGED_SINCE);
+            let candidate = Candidate::prepare(
+                self,
+                owner,
+                app,
+                Some(old),
+                Input::Archive(proposal.code),
+                extra_ctx.clone(),
+            )
+            .await?;
+            if let Attempt::Installed(app) = candidate.install(self).await? {
+                return Ok(app);
+            }
+        }
+        anyhow::bail!(BUSY)
     }
 
     pub(crate) async fn review(
@@ -540,6 +694,7 @@ impl Registry {
         Ok(json!({
             "summary":proposal.summary,
             "outdated":outdated,
+            "published":current.code == proposal.code,
             "app":app,"files":files,
         }))
     }
@@ -685,9 +840,7 @@ impl Registry {
                 return Ok(app);
             }
         }
-        anyhow::bail!(
-            "The app's records keep changing. Publish again when editing slows down."
-        )
+        anyhow::bail!(BUSY)
     }
 
     pub async fn revert_app(

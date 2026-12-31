@@ -25,7 +25,7 @@ use crate::{Settings, clock::Clock, roster::Roster, state::Store};
 const DESCRIBE_LIMIT: Duration = Duration::from_secs(2);
 
 mod apps;
-pub(crate) use apps::{Proposal, SharedApp};
+pub(crate) use apps::{Proposal, SharedApp, Standing};
 mod program;
 mod triggers;
 pub(crate) use triggers::Cursors;

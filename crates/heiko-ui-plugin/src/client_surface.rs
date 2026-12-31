@@ -428,6 +428,8 @@ pub trait ClientActionHost: ClientSurfaceHost {
     fn show_step(&mut self, _run: &RunId, _call: &str) {}
     /// Shows the thing of the tab when its session hides it.
     fn show_thing(&mut self) {}
+    /// Shows the session of the tab when its thing hides it.
+    fn show_session(&mut self) {}
     fn go_back(&mut self) {}
     /// Open a newly created workspace once its owner reaches the catalog.
     fn navigate_owner(&mut self, _owner: OwnerId) {}

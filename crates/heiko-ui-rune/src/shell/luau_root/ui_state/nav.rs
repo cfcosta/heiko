@@ -268,8 +268,15 @@ fn capture_conversations(
     })
 }
 
-/// The apps of every workspace. The detail names the owner.
-fn apps(state: &RuneShellState) -> Vec<(Route, heiko_ui_plugin::NavEntry)> {
+struct AppEntry {
+    route: Route,
+    /// Its detail names the owner.
+    entry: heiko_ui_plugin::NavEntry,
+    proposed: bool,
+}
+
+/// The apps of every workspace.
+fn apps(state: &RuneShellState) -> Vec<AppEntry> {
     let owners: Vec<(OwnerId, String)> = state.with_workspace(|ws| {
         ws.synced
             .catalog
@@ -282,17 +289,19 @@ fn apps(state: &RuneShellState) -> Vec<(Route, heiko_ui_plugin::NavEntry)> {
         .flat_map(|(owner, name)| {
             contributions_by(state, points::OWNER_APPS, &owner)
                 .into_iter()
-                .map(move |(plugin, entry)| (plugin, entry.detail(&name)))
+                .map(move |(plugin, entry)| (plugin, entry, name.clone()))
         })
-        .map(|(plugin, entry)| {
-            (link_to_route(state, plugin, entry.to.clone()), entry)
+        .map(|(plugin, entry, owner)| AppEntry {
+            route: link_to_route(state, plugin, entry.to.clone()),
+            proposed: entry.detail.is_some(),
+            entry: entry.detail(owner),
         })
         .collect()
 }
 
 /// Whether the open screen is an app, and not another plugin page.
 pub(crate) fn is_app(state: &RuneShellState, route: &Route) -> bool {
-    apps(state).iter().any(|(app, _)| app == route)
+    apps(state).iter().any(|app| app.route == *route)
 }
 
 /// The tabs as they show. A tab stays saved while its app or run is not
@@ -312,8 +321,8 @@ pub(in crate::shell::luau_root) fn open_tabs(
             let route = thing.route();
             let (title, kind) = match thing {
                 Thing::App { .. } => {
-                    let (_, app) =
-                        apps.iter().find(|(app, _)| *app == route)?;
+                    let app = apps.iter().find(|app| app.route == route)?;
+                    let app = &app.entry;
                     let icon = app.icon.name();
                     (display(&app.label, 100), SidebarRowKind::Link { icon })
                 }
@@ -429,6 +438,7 @@ impl Menu<'_> {
                 label: label.into(),
                 detail: None,
                 selected: false,
+                proposed: false,
                 kind: SidebarRowKind::Heading,
             },
         ));
@@ -472,6 +482,7 @@ impl Menu<'_> {
                     label: display(label, 100),
                     detail,
                     selected,
+                    proposed: false,
                     kind,
                 },
             ));
@@ -603,9 +614,17 @@ fn menu(
     if !apps.is_empty() {
         m.heading(Apps, "heading-apps", "Apps");
     }
-    let on_app = apps.iter().any(|(route, _)| *route == m.route);
-    for (route, app) in apps {
-        m.page(Apps, &app.label, app.icon, route, app.detail);
+    let on_app = apps.iter().any(|app| app.route == m.route);
+    for app in apps {
+        let AppEntry {
+            route,
+            entry,
+            proposed,
+        } = app;
+        m.page(Apps, &entry.label, entry.icon, route, entry.detail);
+        if let Some((_, row)) = m.items.last_mut() {
+            row.proposed = proposed;
+        }
     }
     m.heading(Team, "heading-team", "Team");
     let (work, repos) = state.with_workspace(|ws| {
@@ -773,6 +792,7 @@ fn menu(
                     label: display(&run.title, 120),
                     detail: None,
                     selected: m.route == route,
+                    proposed: false,
                     kind: SidebarRowKind::Run {
                         status: RunDisplay::of(run).word(),
                     },

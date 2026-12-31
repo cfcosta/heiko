@@ -133,8 +133,31 @@ fn changed_links(
     links
 }
 
-/// What each call of `run` changed in the apps of its agent, by the call's
-/// id.
+/// A step that proposed a change leads to it for as long as the change
+/// waits.
+fn proposed_links<'a>(
+    apps: impl Iterator<Item = &'a App>,
+    run: &RunId,
+    links: &mut BTreeMap<String, Vec<ChangedLink>>,
+) {
+    for app in apps {
+        for step in app.proposed.iter().filter_map(|c| c.step.as_ref()) {
+            if step.run != *run {
+                continue;
+            }
+            let call = step.call.split('/').next().unwrap_or_default();
+            links.entry(call.to_owned()).or_default().push(ChangedLink {
+                title: format!("Change to {}", app.view.title()),
+                run: step.run.0.to_string(),
+                call: step.call.clone(),
+                record: None,
+            });
+        }
+    }
+}
+
+/// What each call of `run` changed in the apps of its agent or proposed for
+/// another one, by the call's id.
 pub(in crate::shell::luau_root) fn agent_changes(
     state: &RuneShellState,
     owner: OwnerId,
@@ -142,7 +165,13 @@ pub(in crate::shell::luau_root) fn agent_changes(
 ) -> BTreeMap<String, Vec<ChangedLink>> {
     state.with_workspace(|ws| {
         read_overview(ws)
-            .and_then(|all| Some(changed_links(&all.owner(owner)?.apps, run)))
+            .map(|all| {
+                let own = all.owner(owner).map(|a| a.apps.as_slice());
+                let mut links = changed_links(own.unwrap_or_default(), run);
+                let apps = all.agents.iter().flat_map(|agent| &agent.apps);
+                proposed_links(apps, run, &mut links);
+                links
+            })
             .unwrap_or_default()
     })
 }
@@ -172,7 +201,7 @@ impl TeamChatTranscript {
         agent_name: &str,
     ) -> Option<Self> {
         let has_content = state.with_workspace(|ws| {
-            let run = ws.owned_run(run_id)?;
+            let run = ws.run(run_id)?;
             if ws.synced.is_closed(run_id) || run.ending.is_some() {
                 return None;
             }
@@ -180,7 +209,7 @@ impl TeamChatTranscript {
             (visible || run.status.is_live()).then_some(())
         });
         has_content?;
-        let owner = state.active_owner();
+        let owner = state.with_workspace(|ws| Some(ws.run(run_id)?.owner))?;
         let changed = agent_changes(state, owner, run_id);
         Some(Self {
             run_id: run_id.clone(),
@@ -197,7 +226,7 @@ impl TeamChatTranscript {
     ) -> Option<El> {
         let t = frame.theme;
         state.with_workspace(|ws| {
-            let run = ws.owned_run(&self.run_id)?;
+            let run = ws.run(&self.run_id)?;
             if ws.synced.is_closed(&self.run_id) || run.ending.is_some() {
                 return None;
             }
@@ -978,6 +1007,33 @@ mod tests {
         assert_eq!(titles(&links["c2"]), ["Settings"]);
         assert_eq!(links["c2"][0].record, None);
         assert_eq!(titles(&links["c3"]), ["Deals"]);
+    }
+
+    #[test]
+    fn a_step_leads_to_the_change_it_proposed() {
+        let app: App = serde_json::from_value(json!({
+            "target": {
+                "app": "crm",
+                "version": "0199b283-f06a-722b-8c75-476700ee2001",
+            },
+            "installation": "0199b283-f06a-722b-8c75-476700ee2002",
+            "can_revert": false,
+            "view": {"title": "CRM", "pages": [{
+                "title": "Deals", "body": {"piece": "text", "text": "x"},
+            }]},
+            "proposed": [{
+                "key": "export", "summary": "An export", "revision": "aa",
+                "from": "0199b283-f06a-722b-8c75-476700ee1003",
+                "step": {"run": "run", "call": "c9/3"}, "outdated": false,
+            }],
+        }))
+        .unwrap();
+        let mut links = BTreeMap::new();
+        proposed_links([&app].into_iter(), &RunId("else".into()), &mut links);
+        assert!(links.is_empty());
+        proposed_links([&app].into_iter(), &RunId("run".into()), &mut links);
+        assert_eq!(titles(&links["c9"]), ["Change to CRM"]);
+        assert_eq!(links["c9"][0].call, "c9/3");
     }
 
     #[test]

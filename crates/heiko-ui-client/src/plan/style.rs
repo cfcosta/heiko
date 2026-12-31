@@ -66,6 +66,8 @@ pub enum Surface {
     Inset,
     Segmented,
     DropZone,
+    /// A thin accent line around what is new.
+    Outline,
     TableHead,
 }
 

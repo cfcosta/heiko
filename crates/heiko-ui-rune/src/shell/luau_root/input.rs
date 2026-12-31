@@ -145,13 +145,22 @@ impl Input {
                         .and_then(serde_json::Value::as_bool)
                         != Some(true)
             });
+        // A change to an app shows beside the session that proposed it.
+        let proposer = visible_team_view.and_then(|view| {
+            let run = view.get("proposer")?.get("run")?.as_str()?;
+            Some(heiko_agent::tool::RunId(run.into()))
+        });
         let visible_team_chat = visible_team_view.and_then(|_| {
+            if let Some(run) = proposer {
+                state.mark_run_seen(&run);
+                return Some(run);
+            }
             native_slots::inbox::mark_active_agent_chat_seen(state)
         });
         let team_chat_slot =
             visible_team_chat.as_ref().and_then(|chat_run_id| {
                 let name = visible_team_view
-                    .and_then(|v| v.get("name"))
+                    .and_then(|v| v.get("proposer").or(Some(v))?.get("name"))
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("Agent");
                 native_slots::inbox::TeamChatTranscript::capture(

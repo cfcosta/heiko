@@ -531,6 +531,11 @@ fn apply_layout_style(mut el: El, style: &Style, palette: &Palette) -> El {
             .radius(radius::BOX)
             .px(sp(3.0))
             .py(sp(3.0)),
+        Some(Surface::Outline) => el
+            .border(size::LINE, to_rune_color(palette.accent))
+            .radius(radius::CONTROL)
+            .px(sp(2.0))
+            .py(sp(1.0)),
         Some(Surface::TableHead) => {
             el.w_full().px(sp(4.0)).py(sp(2.0)).border_sides(
                 [0.0, 0.0, size::LINE, 0.0],
