@@ -750,23 +750,19 @@ fn repositories_are_listed_and_remembered() {
         "proj"
     );
     assert!(host.block_on(host.clone_from_forge("c/missing")).is_err());
-    let personal_only = |host: &Host| {
-        let catalog = host.block_on(host.catalog());
-        assert!(
-            catalog
-                .owners()
-                .map(|(id, _)| id)
-                .eq([heiko_ui_plugin::OwnerId::Personal])
-        );
+    // A repository belongs to no one: the lead the host starts with stays
+    // the only agent.
+    let lead_only = |host: &Host| {
+        assert_eq!(agent_names(host), [heiko_agents::DEFAULT_LEAD_NAME]);
     };
-    personal_only(&host);
+    lead_only(&host);
     assert_eq!(names(&host), ["proj", "proj-2"]);
     drop(host);
 
     let (host, _events) = Host::new(config_on(data.path())).unwrap();
     let host = on_github(host, remote.path());
     assert_eq!(names(&host), ["proj", "proj-2"]);
-    personal_only(&host);
+    lead_only(&host);
     host.block_on(host.remove_repo("proj")).unwrap();
     assert_eq!(names(&host), ["proj", "proj-2"]);
     assert_eq!(shown(&host), ["proj-2"]);
@@ -795,7 +791,7 @@ fn repositories_are_listed_and_remembered() {
         "proj"
     );
     assert_eq!(shown(&host), ["proj", "proj-2"]);
-    personal_only(&host);
+    lead_only(&host);
 }
 
 /// A repository gets its id once, as it is listed, and keeps it: the
@@ -1555,13 +1551,16 @@ fn a_view_fetch_cannot_create_an_agent() {
         .expect("fetch reply")
     });
     assert_eq!(
-        host.block_on(host.catalog()).owners().count(),
-        1,
+        agent_names(&host),
+        [heiko_agents::DEFAULT_LEAD_NAME],
         "{reply:?}"
     );
     assert!(reply.is_err());
     register(&host, "unsolicited");
-    assert_eq!(host.block_on(host.catalog()).owners().count(), 2);
+    assert_eq!(
+        agent_names(&host),
+        [heiko_agents::DEFAULT_LEAD_NAME, "unsolicited"]
+    );
 }
 
 fn edit_local_key(
@@ -1746,6 +1745,18 @@ fn decision_keys_are_local_and_unreadable_credentials_are_preserved() {
     assert_eq!(std::fs::read_to_string(path).unwrap(), "invalid token");
 }
 
+/// The agents the catalog lists, by name. A new host starts with its lead.
+fn agent_names(host: &Host) -> Vec<String> {
+    let mut names: Vec<String> = host
+        .block_on(host.catalog())
+        .owners()
+        .filter(|(id, _)| id.agent().is_some())
+        .map(|(_, info)| info.name.clone())
+        .collect();
+    names.sort();
+    names
+}
+
 fn register(host: &Host, name: &str) -> heiko_agents::AgentId {
     let created=host.block_on(host.plugin_act(heiko_agents::NAME,serde_json::json!({
         "act":"create","name":name,"purpose":"Follow the release checklist"
@@ -1890,7 +1901,10 @@ fn a_shared_checkout_keeps_my_tracker_private_after_agent_rename_and_restart() {
     let (host, mut events) = reopen(data.path(), llm.clone());
     let catalog = host.block_on(host.catalog());
     assert_eq!(catalog.owner(id.scope()).unwrap().name, "build");
-    assert_eq!(catalog.owners().count(), 2);
+    assert_eq!(
+        agent_names(&host),
+        ["build", heiko_agents::DEFAULT_LEAD_NAME]
+    );
     assert_eq!(catalog.repo(REPO).unwrap().id, repo);
     let issue_id = || Some(issue.id.clone().try_into().unwrap());
     assert_eq!(llm.requests().len(), 2);
