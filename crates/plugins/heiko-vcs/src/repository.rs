@@ -279,6 +279,51 @@ impl vcs::Repository for JjRepository {
                 .is_committed())
         })
     }
+
+    fn change<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<Option<vcs::RunChange>>> {
+        let head = Head::Run(run.clone());
+        Box::pin(async move {
+            let workspace = run.storage_key();
+            // A finished run can have no workspace left. Its commits stay.
+            let edits = if self.workspace_dir(&workspace).try_exists()? {
+                let open = self.open(&workspace).await?;
+                Some(open.working_copy().await?)
+                    .filter(|edits| !edits.paths.is_empty())
+            } else {
+                None
+            };
+            self.checkout
+                .read(move |checkout| {
+                    let stack = checkout.stack_of(&head)?;
+                    let base = match (stack.first(), &edits) {
+                        (Some(first), _) => {
+                            checkout.parent_of(&first.commit_id)?
+                        }
+                        (None, Some(edits)) => Some(edits.head.clone()),
+                        (None, None) => None,
+                    };
+                    let Some(base) = base else { return Ok(None) };
+                    let uncommitted = edits.is_some();
+                    let head = match (edits, stack.last()) {
+                        (Some(edits), _) => edits.at,
+                        (None, Some(last)) => last.commit_id.clone(),
+                        (None, None) => return Ok(None),
+                    };
+                    let files = checkout.diff(&base, &head)?;
+                    Ok(Some(vcs::RunChange {
+                        base,
+                        head,
+                        uncommitted,
+                        files,
+                    }))
+                })
+                .await
+        })
+    }
+
     fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>> {
         Box::pin(async move {
             self.checkout

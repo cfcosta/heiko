@@ -243,6 +243,13 @@ pub enum HostCommand {
         #[n(1)]
         request: crate::RequestId,
     },
+    /// What `run` changed so far. The host answers with a
+    /// [`crate::update::HostUpdate::Change`].
+    #[n(24)]
+    Change {
+        #[n(0)]
+        run: RunId,
+    },
     /// Review the committed change in this checkout.
     #[n(16)]
     PrepareReview {

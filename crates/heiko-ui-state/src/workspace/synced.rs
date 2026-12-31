@@ -288,6 +288,7 @@ impl Synced {
                 self.project_class_a();
             }
             HostUpdate::Alert { .. }
+            | HostUpdate::Change { .. }
             | HostUpdate::ShipFailed { .. }
             | HostUpdate::LaunchFailed { .. }
             | HostUpdate::RepositoryFinished { .. }

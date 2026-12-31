@@ -867,6 +867,8 @@ pub struct WorkingCopy {
     pub too_large: Vec<crate::TooLarge>,
     /// `@`'s parent, the run's newest commit, in hex.
     pub head: String,
+    /// `@` itself, in hex.
+    pub at: String,
 }
 
 impl WorkingCopy {
@@ -891,6 +893,7 @@ pub(crate) fn working_copy(
         paths,
         too_large: snapshot.too_large,
         head,
+        at: wc.id().hex(),
     })
 }
 

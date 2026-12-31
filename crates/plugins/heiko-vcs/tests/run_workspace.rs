@@ -5,9 +5,13 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex},
+};
 
 use common::checkout_with;
+use hegel::generators as gs;
 use heiko_testing::scripted::ScriptedModel;
 use heiko_ui_plugin::vcs::{Repository as _, local_bookmark};
 use heiko_vcs::{Head, Identity, JjRepository};
@@ -285,4 +289,110 @@ fn a_clean_session_cannot_create_a_bookmark() {
             None
         );
     });
+}
+
+/// What the model does to a session's files.
+#[derive(Debug, Clone, Copy)]
+enum Edit {
+    Write(&'static str, u8),
+    Delete(&'static str),
+    Commit,
+}
+hegel::pretty_print_as_debug!(Edit);
+
+/// Carries out `edits` in a session's workspace. After each one its change
+/// is the difference between the base and the files, in one diff however
+/// many commits hold it. Forgetting a workspace whose session committed
+/// before commits its edits too, so the change stays the same.
+fn check_change(edits: &[Edit]) {
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = common::checkout(dir.path());
+    let repository =
+        JjRepository::new(checkout.clone().into(), Identity::default());
+    let trunk = checkout.trunk().unwrap();
+    let run = heiko_agent::tool::RunId("run".into());
+    let name = run.storage_key();
+    let vcs = checkout.add_workspace(&name, &trunk).unwrap();
+    let base = Files::from([("a.txt", "one\n".to_owned())]);
+    let changed = |files: &Files| -> Vec<String> {
+        let paths: BTreeSet<_> = base.keys().chain(files.keys()).collect();
+        let differs = |path: &&&str| base.get(**path) != files.get(**path);
+        paths.into_iter().filter(differs).map(|p| p.to_string()).collect()
+    };
+    runtime().block_on(async {
+        let seen = async || {
+            let change = repository.change(&run).await.unwrap();
+            change.map_or((false, Vec::new()), |change| {
+                assert_eq!(change.base, trunk);
+                let paths = change.files.into_iter().map(|file| file.path);
+                (change.uncommitted, paths.collect())
+            })
+        };
+        assert_eq!(repository.change(&run).await.unwrap(), None);
+        let (mut files, mut committed) = (base.clone(), base.clone());
+        let mut claimed = false;
+        for edit in edits {
+            let at = |path: &str| repository.workspace_dir(&name).join(path);
+            match *edit {
+                Edit::Write(path, value) => {
+                    let text = format!("{value}\n");
+                    std::fs::write(at(path), &text).unwrap();
+                    files.insert(path, text);
+                }
+                Edit::Delete(path) => {
+                    if files.remove(path).is_some() {
+                        std::fs::remove_file(at(path)).unwrap();
+                    }
+                }
+                Edit::Commit if files != committed => {
+                    vcs.commit_all("feat: edit", Head::Run(run.clone()))
+                        .await
+                        .unwrap();
+                    committed.clone_from(&files);
+                    claimed = true;
+                }
+                Edit::Commit => {}
+            }
+            assert_eq!(seen().await, (files != committed, changed(&files)));
+        }
+        drop(vcs);
+        checkout
+            .forget_workspace(&heiko_vcs::RunWorkspaceName::new(&name).unwrap())
+            .unwrap();
+        let kept = if claimed { &files } else { &base };
+        assert_eq!(seen().await, (false, changed(kept)));
+    });
+}
+
+type Files = BTreeMap<&'static str, String>;
+
+#[test]
+fn a_change_joins_commits_and_edits_and_outlives_the_workspace() {
+    check_change(&[
+        Edit::Write("new.txt", 1),
+        Edit::Commit,
+        Edit::Write("a.txt", 2),
+        Edit::Commit,
+        Edit::Write("new.txt", 3),
+        Edit::Delete("a.txt"),
+    ]);
+}
+
+#[hegel::test(test_cases = 40)]
+fn a_change_is_what_differs_from_the_base(tc: hegel::TestCase) {
+    let count = tc.draw(gs::integers::<usize>().max_value(8));
+    let edits: Vec<_> = (0..count)
+        .map(|_| {
+            let path = tc.draw(gs::sampled_from(vec!["a.txt", "new.txt"]));
+            match tc.draw(gs::integers::<u8>().max_value(4)) {
+                0 | 1 => {
+                    let value = tc.draw(gs::integers::<u8>().max_value(2));
+                    Edit::Write(path, value)
+                }
+                2 => Edit::Delete(path),
+                _ => Edit::Commit,
+            }
+        })
+        .collect();
+    check_change(&edits);
 }

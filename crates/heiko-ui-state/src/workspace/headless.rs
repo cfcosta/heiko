@@ -677,6 +677,7 @@ impl HeadlessWorkspace {
                     | HostUpdate::MerklePut { .. }
                     | HostUpdate::Alert { .. }
                     | HostUpdate::RepositoryFinished { .. }
+                    | HostUpdate::Change { .. }
                     | HostUpdate::Picture { .. }
                     | HostUpdate::Pictures { .. }
                     | HostUpdate::PluginReply { .. }

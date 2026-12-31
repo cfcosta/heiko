@@ -86,6 +86,31 @@ pub struct ChangeRange {
     pub head: String,
 }
 
+/// Everything a run changed so far, committed or not.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+pub struct RunChange {
+    /// The commit the run started from, and the last one it has, in hex.
+    #[n(0)]
+    pub base: String,
+    #[n(1)]
+    pub head: String,
+    /// The working copy holds edits that no commit has.
+    #[n(2)]
+    pub uncommitted: bool,
+    /// One entry for each changed file, in path order.
+    #[n(3)]
+    pub files: Vec<FileDiff>,
+}
+
 /// One change on a run's stack, or on trunk.
 #[derive(
     Debug,
@@ -464,6 +489,13 @@ pub trait Repository: Send + Sync {
 
     /// Whether the remote has an upstream default branch.
     fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>>;
+
+    /// What the session changed against its base, with the edits its
+    /// workspace has not committed: none when it changed nothing.
+    fn change<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<Option<RunChange>>>;
 
     /// The tip of this session's changes ahead of its recorded base.
     fn change_tip<'a>(

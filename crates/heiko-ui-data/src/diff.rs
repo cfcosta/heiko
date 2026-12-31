@@ -176,6 +176,24 @@ impl FileDiff {
     }
 }
 
+/// Drops hunks past `bytes` of text, from the first file that does not
+/// fit on. Every file stays in the list with its counts, so a reader can
+/// tell a cut diff from an empty one.
+pub fn fit(files: &mut [FileDiff], mut bytes: usize) {
+    let mut full = false;
+    for file in files {
+        let lines = file.hunks.iter().flat_map(|hunk| &hunk.lines);
+        let size: usize = lines.map(|line| line.text.len() + 2).sum();
+        full |= size > bytes;
+        if full && size > 0 {
+            file.hunks.clear();
+            file.truncated = true;
+        } else {
+            bytes -= size;
+        }
+    }
+}
+
 fn mode_transition_label(old: &str, new: &str) -> Option<&'static str> {
     match new {
         "100755" => Some("executable"),
@@ -1005,5 +1023,26 @@ mod tests {
         } else {
             assert!(summary.is_none());
         }
+    }
+
+    #[test]
+    fn a_diff_that_does_not_fit_keeps_its_files_and_counts() {
+        let file = |path: &str| {
+            let text = format!(
+                "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n\
+                 @@ -1,1 +1,1 @@\n-old line\n+new line\n"
+            );
+            parse_files(&text).remove(0)
+        };
+        let mut files = vec![file("a"), file("b"), file("c")];
+        fit(&mut files, 25);
+        let shown: Vec<_> = files
+            .iter()
+            .map(|f| (f.path.as_str(), f.added, f.hunks.len(), f.truncated))
+            .collect();
+        assert_eq!(
+            shown,
+            [("a", 1, 1, false), ("b", 1, 0, true), ("c", 1, 0, true)]
+        );
     }
 }

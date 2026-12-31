@@ -195,6 +195,20 @@ impl Host {
         self.repository(&slot).await?.run_head(run).await
     }
 
+    /// What this change holds, cut to what a phone's link can carry.
+    pub async fn change(
+        &self,
+        run: &RunId,
+    ) -> anyhow::Result<Option<Box<heiko_ui_plugin::vcs::RunChange>>> {
+        const TEXT: usize = 1024 * 1024;
+        let slot = self.checkout_for(run).await?;
+        let mut change = self.repository(&slot).await?.change(run).await?;
+        if let Some(change) = &mut change {
+            heiko_ui_data::diff::fit(&mut change.files, TEXT);
+        }
+        Ok(change.map(Box::new))
+    }
+
     fn publication(&self, run: &RunId) -> Option<Arc<Publication>> {
         self.run_table().get(run)?.publication.clone()
     }

@@ -619,6 +619,7 @@ pub fn transient(update: &HostUpdate) -> bool {
     matches!(
         update,
         HostUpdate::Picture { .. }
+            | HostUpdate::Change { .. }
             | HostUpdate::Setup(
                 crate::setup::SetupUpdate::ReposLoading
                     | crate::setup::SetupUpdate::Repos(_)

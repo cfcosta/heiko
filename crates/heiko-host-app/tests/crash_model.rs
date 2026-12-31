@@ -417,6 +417,13 @@ impl Repository for FusedRepository {
     fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>> {
         self.inner.has_upstream()
     }
+    fn change<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<Option<heiko_ui_plugin::vcs::RunChange>>>
+    {
+        self.inner.change(run)
+    }
     fn change_tip<'a>(
         &'a self,
         run: &'a RunId,

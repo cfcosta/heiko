@@ -525,6 +525,13 @@ fn handle_command(
                 },
             );
         }
+        HostCommand::Change { run } => {
+            let job_run = run.clone();
+            ctx.spawn_result(
+                async move |host| host.change(&job_run).await,
+                move |change| HostUpdate::Change { run, change },
+            );
+        }
         HostCommand::PluginFetch { plugin, key, query } => {
             let job_plugin = plugin.clone();
             ctx.spawn_result(

@@ -140,6 +140,15 @@ pub enum HostUpdate {
         #[n(1)]
         revision: Option<String>,
     },
+    /// What the session changed, or why the host cannot say
+    /// (`HostCommand::Change`).
+    #[n(53)]
+    Change {
+        #[n(0)]
+        run: RunId,
+        #[n(1)]
+        change: Result<Option<Box<heiko_ui_plugin::vcs::RunChange>>, String>,
+    },
     /// The work a call left running ended. A live session can receive
     /// a steering message about the result.
     #[n(23)]
@@ -375,6 +384,7 @@ impl HostUpdate {
             Self::Review { .. } => "review",
             Self::ShipFailed { .. } => "ship failed",
             Self::Revision { .. } => "revision",
+            Self::Change { .. } => "change",
             Self::CallEnded { .. } => "call ended",
             Self::Steered { .. } => "steered",
             Self::SayFinished { .. } => "message delivery finished",

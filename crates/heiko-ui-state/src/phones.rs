@@ -60,6 +60,7 @@ impl PhoneUp {
                 | Self::SyncClassA(_)
                 | Self::Command(
                     HostCommand::Picture { .. }
+                        | HostCommand::Change { .. }
                         | HostCommand::PluginFetch { .. }
                 )
         )
