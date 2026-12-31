@@ -399,7 +399,7 @@ for _, mode in { "desktop", "phone" } do
 		app:desktop()
 		app:open("client-home")
 		publish(app, "Address book")
-		t.equal(ui.has_text(app, "Address book"), false)
+		t.equal(ui.has_text(app, "Address book"), true)
 		app:click("Milo")
         -- An agent with a published app opens right into the work.
         t.equal(app:active_owner(), f.scope("beta"))

@@ -78,6 +78,6 @@ t.screen("client_composer_context_reorder_remove_resolved_and_run_switch", funct
 	app:open("run")
 	ui.assert_not_visible(app, "issue-picker-popover", "run switch dismisses open issue picker popover")
 	ui.assert_not_visible(app, "composer-issue-picker", "issue picker is not shown on an existing run")
-	t.equal(#app:take_events(), 0, "switching run under open issue picker emits no stray events")
+	t.equal(#ui.asked(app), 0, "switching run under open issue picker emits no stray events")
 	app:assert_layout_clean()
 end)

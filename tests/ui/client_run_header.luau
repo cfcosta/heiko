@@ -14,13 +14,13 @@ local function setup_catalog(app)
 end
 local click_button, count_text, has_text = ui.click_button, ui.count_text, ui.has_text
 
--- The run title is drawn exactly twice in the main pane: once as text in
+-- Under the tabs, the run title is drawn exactly twice in the main pane: once as text in
 -- the run header and once as the heading above the transcript messages.
 -- A second copy of either one is a duplicated header.
 local function assert_title_once(app, title, message)
 	local in_header, above_transcript, other = 0, 0, 0
 	for _, el in ipairs(app:elements()) do
-		if el.text == title and el.x >= 244 then
+		if el.text == title and el.x >= 244 and el.y >= 48 then
 			if el.kind == "text" then
 				in_header += 1
 			elseif el.kind == "heading" then
@@ -168,7 +168,11 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 		prompt = "Elsewhere",
 	})
 	t.equal(has_text(app, "Replacement live run", 244), false, "no stale title when unavailable")
-	t.equal(has_text(app, "Other owner run", 244), false, "foreign owner run never leaks into header")
+	-- Its tab keeps the name, as it opens the run in its own workspace.
+	for _, el in app:elements() do
+		local named = el.text == "Other owner run" and el.x >= 244 and el.y >= 48
+		t.equal(named, false, "foreign owner run never leaks into header")
+	end
 	t.equal(has_text(app, "Review", 244), false, "no review offer when unavailable")
 	t.equal(has_text(app, "Run not found", 244), true, "missing-run fallback renders")
 	app:assert_layout_clean()

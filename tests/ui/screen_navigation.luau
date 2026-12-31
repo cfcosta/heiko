@@ -286,7 +286,7 @@ t.screen("client_sidebar keeps exact run IDs and opens global MCP settings", fun
 	t.equal(app:root().owner.package, "heiko-default-root")
 	app:open("client-sidebar-back")
 	t.equal(app:route(), latest)
-	t.equal(#app:take_events(), 0)
+	t.equal(#ui.asked(app), 0)
 end)
 
 t.screen("client_sidebar preserves independent runs with the same title across the desktop breakpoint", function(app)

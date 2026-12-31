@@ -240,8 +240,21 @@ function ui.open_accounts(app)
 	end
 end
 
+-- What the interface asked of the host. Keeping its open tabs is no
+-- answer to the person's last click.
+function ui.asked(app)
+	local asked = {}
+	for _, event in app:take_events() do
+		local saved = event.Ui
+		if not (saved and saved.event.plugin == "heiko-tabs") then
+			table.insert(asked, event)
+		end
+	end
+	return asked
+end
+
 function ui.quiet(app)
-	t.equal(app:take_events(), {})
+	t.equal(ui.asked(app), {})
 	t.equal(app:take_clipboard(), {})
 	t.equal(app:take_desktop_actions(), {})
 end

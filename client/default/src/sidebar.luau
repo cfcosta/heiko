@@ -55,8 +55,9 @@ local function row_piece(entry: Row, key_prefix: string?, compact: boolean?): he
 	local open_key = if key_prefix then key_prefix .. "-" .. entry.id else "open"
 	local open = ui.style(ui.button(entry.label, {kind = "sidebar_open", row = entry.id}, open_key), style)
 	local pieces: {heiko.Piece} = {open}
+	-- An app's row ends with the mark of the agent that made it.
 	if trailing_detail then
-		table.insert(pieces, kit.caption(trailing_detail))
+		table.insert(pieces, ui.style(ui.text(""), { mark = avatar(trailing_detail, false) }))
 	end
 	return ui.style(ui.row(pieces), {spacing = "small", align = "center"})
 end

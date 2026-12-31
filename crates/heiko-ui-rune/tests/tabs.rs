@@ -134,6 +134,7 @@ fn an_agents_app_opens_from_any_workspace_in_a_tab_that_can_close() {
     let run = tabs(&runner)[0].key.clone().unwrap();
     runner.click(&run).unwrap();
     assert_eq!(route(&runner), Route::run_id("run-0"));
+    assert_eq!(runner.state().active_owner(), OwnerId::Personal);
     assert_eq!(saved_tabs(&mut runner), 0);
 
     click_label(&mut runner, "Close A run with a long title 0");

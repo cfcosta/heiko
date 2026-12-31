@@ -42,7 +42,7 @@ local function check(m)
 	local app = m.app
 	app:assert_route('PullRequest(RunId("retry-after"))')
 	app:assert_layout_clean()
-	t.equal(#app:take_events(), 0)
+	t.equal(#ui.asked(app), 0)
 	if m.failure then
 		app:assert_text(m.failure)
 		app:assert_hittable(button(m))

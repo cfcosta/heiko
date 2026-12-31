@@ -24,7 +24,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(ui.find_button(app, "Open pull request") ~= nil, entry[1] == "ship-draft")
 			t.equal(ui.find_button(app, "Merge pull request") ~= nil, entry[1] == "ship-ready")
 			app:assert_layout_clean()
-			t.equal(#app:take_events(), 0)
+			t.equal(#ui.asked(app), 0)
 		end
 	end)
 

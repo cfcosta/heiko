@@ -13,7 +13,8 @@ local families = {
 	Active = "active",
 	Conversations = "conversations",
 	Plugin = "plugins-memory plugins-compaction memory memory-you memory-note memory-import-banner "
-		.. "skills mcp plugins-yours plugins-yours-entry agents agent-new outputs-page phones",
+		.. "skills mcp plugins-yours plugins-yours-entry agents agent-new outputs-page phones "
+		.. "app app-alone app-chat",
 	Plugins = "plugins",
 	Models = "models",
 	Accounts = "accounts",
