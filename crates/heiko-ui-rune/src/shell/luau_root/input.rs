@@ -159,8 +159,15 @@ impl Input {
                     name,
                 )
             });
-        let team_composer_slot =
-            client_surfaces.views.get("agent_team").and_then(|view| {
+        let team_composer_slot = client_surfaces
+            .views
+            .get("agent_team")
+            .filter(|view| {
+                view.get("show_handoffs")
+                    .and_then(serde_json::Value::as_bool)
+                    != Some(true)
+            })
+            .and_then(|view| {
                 native_slots::inbox::TeamChatComposer::capture(state, view)
             });
         let ui_state::Captured {

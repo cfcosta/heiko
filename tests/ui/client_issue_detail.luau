@@ -258,6 +258,53 @@ for _, mode in { "desktop", "phone" } do
 		require_client_root(app, 'Issue { issue: "42" }')
 		app:assert_text("beta title 42")
 	end)
+
+	t.screen("client_agent_handoffs " .. mode .. " renders when issues board is unavailable", function(app)
+		app:desktop()
+		app:open("client-inbox")
+		local alpha_id = fixtures.actor("alpha")
+		local beta_id = fixtures.actor("beta")
+		local catalog = fixtures.catalog({
+			owners = fixtures.owners({
+				{ id = fixtures.scope("alpha"), name = "alpha" },
+				{ id = fixtures.scope("beta"), name = "beta" },
+			}),
+			plugin_data = {
+				["heiko-agents"] = {
+					agents = {
+						{
+							id = alpha_id, name = "alpha", purpose = "Coordinate",
+							status = { state = "waiting" }, triggers = empty,
+							used_today = 0, grant = { since = 86400, tokens = 0 }, queued = 0,
+						},
+						{
+							id = beta_id, name = "beta", purpose = "Build",
+							status = { state = "waiting" }, triggers = empty,
+							used_today = 0, grant = { since = 86400, tokens = 0 }, queued = 0,
+						},
+					},
+					handoffs = {
+						{
+							sender = alpha_id, recipient = beta_id, title = "Coordinate sprint",
+							delivery = {
+								kind = "assigned", issue = "is-6f6c",
+								answer = { kind = "reply", summary = string.rep("Progress update. ", 40) },
+							},
+						},
+					},
+				},
+			},
+		})
+		app:host_update(catalog)
+		app:click("alpha")
+		app:click("Issues")
+		app[mode](app)
+		app:click("Handoffs")
+		require_client_root(app)
+		app:assert_text("Coordinate sprint")
+		app:assert_text("beta replied")
+		app:assert_layout_clean()
+	end)
 end
 
 for _, mode in { "desktop", "phone" } do

@@ -39,13 +39,13 @@ local function handoff_list(view: View, orders: { Handoff }, window: heiko.Windo
     local tracker = require("./issues-board")
     local board: tracker.Board? = window.state.issues_board
     local issues: { [string]: tracker.Card } = {}
-    if board and not window.state.issue_editor then
+    if board and board.issues and not window.state.issue_editor then
         for _, item in board.issues do
             issues[item.target.id] = item
         end
     end
     local cards: { heiko.Piece } = {}
-    for _, order in orders do
+    for index, order in orders do
         local delivery = order.delivery
         local owner = if order.incoming then view.name else order.peer
         local sender = if order.incoming then order.peer else view.name
@@ -74,7 +74,7 @@ local function handoff_list(view: View, orders: { Handoff }, window: heiko.Windo
             if item then
                 table.insert(lines, kit.button("Open " .. delivery.issue, kit.dispatch({
                     kind = "issues_board_open_issue", target = item.target,
-                }), "team-issue-" .. delivery.issue, "secondary"))
+                }), "team-issue-" .. index .. "-" .. delivery.issue, "secondary"))
             end
         end
         table.insert(cards, kit.card(lines, "small"))
