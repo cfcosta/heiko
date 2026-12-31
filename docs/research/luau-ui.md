@@ -103,7 +103,7 @@ mount a deletion condition. A permanent `ui.issues_screen()` would still
 require rebuilding Rust to change how someone edits an issue.
 
 **Feasibility check.** A separate headless experiment used the existing
-`heiko.ui.button`, [`Node`](../../crates/heiko-ui-plugin/src/tree.rs) and
+`heiko.ui.button`, [`Node`](../../crates/heiko-ui-plugin/src/tree/mod.rs) and
 `Draw` (`crates/heiko-ui-tree-rune/src/render.rs`). Two small Luau
 files placed real navigation controls above or below the mounted run screen.
 At 390, 719, 720, 960, 1099, 1100 and 1440 px, both swap directions passed.
