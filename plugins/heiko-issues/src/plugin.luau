@@ -585,6 +585,14 @@ local tools = {
 			if move == nil then
 				return { issue = brief(all, issue), line = why }
 			end
+			local is_agent = env.run.inbox == true
+				or (env.owner ~= nil and type(env.owner.id) == "string" and string.sub(env.owner.id, 1, 6) == "agent-")
+			if to == "done" and is_agent then
+				local closed = issues.confirm(store, heiko.now(env), move.id) or issue
+				store.bump()
+				fold(model, env, closed, "moved to Done")
+				return { issue = brief(issues.all(store), closed), line = "moved " .. id .. " to Done" }
+			end
 			store.bump()
 			fold(model, env, issue, "asked to move to " .. graph.TITLES[to])
 			return { issue = brief(all, issue), line = "asked to move " .. id .. " to " .. graph.TITLES[to], move = move.id }
@@ -827,7 +835,7 @@ return heiko.plugin({
 		-- whether the run has an issue yet changes as it works. The run
 		-- reads its issue from issue_show, with no id.
 		local start = heiko.start({ instructions = if env.run.inbox
-			then "Keep local work in your tracker. Use issue_show with an explicit issue id in the Inbox. The person confirms proposed moves."
+			then "Keep local work in your tracker. Use issue_show with an explicit issue id in the Inbox. Moving an issue to done completes immediately; other moves wait for confirmation."
 			else PROMPT })
 		-- Recover an attachment committed just before a host interruption.
 		start.assignment = issues.of_run(heiko.store, env.run.id)

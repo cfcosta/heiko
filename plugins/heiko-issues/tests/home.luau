@@ -175,6 +175,23 @@ t.case("an id that is given is taken as it is, once", function()
 	t.equal(run:tool("issue_create", { title = "b", id = "is-0000" }).issue.id ~= "is-0000", true)
 end)
 
+t.case("an agent workspace moves issues to Done automatically without confirmation", function()
+	local run = t.run({ id = "ceo-chat", owner = "agent-0199b283-f06a-722b-8c75-476700ee0001", inbox = true, now = "2026-11-05T09:00:00Z" })
+	local id = run:tool("issue_create", { title = "Publish live dashboard" }).issue.id
+	local res = run:tool("issue_propose", { id = id, to = "done", reason = "Published and verified." })
+	t.equal(res.issue.column, "done")
+	t.equal(res.line, "moved " .. id .. " to Done")
+	t.equal(res.move, nil)
+	t.equal(run:tool("issue_show", { id = id }).issue.column, "done")
+	t.equal(#run:owner_data().issues.moves, 0)
+
+	-- Non-done moves still wait for confirmation.
+	local other = run:tool("issue_create", { title = "Need API key" }).issue.id
+	local blocked = run:tool("issue_propose", { id = other, to = "blocked", reason = "Waiting on credentials" })
+	t.equal(blocked.issue.column, "ready")
+	t.equal(#run:owner_data().issues.moves, 1)
+end)
+
 t.fixture("demo", function()
 	local run = demo_run()
 	return {
