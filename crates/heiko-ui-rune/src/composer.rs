@@ -112,10 +112,6 @@ impl Editor {
     }
 }
 
-/// Fits eight full slash rows (border + padding + 8 rows + 7 gaps) without
-/// clipping the eighth row mid-line.
-const SLASH_POPOVER_MAX_H: f32 = 268.0;
-
 fn slash_option_row(
     editor: &Rc<Editor>,
     cmd: Command,
@@ -124,6 +120,7 @@ fn slash_option_row(
     t: &Theme,
 ) -> El {
     let choice = cmd.clone();
+    let pick = editor.press(move |state| state.select_slash(&choice));
     parts::slash_option_row(
         cmd.key(),
         &cmd.name,
@@ -132,7 +129,7 @@ fn slash_option_row(
         selected,
         compact,
         t,
-        editor.press(move |state| state.select_slash(&choice)),
+        move |state, _| pick(state),
     )
 }
 
@@ -238,8 +235,7 @@ fn draw_composer(
                 }
             },
         );
-        let mut popover =
-            parts::popover_box("slash-popover", Some(SLASH_POPOVER_MAX_H), t);
+        let mut popover = parts::slash_popover("slash-popover", t);
         let selected = s.selected_slash(suggestions.len());
         for (idx, cmd) in suggestions.into_iter().enumerate() {
             popover = popover.child(slash_option_row(

@@ -393,7 +393,7 @@ pub(super) fn draw_scoped_plugin_node(
     )
 }
 
-pub(super) fn read_overview(
+pub(crate) fn read_overview(
     workspace: &HeadlessWorkspace,
 ) -> Option<&heiko_ui_plugin::agents::Overview> {
     workspace

@@ -170,6 +170,8 @@ pub(super) fn has_overlay(state: &RuneShellState) -> bool {
     state.overlay != ShellOverlay::None
         || state.composer_popover.is_open()
         || !state.slash_suggestions().is_empty()
+        || state.team_composer_popover.is_open()
+        || !state.chat_suggestions().is_empty()
 }
 
 fn command(event: &KeyEvent, key: char) -> bool {

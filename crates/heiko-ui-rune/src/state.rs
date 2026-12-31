@@ -290,6 +290,9 @@ pub struct RuneShellState {
     pub composer_popover: ComposerPopover,
     /// Mutually exclusive inline popover above the sidebar team-chat composer.
     pub team_composer_popover: ComposerPopover,
+    /// The row of the agent chat's menu that Enter takes, or none once the
+    /// menu is dismissed.
+    chat_slash_index: Option<usize>,
     slash_index: Option<usize>,
     slash_choices: std::collections::BTreeMap<String, commands::Command>,
     pub(crate) slash_error: Option<&'static str>,
@@ -432,6 +435,7 @@ impl RuneShellState {
             repos_expanded: false,
             composer_popover: ComposerPopover::Closed,
             team_composer_popover: ComposerPopover::Closed,
+            chat_slash_index: Some(0),
             slash_index: Some(0),
             slash_choices: Default::default(),
             slash_error: None,
@@ -1160,6 +1164,7 @@ impl RuneShellState {
         });
         if changed {
             self.team_composer_popover.close();
+            self.chat_slash_index = Some(0);
             self.observation.record(|| ShellEvent::OwnerSelected(owner));
         }
     }
@@ -1378,6 +1383,7 @@ impl RuneShellState {
                 }
                 None | Some(ShellOverlay::None) => {
                     if !self.dismiss_slash_suggestions()
+                        && !self.dismiss_chat_suggestions()
                         && !self.composer_popover.close()
                         && !self.team_composer_popover.close()
                     {

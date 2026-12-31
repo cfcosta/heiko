@@ -90,3 +90,18 @@ pub fn app_view(
         None => Ok(drawn.view),
     }
 }
+
+/// What heiko-skills keeps for an agent: the skills its chat offers, and
+/// how many it has. Every agent of the demo has the person's and heiko's.
+pub fn owner_data(app: &heiko_luau_plugins::AppView) -> serde_json::Value {
+    let found = app.value["skills"]["found"].as_array();
+    let commands: serde_json::Map<_, _> = found
+        .into_iter()
+        .flatten()
+        .filter_map(|skill| {
+            let name = skill["name"].as_str()?.to_owned();
+            Some((name, skill["description"].clone()))
+        })
+        .collect();
+    serde_json::json!({ "commands": commands, "nav": app.value["nav"] })
+}

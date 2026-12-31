@@ -45,6 +45,15 @@ pub(crate) fn with_outside_press_dismiss(
     })
 }
 
+/// Fits eight full slash rows (border + padding + 8 rows + 7 gaps) without
+/// clipping the eighth row mid-line.
+const SLASH_POPOVER_MAX_H: f32 = 268.0;
+
+/// A menu of commands, which scrolls past eight.
+pub(crate) fn slash_popover(key: &'static str, t: &Theme) -> El {
+    popover_box(key, Some(SLASH_POPOVER_MAX_H), t)
+}
+
 pub(crate) fn with_popover_dismiss(
     container: El,
     on_escape: impl Fn(&mut RuneShellState) -> bool + 'static,
@@ -93,7 +102,7 @@ pub(crate) fn popover_option(
     label: impl Into<String>,
     active: bool,
     t: &Theme,
-    on_press: impl Fn(&mut RuneShellState) + 'static,
+    on_press: impl Fn(&mut RuneShellState, &mut rune::Tx) + 'static,
 ) -> El {
     let mut item = row()
         .key(key)
@@ -111,7 +120,7 @@ pub(crate) fn popover_option(
         .radius(radius::CONTROL)
         .hover_fill(t.card)
         .cursor(Cursor::Pointer)
-        .on_press(on_press);
+        .on_press_tx(on_press);
     if active {
         item = item.fill(t.card);
     }
@@ -139,7 +148,7 @@ pub(crate) fn model_picker_popover(
             choice.id.clone(),
             choice.active,
             t,
-            move |state| on_select(state, &id),
+            move |state, _| on_select(state, &id),
         )
         .child(
             text(&choice.id)
@@ -178,7 +187,7 @@ pub(crate) fn effort_picker_popover<T: Copy + 'static>(
                 label,
                 active,
                 t,
-                move |state| on_select(state, value),
+                move |state, _| on_select(state, value),
             )
             .child(
                 text(label)
@@ -232,7 +241,7 @@ pub(crate) fn mention_picker_popover(
                 repo_name.clone(),
                 false,
                 t,
-                move |state| on_select(state, &name),
+                move |state, _| on_select(state, &name),
             )
             .child(
                 text(mention_label)
@@ -254,7 +263,7 @@ pub(crate) fn slash_option_row(
     selected: bool,
     compact: bool,
     t: &Theme,
-    on_press: impl Fn(&mut RuneShellState) + 'static,
+    on_press: impl Fn(&mut RuneShellState, &mut rune::Tx) + 'static,
 ) -> El {
     let display_name = if name.starts_with('/') {
         name.to_owned()

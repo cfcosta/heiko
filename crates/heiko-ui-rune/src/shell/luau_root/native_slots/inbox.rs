@@ -44,7 +44,10 @@ use crate::{
         plugin_helpers::read_overview,
         ui_state::nav::open_tabs,
     },
-    state::ShownStep,
+    state::{
+        ShownStep,
+        commands::{ChatAction, ChatCommand},
+    },
 };
 
 pub(crate) const TEAM_CHAT_BODY: &str = "native/team-chat-body";
@@ -325,7 +328,9 @@ pub(crate) struct TeamChatComposer {
     model: String,
     effort: ReasoningEffort,
     available_models: Vec<String>,
-    agent_commands: Vec<(String, Option<String>)>,
+    /// The menu's rows while it is open, and the one Enter takes.
+    commands: Vec<ChatCommand>,
+    selected: usize,
     /// The names of the records that the message is about.
     about: Vec<String>,
     /// The app that the conversation stands beside.
@@ -362,6 +367,8 @@ impl TeamChatComposer {
             .find(|tab| tab.selected)
             .filter(|tab| matches!(tab.kind, SidebarRowKind::App { .. }))
             .map(|tab| tab.title);
+        let commands = state.chat_suggestions();
+        let selected = state.selected_chat_slash(commands.len());
         state.with_workspace(|ws| {
             let overview = read_overview(ws)?;
             let agent = overview.owner(ws.owner)?;
@@ -377,10 +384,6 @@ impl TeamChatComposer {
                 .into_iter()
                 .filter(|id| !id.is_empty() && seen.insert(id.clone()))
                 .collect();
-            let agent_commands = agent
-                .commands()
-                .map(|(cmd, hint)| (cmd.to_owned(), hint.map(str::to_owned)))
-                .collect();
             Some(Self {
                 agent_name: agent.name.clone(),
                 field_key,
@@ -392,7 +395,8 @@ impl TeamChatComposer {
                 model,
                 effort: agent.settings.effort,
                 available_models,
-                agent_commands,
+                commands,
+                selected,
             })
         })
     }
@@ -414,7 +418,9 @@ impl TeamChatComposer {
         let repo_names = parts::listed_repo_names(state);
 
         let mut container = parts::composer_container();
-        if state.team_composer_popover.is_open() {
+        if !self.commands.is_empty() {
+            container = self.slash_menu(container, compact, t);
+        } else if state.team_composer_popover.is_open() {
             container = parts::with_popover_dismiss(
                 container,
                 |s| s.team_composer_popover.close(),
@@ -424,8 +430,7 @@ impl TeamChatComposer {
             );
         }
 
-        if let Some(popover) = self.draw_popover(state, &repo_names, compact, t)
-        {
+        if let Some(popover) = self.draw_popover(state, &repo_names, t) {
             container = container.child(popover);
         }
 
@@ -451,6 +456,9 @@ impl TeamChatComposer {
                     .entry(edit_key.clone())
                     .or_insert_with(|| TextEdit::new(""))
             }))
+            .on_input_change(|s: &mut RuneShellState, _tx| {
+                s.chat_input_changed();
+            })
             .on_submit(move |s: &mut RuneShellState, _tx| {
                 if pending
                     || s.plugin_inputs
@@ -460,7 +468,12 @@ impl TeamChatComposer {
                 {
                     return;
                 }
-                submit_team_message(s, &submit_key, &submit_token);
+                let rows = s.chat_suggestions();
+                if let Some(row) = rows.get(s.selected_chat_slash(rows.len())) {
+                    pick_command(s, row, &submit_key, &submit_token);
+                } else {
+                    submit_team_message(s, &submit_key, &submit_token);
+                }
             });
         let input = if state.focus_agent_chat {
             input.on_mount(|s: &mut RuneShellState, tx| {
@@ -564,11 +577,67 @@ impl TeamChatComposer {
         container.child(shell)
     }
 
+    /// The menu above the message: the arrows move in it, Escape and a
+    /// press outside close it, and Enter takes the row that stands out.
+    fn slash_menu(&self, container: El, compact: bool, t: &Theme) -> El {
+        let mut menu = parts::slash_popover("team-slash-popover", t);
+        for (at, command) in self.commands.iter().enumerate() {
+            let (key, token) = (self.field_key.clone(), self.token.clone());
+            let picked = command.clone();
+            menu = menu.child(parts::slash_option_row(
+                command.key(),
+                &command.name,
+                Some(&command.hint),
+                &command.summary,
+                at == self.selected,
+                compact,
+                t,
+                move |s, tx| {
+                    pick_command(s, &picked, &key, &token);
+                    // The press took the cursor; the arguments come next.
+                    if picked.action == ChatAction::Write {
+                        tx.focus_when_shown("team-message", false);
+                    }
+                },
+            ));
+        }
+        let writing = self.field_key.clone();
+        parts::with_outside_press_dismiss(
+            container.on_key_preview(
+                move |s: &mut RuneShellState, event, tx| {
+                    if event.mods != rune::Mods::default()
+                        || s.plugin_inputs
+                            .get(&writing)
+                            .is_some_and(TextEdit::is_composing)
+                    {
+                        return false;
+                    }
+                    match event.key {
+                        rune::Key::Escape => s.dismiss_chat_suggestions(),
+                        rune::Key::Down | rune::Key::Up => {
+                            let forward = event.key == rune::Key::Down;
+                            let Some(key) = s.move_chat_selection(forward)
+                            else {
+                                return false;
+                            };
+                            tx.scroll_into_view_in("team-slash-popover", key);
+                            true
+                        }
+                        _ => false,
+                    }
+                },
+            ),
+            |s| {
+                s.dismiss_chat_suggestions();
+            },
+        )
+        .child(menu)
+    }
+
     fn draw_popover(
         &self,
         state: &RuneShellState,
         repo_names: &[String],
-        compact: bool,
         t: &Theme,
     ) -> Option<El> {
         match state.team_composer_popover {
@@ -645,68 +714,38 @@ impl TeamChatComposer {
                     },
                 )
             }
-            ComposerPopover::Slash => {
-                let mut picker =
-                    parts::popover_box("team-slash-popover", Some(220.0), t);
-                let clear_key = self.field_key.clone();
-                picker = picker.child(parts::slash_option_row(
-                    "team-slash-clear",
-                    "/clear",
-                    None,
-                    "Clear the draft",
-                    false,
-                    compact,
-                    t,
-                    move |s| {
-                        s.plugin_inputs.remove(&clear_key);
-                        s.team_composer_popover.close();
-                    },
-                ));
-                let settings_token = self.token.clone();
-                picker = picker.child(parts::slash_option_row(
-                    "team-slash-settings",
-                    "/settings",
-                    None,
-                    "Open agent settings",
-                    false,
-                    compact,
-                    t,
-                    move |s| {
-                        s.team_composer_popover.close();
-                        try_dispatch(
-                            s,
-                            &json!({
-                                "kind": "agent_workspace_settings",
-                                "token": settings_token,
-                            }),
-                        );
-                    },
-                ));
-                for (cmd, hint) in &self.agent_commands {
-                    let trimmed = cmd.trim_start_matches('/');
-                    let field_key = self.field_key.clone();
-                    let insert = format!("/{trimmed} ");
-                    picker = picker.child(parts::slash_option_row(
-                        format!("team-slash-{trimmed}"),
-                        trimmed,
-                        hint.as_deref(),
-                        "Agent command",
-                        false,
-                        compact,
-                        t,
-                        move |s| {
-                            s.plugin_inputs.insert(
-                                field_key.clone(),
-                                TextEdit::new(insert.clone()),
-                            );
-                            s.team_composer_popover.close();
-                        },
-                    ));
-                }
-                Some(picker)
-            }
             _ => None,
         }
+    }
+}
+
+fn pick_command(
+    state: &mut RuneShellState,
+    command: &ChatCommand,
+    field_key: &str,
+    token: &str,
+) {
+    match command.action {
+        ChatAction::ClearDraft => {
+            state.team_composer_popover.close();
+            state.plugin_inputs.remove(field_key);
+        }
+        ChatAction::Settings => {
+            state.team_composer_popover.close();
+            // Settings opened from the button leave the draft as it is.
+            if state
+                .plugin_inputs
+                .get(field_key)
+                .is_some_and(|edit| edit.text.trim_start().starts_with('/'))
+            {
+                state.plugin_inputs.remove(field_key);
+            }
+            try_dispatch(
+                state,
+                &json!({ "kind": "agent_workspace_settings", "token": token }),
+            );
+        }
+        ChatAction::Write => state.write_chat_command(command),
     }
 }
 
@@ -1150,7 +1189,8 @@ mod tests {
             model: "gpt-5.4-mini".into(),
             effort: ReasoningEffort::Medium,
             available_models: vec!["gpt-5.4-mini".into(), "gpt-5.4".into()],
-            agent_commands: vec![("triage".into(), Some("<id>".into()))],
+            commands: Vec::new(),
+            selected: 0,
             about: Vec::new(),
             app: None,
         }
@@ -1216,7 +1256,7 @@ mod tests {
     }
 
     #[test]
-    fn team_chat_composer_popovers_render_model_effort_and_slash_options() {
+    fn team_chat_composer_popovers_render_model_and_effort_options() {
         use rune::{Cx, Env, Runtime};
 
         fn view(state: &RuneShellState, _: &mut Cx<RuneShellState>) -> El {
@@ -1231,7 +1271,6 @@ mod tests {
         for (popover, expected_key) in [
             (ComposerPopover::Model, "team-model-picker-popover"),
             (ComposerPopover::Effort, "team-effort-picker-popover"),
-            (ComposerPopover::Slash, "team-slash-popover"),
         ] {
             let mut state = RuneShellState::new(324.0);
             state.team_composer_popover = popover;

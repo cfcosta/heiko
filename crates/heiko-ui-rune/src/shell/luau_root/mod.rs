@@ -40,7 +40,7 @@ use input::Input;
 pub(crate) use live::Live;
 use live::ScopedMountKey;
 pub(crate) use native_slots::inbox::active_agent_chat;
-pub(crate) use plugin_helpers::plugin_scope_denied;
+pub(crate) use plugin_helpers::{plugin_scope_denied, read_overview};
 pub(crate) use scoped_plugin::Scope as ScreenScope;
 
 pub(crate) const MAX_LABEL_BYTES: usize = 256;

@@ -272,6 +272,10 @@ impl DemoHost {
                 (!kept.is_null()).then(|| (plugin.to_owned(), kept))
             })
             .collect();
+            values.insert(
+                heiko_luau_plugins::names::SKILLS.to_owned(),
+                crate::skills::owner_data(&self.skills_app),
+            );
             if id == heiko_ui_plugin::sample::CEO {
                 values.insert(
                     heiko_luau_plugins::names::OUTPUTS.to_owned(),

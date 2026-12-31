@@ -2,7 +2,8 @@
 
 A skill is a folder with a `SKILL.md` file. YAML frontmatter gives its
 name and description. The rest of the file holds the instructions.
-A message beginning with `/name` requests that skill.
+A message beginning with `/name` requests that skill. The `/` menu of an
+agent's chat lists every skill the agent has.
 
 The four built-in skills cover agent workspaces, apps, context
 management and recursive analysis. Add [optional skills](../../examples/skills/)
