@@ -986,8 +986,14 @@ pub(crate) async fn dispatch_host_command(
                 crate::agents_bridge::operation(name).ok_or_else(|| {
                     format!("`{name}` cannot be called {context}")
                 })?;
-            crate::agents_bridge::call(agents, place.actor(), op, call.args)
-                .await
+            crate::agents_bridge::call(
+                agents,
+                place.actor(),
+                None,
+                op,
+                call.args,
+            )
+            .await
         }
     }
     .map(ToolReply::success)

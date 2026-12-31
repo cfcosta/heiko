@@ -629,8 +629,10 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     .min_w(0.0)
                     .radius(radius::CONTROL);
             } else {
+                // A link lines up with the text around it.
+                let link = style.tone == Some(GraphTone::Info);
                 button = button
-                    .px(sp(2.0))
+                    .px(sp(if link { 0.0 } else { 2.0 }))
                     .center()
                     .shrink_by(0.0)
                     .radius(radius::CONTROL);

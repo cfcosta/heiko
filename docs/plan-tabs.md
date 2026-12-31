@@ -35,12 +35,16 @@ change. No step keeps a shim for what it replaces.
   gets the three sizes.
 - The actions of Review & ship move there, and that screen is deleted.
 
-## 4. Steps lead to the thing
+## 4. Steps lead to the thing (built 2026-12-31)
 
-- `app_press` says which record it changed. Cards and rows can carry a
-  `record`.
-- A step opens the page and marks the record. The agent's face on the
-  record leads back to the step.
+- An app names its records: `record` on a card or a timeline entry,
+  `records` on a table. The host compares how they are drawn before and
+  after a press, and keeps the step that pressed.
+- A step shows the records it changed. Each one opens its page and marks
+  it. The agent's face on a record leads back to the step, in the chat
+  beside the app or in the session that did it.
+- `heiko --demo --snap` takes `--script` and `--at`, for a picture after
+  a click.
 
 ## 5. A change to an app
 

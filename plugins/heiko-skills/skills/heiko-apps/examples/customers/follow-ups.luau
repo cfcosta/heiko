@@ -23,6 +23,7 @@ return function(data, records, today)
 			detail = if detail ~= "" then detail else nil,
 			badge = record.stage,
 			tone = if record.date < today then "warn" else "info",
+			record = customers.key(record),
 			children = {
 				ui.row({
 					customers.open(record, "Follow-ups"),

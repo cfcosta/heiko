@@ -34,10 +34,12 @@ type TimelineItem = {
 	detail: string?,
 	badge: string?,
 	tone: Tone?,
+	record: string?,
 	children: { Piece },
 }
 
-type Piece = { piece: "stack" | "row" | "card", children: { Piece } }
+type Piece = { piece: "stack" | "row", children: { Piece } }
+	| { piece: "card", children: { Piece }, record: string? }
 	| { piece: "heading", text: string }
 	| { piece: "text", text: string }
 	| { piece: "prose", markdown: string }
@@ -66,7 +68,7 @@ type Piece = { piece: "stack" | "row" | "card", children: { Piece } }
 	| { piece: "chart", kind: ChartKind?, title: string?, series: { ChartPoint }, unit: string? }
 	| { piece: "timeline", items: { TimelineItem } }
 	| { piece: "drawer", trigger: string, title: string, kind: ButtonKind?, children: { Piece } }
-	| { piece: "table", head: { string }, rows: { { Piece } }, sortable: boolean?, searchable: boolean? }
+	| { piece: "table", head: { string }, rows: { { Piece } }, records: { string }?, sortable: boolean?, searchable: boolean? }
 	| {
 		piece: "input",
 		id: string,
@@ -93,6 +95,9 @@ type View = {
 	selected: number,
 	token: string,
 	body: Piece,
+	-- The records an agent changed last, and the one a step led to.
+	marks: { [string]: string }?,
+	shown: { record: string, count: number }?,
 	can_restore: boolean,
 	choices: { [string]: string }?,
 	disclosures: { number }?,
@@ -106,6 +111,7 @@ type View = {
 
 type Request = { op: "select", page: number }
 	| { op: "press", button: number }
+	| { op: "show_step", record: string }
 	| { op: "export", download: number }
 	| { op: "pick_choice", id: string, value: string }
 	| { op: "toggle_disclosure", index: number }
@@ -323,7 +329,31 @@ local function render(
 		end
 	end
 
-	local function draw(node: Piece, link: boolean?): heiko.Piece
+	local function mark_of(record: string?): string?
+		return if record ~= nil and view.marks ~= nil then view.marks[record] else nil
+	end
+
+	-- The face of the agent that changed a record last. It leads to the
+	-- step, as the step leads to the record.
+	local function with_face(record: string?, piece: heiko.Piece): heiko.Piece
+		local name = mark_of(record)
+		if record == nil or name == nil then
+			return piece
+		end
+		local face = ui.style(
+			ui.button(kit.initial(view.agent), action(view, { op = "show_step", record = record }), "app-face-" .. record),
+			{ variant = "chip", accessible_name = view.agent .. " changed " .. name .. ". Show the step" }
+		)
+		return kit.row({ piece, face }, "small", "center")
+	end
+
+	local function revealed(record: string?): string?
+		local shown = view.shown
+		if shown == nil or record == nil or shown.record ~= record then return nil end
+		return record .. "-" .. tostring(shown.count)
+	end
+
+	local function draw(node: Piece, link: ("fills" | "fits")?): heiko.Piece
 		if node.piece == "heading" then
 			return kit.heading(node.text)
 		elseif node.piece == "text" then
@@ -572,14 +602,16 @@ local function render(
 						then kit.stack({ title_group, badge }, "none")
 						else kit.between({ title_group, badge }, "small", "center")
 				end
-				local body_parts: { heiko.Piece } = { header }
+				local body_parts: { heiko.Piece } = { with_face(item.record, header) }
 				if item.detail and item.detail ~= "" then
 					table.insert(body_parts, kit.caption(item.detail, "neutral"))
 				end
 				for _, child in item.children do
 					table.insert(body_parts, draw(child))
 				end
-				table.insert(entries, kit.card(body_parts, { surface = "inset", spacing = "small" }))
+				table.insert(entries, kit.card(body_parts, {
+					surface = "inset", spacing = "small", reveal = revealed(item.record),
+				}))
 			end
 			if #entries == 0 then
 				return kit.caption("No events", "neutral")
@@ -638,6 +670,7 @@ local function render(
 				texts: { string },
 				wide: { string | heiko.Piece }?,
 				card: heiko.Piece?,
+				reveal: string?,
 			}
 			local visible: { RenderedRow } = {}
 
@@ -664,6 +697,7 @@ local function render(
 					local row: { string | heiko.Piece } = {}
 					local fields: { heiko.Piece } = {}
 					local record = subject(cells[1])
+					local key = if node.records then node.records[row_idx] else nil
 					local details: { heiko.Piece } = {}
 					local columns = math.max(1, math.floor((width - 24) / 104))
 					local function flush()
@@ -676,13 +710,14 @@ local function render(
 						local piece: heiko.Piece
 						if column == 1 and record and cell.piece == "stack" then
 							local subtitle = cell.children[2]
-							local lines: { heiko.Piece } = { kit.row({ draw(cell.children[1], true) }, "none") }
+							local lines: { heiko.Piece } = { kit.row({ with_face(key, draw(cell.children[1], if mark_of(key) then "fits" else "fills")) }, "none") }
 							if subtitle.piece == "text" and subtitle.text ~= "" then
 								table.insert(lines, kit.caption(subtitle.text))
 							end
 							piece = ui.style(ui.stack(lines), { spacing = "none", grow = not narrow })
 						else
 							piece = draw(cell)
+							if column == 1 then piece = with_face(key, piece) end
 						end
 						if not narrow then
 							table.insert(row, piece)
@@ -704,13 +739,14 @@ local function render(
 						table.insert(visible, {
 							original_index = row_idx,
 							texts = cell_texts,
-							card = kit.card(fields, "normal"),
+							card = kit.card(fields, { spacing = "normal", reveal = revealed(key) }),
 						})
 					else
 						table.insert(visible, {
 							original_index = row_idx,
 							texts = cell_texts,
 							wide = row,
+							reveal = revealed(key),
 						})
 					end
 				end
@@ -788,25 +824,31 @@ local function render(
 					)
 				end
 				local rows: { { string | heiko.Piece } } = {}
+				local reveals: { [number]: string } = {}
 				for _, entry in visible do
 					if entry.wide then
 						table.insert(rows, entry.wide)
+						if entry.reveal then reveals[#rows] = entry.reveal end
 					end
 				end
 				table_body = kit.table(head_cells, rows, {
 					row_spacing = "normal",
+					reveals = reveals,
 					empty = if filter_query then "No matching rows" else "No rows",
 					empty_tone = "neutral",
 				})
 			else
 				local rows: { { string | heiko.Piece } } = {}
+				local reveals: { [number]: string } = {}
 				for _, entry in visible do
 					if entry.wide then
 						table.insert(rows, entry.wide)
+						if entry.reveal then reveals[#rows] = entry.reveal end
 					end
 				end
 				table_body = kit.table(node.head, rows, {
 					row_spacing = "normal",
+					reveals = reveals,
 					empty = if filter_query then "No matching rows" else nil,
 				})
 			end
@@ -853,7 +895,7 @@ local function render(
 			local variant = button_variant(node.kind)
 			local style: heiko.Style = { variant = variant, disabled = locked }
 			if link then
-				style.grow = true
+				style.grow = link == "fills"
 				style.tone = "info"
 			end
 			local anchor_key = "app-button-" .. idx
@@ -890,9 +932,11 @@ local function render(
 			return ui.style(ui.button(node.label, press, anchor_key), style)
 		end
 		local pieces: { heiko.Piece } = {}
+		local record = if node.piece == "card" then node.record else nil
 		local horizontal = node.piece == "row" and (not compact or fits_line(node.children, width))
 		for _, child in node.children do
 			local item = draw(child)
+			if #pieces == 0 then item = with_face(record, item) end
 			if horizontal and (child.piece == "stack" or child.piece == "card" or child.piece == "input" or child.piece == "metric") then
 				-- Neither native slots nor already styled pieces accept a second style.
 				item = ui.style(ui.stack({ item }), { grow = true })
@@ -900,7 +944,7 @@ local function render(
 			table.insert(pieces, item)
 		end
 		if node.piece == "card" then
-			return kit.card(pieces, "small")
+			return kit.card(pieces, { spacing = "small", reveal = revealed(record) })
 		elseif node.piece == "row" then
 			local first, last = node.children[1], node.children[#node.children]
 			if first and first.piece == "heading" and last.piece == "row"

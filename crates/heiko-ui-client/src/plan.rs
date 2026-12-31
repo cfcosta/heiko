@@ -858,6 +858,7 @@ impl Budget {
             ("max_width", style.max_width.is_none() || layout),
             ("meter", style.meter.is_none() || text),
             ("stick_bottom", style.stick_bottom.is_none() || layout),
+            ("reveal", style.reveal.is_none() || layout),
         ] {
             if !valid {
                 return Err(error(
@@ -872,6 +873,7 @@ impl Budget {
             ("kbd", style.kbd.as_deref()),
             ("badge", style.badge.as_deref()),
             ("meter", style.meter.as_deref()),
+            ("reveal", style.reveal.as_deref()),
         ] {
             if let Some(text) = value {
                 self.charge(text, &format!("{path}.{field}"))?;
@@ -1107,6 +1109,21 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(reused.path, "plan.children[1].children[0].token");
+    }
+
+    #[test]
+    fn only_a_layout_can_be_the_part_a_person_was_led_to() {
+        let led = |content| Node::Styled {
+            style: Style {
+                reveal: Some("customer-2-1".into()),
+                ..Style::default()
+            },
+            content: Box::new(content),
+        };
+        let plan = led(stack(vec![text("Orbit Freight")]));
+        assert!(Plan::new(plan, Limits::default()).is_ok());
+        let err = Plan::new(led(text("Orbit")), Limits::default()).unwrap_err();
+        assert_eq!(err.path, "plan.style.reveal");
     }
 
     #[test]

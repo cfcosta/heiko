@@ -7,9 +7,11 @@ use std::{
     num::NonZeroU16,
 };
 
+mod records;
 mod sheet;
 pub use heiko_identity::AppId;
 use heiko_identity::RequestId;
+pub use records::{Change, MAX_CHANGES, Place, Seen, Step};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use sheet::Sheet;
@@ -109,7 +111,9 @@ impl FieldText {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
 #[serde(try_from = "String")]
 pub struct Label(String);
 
@@ -260,6 +264,9 @@ pub struct TimelineItem {
     pub badge: Option<Label>,
     #[serde(default)]
     pub tone: Tone,
+    /// The record the entry is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<Label>,
     #[serde(default)]
     pub children: Vec<Piece>,
 }
@@ -294,10 +301,16 @@ pub enum Piece {
     },
     Card {
         children: Vec<Self>,
+        /// The record the card is about, by a short stable key.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        record: Option<Label>,
     },
     Table {
         head: Vec<Label>,
         rows: Vec<Vec<Self>>,
+        /// The record of each row, or none at all.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        records: Vec<Label>,
         #[serde(default)]
         sortable: bool,
         #[serde(default)]
@@ -616,6 +629,12 @@ impl TryFrom<Layout> for View {
                             "Use 1 to 8 named columns with one cell per column",
                         );
                     }
+                    Piece::Table { rows, records, .. }
+                        if !records.is_empty()
+                            && records.len() != rows.len() =>
+                    {
+                        return Err("Give a record for each row, or none");
+                    }
                     Piece::Progress { value, .. } if *value > 100 => {
                         return Err("Progress value must be between 0 and 100");
                     }
@@ -694,7 +713,7 @@ impl Page {
             match node {
                 Piece::Row { children }
                 | Piece::Stack { children }
-                | Piece::Card { children }
+                | Piece::Card { children, .. }
                 | Piece::Disclosure { children, .. }
                 | Piece::Drawer { children, .. } => {
                     stack.extend(children.iter().rev().map(child))
@@ -780,6 +799,21 @@ pub struct App {
     /// Drafts belong to this installation, even if the same program is restored.
     pub installation: Edition,
     pub can_revert: bool,
+    /// The last presses, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<Change>,
+}
+
+impl App {
+    /// The step that last changed `record`, and the record as it left it.
+    /// None when a person changed it last.
+    pub fn changed_by(&self, record: &Label) -> Option<(&Step, &Place)> {
+        let (change, place) = self.changes.iter().rev().find_map(|change| {
+            let mut places = change.records.iter();
+            Some((change, places.find(|place| place.record == *record)?))
+        })?;
+        Some((change.step.as_ref()?, place))
+    }
 }
 
 #[cfg(test)]

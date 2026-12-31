@@ -139,6 +139,14 @@ struct Args {
     #[arg(long, value_name = "PATH")]
     snap: Option<PathBuf>,
 
+    /// Replay clicks and keys from a Rune script before the snapshot
+    #[arg(long, value_name = "FILE.json", requires = "snap")]
+    script: Option<PathBuf>,
+
+    /// Take the snapshot after this many seconds
+    #[arg(long, value_name = "SECONDS", requires = "snap")]
+    at: Option<f64>,
+
     /// Select a named Rune scene (inbox, new_run, run, search, slash)
     #[arg(long, value_name = "NAME")]
     scene: Option<String>,
@@ -189,6 +197,14 @@ impl Args {
         if let Some(path) = &self.snap {
             forwarded.push("--snap".to_owned());
             forwarded.push(path.display().to_string());
+        }
+        if let Some(path) = &self.script {
+            forwarded.push("--script".to_owned());
+            forwarded.push(path.display().to_string());
+        }
+        if let Some(at) = self.at {
+            forwarded.push("--at".to_owned());
+            forwarded.push(at.to_string());
         }
         if let Some(scene) = &self.scene {
             forwarded.push("--scene".to_owned());
@@ -1804,6 +1820,10 @@ mod tests {
                 "1440x900",
                 "--snap",
                 "/tmp/out.png",
+                "--script",
+                "/tmp/clicks.json",
+                "--at",
+                "1.5",
             ])
             .unwrap(),
             Args {
@@ -1814,6 +1834,8 @@ mod tests {
                 phone: true,
                 frame: Some((1440.0, 900.0)),
                 snap: Some(PathBuf::from("/tmp/out.png")),
+                script: Some(PathBuf::from("/tmp/clicks.json")),
+                at: Some(1.5),
                 ..Args::default()
             }
         );

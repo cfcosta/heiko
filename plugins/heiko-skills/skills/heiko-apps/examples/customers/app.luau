@@ -14,7 +14,7 @@ function app.view(data, ctx)
 		if editing and editing.page == title then
 			return {
 				title = title,
-				record = editing.id and "customer-" .. tostring(editing.id),
+				record = editing.id and customers.key(editing),
 				body = customers.editor(data),
 			}
 		end

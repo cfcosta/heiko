@@ -2541,10 +2541,13 @@ fn an_agent_builds_an_app_from_the_guide_and_uses_it_in_another_session() {
     let first = run("app_publish", saved["revision"].clone());
     assert_eq!(first["view"]["title"], "Notes");
     assert_eq!(run("app_list", json!({}))[0]["target"], first["target"]);
-    let saved = run(
+    let mut saved = run(
         "app_press",
         json!({"target":first["target"],"page":1,"button":1,"fields":{"note":"call Jo"}}),
     );
+    // The guide's notes are plain text, with no record to name.
+    let changed = saved.as_object_mut().unwrap().remove("changed");
+    assert_eq!(changed, Some(json!([])));
     let read = run("app_read", json!({"app":"notes"}));
     assert_eq!(read["data"]["notes"], json!(["call Jo"]));
     assert_eq!(read["app"], saved);
@@ -2555,7 +2558,10 @@ fn an_agent_builds_an_app_from_the_guide_and_uses_it_in_another_session() {
     let [app] = agent.apps.as_slice() else {
         panic!("Expected exactly one app")
     };
-    assert_eq!(json!(app), saved);
+    assert_eq!(app.changes.len(), 1);
+    let mut shown = json!(app);
+    shown.as_object_mut().unwrap().remove("changes");
+    assert_eq!(shown, saved);
     let submit = AgentAction::SubmitApp(heiko_agents::apps::Submit {
         target: app.target.clone(),
         page: 1.try_into().unwrap(),
@@ -2689,7 +2695,7 @@ fn an_assignee_returns_work_to_the_original_sender_after_a_rename() {
     };
     let cmd = serde_json::from_value(json!({"reply": response})).unwrap();
     assert!(
-        block_on_io(f.agents.downgrade().call(blocked, cmd))
+        block_on_io(f.agents.downgrade().call(blocked, None, cmd))
             .unwrap_err()
             .contains("Chain limit")
     );

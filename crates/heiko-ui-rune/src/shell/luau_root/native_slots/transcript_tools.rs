@@ -286,6 +286,12 @@ pub(crate) fn project_tool(
             Some(StepBody::Fallback(summary)) => Some(summary.clone()),
             _ => None,
         },
+        changed: Vec::new(),
+        shown: state
+            .shown_step
+            .as_ref()
+            .filter(|shown| shown.is(&run.id, call_id))
+            .map(|shown| shown.count),
     };
     let Some(native) = native else {
         return row;

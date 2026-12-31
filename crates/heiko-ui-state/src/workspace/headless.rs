@@ -1048,17 +1048,28 @@ impl HeadlessWorkspace {
             .pop_if(|entry| Thing::of(&entry.route) == Thing::of(&self.route));
         let mut events: Vec<_> =
             self.settle_tab(false, now).into_iter().collect();
-        if let Some(thing) = Thing::of(&self.route)
-            && let Some(size) = self.tabs().size(&thing)
-        {
-            let shown = match size {
-                TabSize::Session | TabSize::Both if !beside => TabSize::Thing,
-                TabSize::Session => TabSize::Both,
-                size => size,
-            };
-            events.extend(self.resize_tab(&thing, shown, now));
-        }
+        events.extend(self.show_half(TabSize::Thing, beside, now));
         events
+    }
+
+    /// Shows the half `half` of the tab on show, `beside` the other one or
+    /// alone where both do not fit.
+    pub fn show_half(
+        &mut self,
+        half: TabSize,
+        beside: bool,
+        now: u64,
+    ) -> Option<WorkspaceEvent> {
+        let thing = Thing::of(&self.route)?;
+        let size = self.tabs().size(&thing)?;
+        let shown = if size == half {
+            half
+        } else if beside {
+            TabSize::Both
+        } else {
+            half
+        };
+        self.resize_tab(&thing, shown, now)
     }
 
     /// Closes the tab of `thing`; its session goes on. The one on show
@@ -2273,6 +2284,24 @@ mod tab_tests {
         assert_eq!(next.tabs().size(&crm), Some(TabSize::Session));
     }
 
+    #[test]
+    fn a_hidden_half_shows_beside_the_other_where_both_fit() {
+        let mut ws = workspace();
+        go(&mut ws, app("crm"), 2);
+        let crm = Thing::of(&app("crm")).unwrap();
+        let mut show = |from, half, beside| {
+            ws.resize_tab(&crm, from, 3);
+            ws.show_half(half, beside, 4);
+            ws.tabs().size(&crm).unwrap()
+        };
+        assert_eq!(show(TabSize::Thing, TabSize::Session, true), TabSize::Both);
+        assert_eq!(
+            show(TabSize::Both, TabSize::Session, false),
+            TabSize::Session
+        );
+        assert_eq!(show(TabSize::Thing, TabSize::Thing, true), TabSize::Thing);
+    }
+
     /// Whatever the person opens, closes or goes back to: an app or a run
     /// on show has a tab, each thing has at most one, and closing one
     /// leaves every session as it was.
@@ -2325,6 +2354,26 @@ mod tab_tests {
             }
             let shown = ws.route().clone();
             ws.settle_tab(is_app(&shown), now);
+            if tc.draw(gs::booleans()) {
+                let half = if tc.draw(gs::booleans()) {
+                    TabSize::Thing
+                } else {
+                    TabSize::Session
+                };
+                let size = |ws: &HeadlessWorkspace| {
+                    ws.tabs().size(&Thing::of(ws.route())?)
+                };
+                let before = size(&ws);
+                ws.show_half(half, beside, now);
+                let after = size(&ws);
+                assert_eq!(after.is_some(), before.is_some());
+                if after.is_some() && before != Some(half) {
+                    let both = beside.then_some(TabSize::Both);
+                    assert_eq!(after, both.or(Some(half)));
+                } else {
+                    assert_eq!(after, before);
+                }
+            }
             let tabs = open(&ws);
             assert_eq!(ws.route(), &shown);
             if is_app(&shown) || shown.run().is_some() {

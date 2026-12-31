@@ -11,11 +11,15 @@ local codemode_card = require("./codemode-card")
 local tabs = require("./tabs")
 
 type Fallback = { args: string?, output: string?, output_is_error: boolean, error: string? }
+type ChangedLink = { title: string, run: string, call: string, record: number? }
 export type ToolRow = {
 	kind: "tool", call_id: string, tool: string, subject: string, receipt: string, mark: string, expanded: boolean,
 	has_body: boolean, always_open: boolean, mark_slot: string?, receipt_slot: string?, body_slot: string?,
 	action_slot: string?, badge_slots: { string }, card_body_slots: { string }, stat_slots: { string },
 	fallback: Fallback?,
+	-- What the step changed in an app, and how often a record led here.
+	changed: { ChangedLink }?,
+	shown: number?,
 }
 
 local function render_fallback(fallback: Fallback): heiko.Piece
@@ -37,7 +41,7 @@ local function render_fallback(fallback: Fallback): heiko.Piece
 	return kit.stack(sections, "small")
 end
 
-local function render_row(
+local function render_card(
 	row: ToolRow,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren,
@@ -157,6 +161,28 @@ local function render_row(
 	end
 
 	return kit.stack(sections, "none")
+end
+
+local function render_row(
+	row: ToolRow,
+	nav: heiko.Navigation,
+	children: heiko.RootChildren,
+	window: heiko.Window
+): heiko.Piece
+	local card = render_card(row, nav, children, window)
+	if row.changed ~= nil then
+		local links: { heiko.Piece } = {}
+		for _, link in row.changed do
+			table.insert(links, kit.button(link.title, kit.dispatch({
+				kind = "agent_show_change", run = link.run, call = link.call, record = link.record,
+			}), "changed-" .. link.call .. "-" .. link.title, "secondary"))
+		end
+		card = kit.stack({ card, kit.row(links, "small", "center") }, "small")
+	end
+	if row.shown ~= nil then
+		return ui.style(ui.stack({ card }), { reveal = "step-" .. row.call_id .. "-" .. tostring(row.shown) })
+	end
+	return card
 end
 
 return table.freeze({ render_row = render_row })

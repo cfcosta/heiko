@@ -43,6 +43,10 @@ pub struct Style {
     pub meter: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stick_bottom: Option<bool>,
+    /// The person was led here. It stands out, and each new value scrolls
+    /// it into view once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reveal: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

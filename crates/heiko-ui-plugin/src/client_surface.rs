@@ -423,6 +423,11 @@ pub trait ClientActionHost: ClientSurfaceHost {
         request_id: Option<OperationId>,
     );
     fn navigate_run(&mut self, run_id: RunId);
+    /// Shows the call `call` of `run`, beside the thing on show when the
+    /// run is its session.
+    fn show_step(&mut self, _run: &RunId, _call: &str) {}
+    /// Shows the thing of the tab when its session hides it.
+    fn show_thing(&mut self) {}
     fn go_back(&mut self) {}
     /// Open a newly created workspace once its owner reaches the catalog.
     fn navigate_owner(&mut self, _owner: OwnerId) {}

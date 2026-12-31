@@ -65,9 +65,11 @@ fn replacement_and_rollback_keep_edits_across_restarts() {
         let r = &f.registry;
         let first = f.install(LIST).await.unwrap();
         let text = "]]\nreturn require('agent') --";
-        r.submit_app(f.id, submit(&first, text)).await.unwrap();
+        r.submit_app(f.id, submit(&first, text), None)
+            .await
+            .unwrap();
         assert!(
-            r.submit_app(f.id, submit(&first, "late retry"))
+            r.submit_app(f.id, submit(&first, "late retry"), None)
                 .await
                 .is_err()
         );
@@ -75,7 +77,7 @@ fn replacement_and_rollback_keep_edits_across_restarts() {
         let updated = f.install(&next).await.unwrap();
         assert!(updated.can_revert);
         let edited = r
-            .submit_app(f.id, submit(&updated, "after update"))
+            .submit_app(f.id, submit(&updated, "after update"), None)
             .await
             .unwrap();
         let other = Fixture::open(home.path()).await;
@@ -126,7 +128,7 @@ fn rejects_unusable_replacements_and_failed_interactions_before_writing() {
         );
         let live = f.install(&bad_update).await.unwrap();
         assert!(
-            r.submit_app(f.id, submit(&live, "should not commit"))
+            r.submit_app(f.id, submit(&live, "should not commit"), None)
                 .await
                 .is_err()
         );
@@ -146,13 +148,13 @@ fn one_edition_accepts_exactly_one_writer_and_only_its_own_fields() {
         wrong
             .fields
             .insert("url".into(), "foreign".to_owned().try_into().unwrap());
-        assert!(r.submit_app(f.id, wrong).await.is_err());
+        assert!(r.submit_app(f.id, wrong, None).await.is_err());
         let mut wrong = submit(&first, "ignored");
         wrong.button = 2.try_into().unwrap();
-        assert!(r.submit_app(f.id, wrong).await.is_err());
+        assert!(r.submit_app(f.id, wrong, None).await.is_err());
         let (a, b) = tokio::join!(
-            r.submit_app(f.id, submit(&first, "A")),
-            r.submit_app(f.id, submit(&first, "B"))
+            r.submit_app(f.id, submit(&first, "A"), None),
+            r.submit_app(f.id, submit(&first, "B"), None)
         );
         assert_ne!(a.is_ok(), b.is_ok());
         let read = r.read_app(f.id, &first.target.app).await.unwrap();
@@ -185,8 +187,8 @@ fn an_unchanged_field_uses_the_initial_value_and_an_explicit_empty_edit_clears_i
         let first = f.install(&code).await.unwrap();
         let mut untouched = submit(&first, "");
         untouched.fields.clear();
-        let second = r.submit_app(f.id, untouched).await.unwrap();
-        r.submit_app(f.id, submit(&second, "")).await.unwrap();
+        let second = r.submit_app(f.id, untouched, None).await.unwrap();
+        r.submit_app(f.id, submit(&second, ""), None).await.unwrap();
         let read = r.read_app(f.id, &first.target.app).await.unwrap();
         assert_eq!(read["data"]["items"], json!(["Ada", ""]));
     });
@@ -216,8 +218,10 @@ fn exports_are_read_only_snapshots_resolved_from_the_visible_version() {
             view = function"#,
             );
         let first = f.install(&source).await.unwrap();
-        let edited =
-            r.submit_app(f.id, submit(&first, "Olá, Jo")).await.unwrap();
+        let edited = r
+            .submit_app(f.id, submit(&first, "Olá, Jo"), None)
+            .await
+            .unwrap();
         let request = |app: &App, n| Export {
             target: app.target.clone(),
             page: 1.try_into().unwrap(),
@@ -275,7 +279,7 @@ return {
         }
         let live = f.install(source).await.unwrap();
         for input in ["extra", "nil", "debug", "deep"] {
-            let result = r.submit_app(f.id, submit(&live, input)).await;
+            let result = r.submit_app(f.id, submit(&live, input), None).await;
             assert!(result.is_err(), "{input}");
         }
         let export = Export {

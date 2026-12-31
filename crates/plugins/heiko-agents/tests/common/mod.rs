@@ -91,7 +91,7 @@ mod program {
         let send = async |request| {
             let command = Command::Workspace(serde_json::from_value(request)?);
             client
-                .call(Actor::direct(id), command)
+                .call(Actor::direct(id), None, command)
                 .await
                 .map_err(anyhow::Error::msg)
         };
@@ -120,6 +120,7 @@ mod program {
             .downgrade()
             .call(
                 Actor::direct(id),
+                None,
                 Command::Program(Program::Publish { stamp }),
             )
             .await

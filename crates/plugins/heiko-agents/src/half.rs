@@ -230,6 +230,7 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
     fn call<'a>(
         &'a self,
         actor: heiko_ui_plugin::agents::Actor,
+        step: Option<heiko_ui_plugin::agents::apps::Step>,
         command: heiko_ui_plugin::agents::Command,
     ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<Value, String>> {
         Box::pin(async move {
@@ -242,7 +243,7 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
             {
                 return Err("unknown agent".to_owned());
             }
-            agents.command(actor, command).await
+            agents.command(actor, step, command).await
         })
     }
 }
@@ -259,6 +260,7 @@ impl Agents {
     async fn command(
         &self,
         actor: heiko_ui_plugin::agents::Actor,
+        step: Option<heiko_ui_plugin::agents::apps::Step>,
         command: heiko_ui_plugin::agents::Command,
     ) -> Result<Value, String> {
         use heiko_ui_plugin::agents::{Command, Directory};
@@ -275,7 +277,7 @@ impl Agents {
                 .await
                 .map_err(|e| format!("{e:#}"))?,
             Command::App(request) => self
-                .app_command(actor, request)
+                .app_command(actor, step, request)
                 .await
                 .map_err(|e| format!("{e:#}"))?,
             Command::Notify { text } => {

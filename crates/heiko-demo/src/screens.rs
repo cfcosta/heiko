@@ -7,9 +7,12 @@ use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_ai::message::{
     AssistantBlock,
     AssistantMessage,
+    InputBlock,
     Message,
     StopReason as AiStop,
     TextContent,
+    ToolCall,
+    ToolResultMessage,
     Usage,
     UserContent,
     UserMessage,
@@ -878,6 +881,7 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             id,
             name: "sales".into(),
             purpose: "Keeps track of customers and who to call next.".into(),
+            chat: Some(SALES_CHAT.into()),
             apps: vec![customers_app()],
             ..keeper
         });
@@ -888,6 +892,9 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
         heiko_ui_state::catalog::OwnerInfo::new("pr-triage"),
     );
     pin_plugin_data(ws, host, heiko_agents::NAME, PluginValue::typed(overview));
+    if matches!(at, AgentsAt::App(_)) {
+        let _ = ws.apply(&HostUpdate::Run(Box::new(sales_chat(sales))), 0);
+    }
 
     let batch = Batch::from(Event {
         trigger: "pulls".into(),
@@ -960,6 +967,82 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
     }
 }
 
+const SALES_CHAT: &str = "0199b283-f06a-722b-8c75-476700ee3001";
+
+/// What a person asked of `sales`, and the scripts that pressed the app's
+/// buttons for it. `customers_app` remembers the same steps.
+fn sales_chat(owner: OwnerId) -> heiko_ui_state::view::RunView {
+    let press = |id: &str, code: &str, title: &str| {
+        let call = AssistantBlock::ToolCall(ToolCall {
+            id: id.into(),
+            name: heiko_codemode::description::NAME.into(),
+            arguments: [("code".to_owned(), json!(code))].into_iter().collect(),
+            arguments_error: None,
+        });
+        let result = Message::ToolResult(ToolResultMessage {
+            tool_call_id: id.into(),
+            tool_name: heiko_codemode::description::NAME.into(),
+            content: vec![InputBlock::Text(TextContent {
+                text: format!("Script completed\nOutput:\n{title}"),
+                text_signature: None,
+            })],
+            details: None,
+            meter: None,
+            is_error: false,
+            timestamp: 0,
+        });
+        let Message::Assistant(mut reply) =
+            assistant_msg(heiko_agents::default_model(), "")
+        else {
+            unreachable!("an assistant's message")
+        };
+        reply.content = vec![call];
+        reply.stop_reason = AiStop::ToolUse;
+        [Message::Assistant(reply), result]
+    };
+    let says = |text| assistant_msg(heiko_agents::default_model(), text);
+    let [new, added] = press(
+        "call_add",
+        "local saved = tools.app_press({target=app.target, page=5, button=1, \
+         fields={name='Tern Studio', contact='Rui Costa', value='12900'}})\n\
+         text(saved.changed)",
+        "Tern Studio",
+    );
+    let [set, moved] = press(
+        "call_follow_up",
+        "local saved = tools.app_press({target=app.target, page=5, button=1, \
+         fields={follow_up='2026-10-03', note='Ask about the pilot dates'}})\n\
+         text(saved.changed)",
+        "Orbit Freight",
+    );
+    let messages = [
+        user_msg(
+            "Met Rui Costa from Tern Studio at the fair. Around $12,900, \
+             add them.",
+        ),
+        new,
+        added,
+        says("Tern Studio is in Customers as a lead."),
+        user_msg("Orbit want to talk about the pilot. Remind me on Saturday."),
+        set,
+        moved,
+        says(
+            "Orbit Freight has a follow-up on October 3: ask about the \
+             pilot dates.",
+        ),
+    ];
+    let mut chat = heiko_ui_state::view::RunView::from_messages(
+        rid(SALES_CHAT),
+        "sales",
+        "coder",
+        heiko_agents::default_model(),
+        &messages,
+    );
+    chat.owner = owner;
+    chat.status = RunStatus::Finished(StopReason::Stop);
+    chat
+}
+
 /// The Customers example that ships with the heiko-apps skill, as its
 /// `app.view` draws it with a few records.
 fn customers_app() -> heiko_ui_plugin::agents::apps::App {
@@ -974,6 +1057,24 @@ fn customers_app() -> heiko_ui_plugin::agents::apps::App {
         "installation": "0199b283-f06a-722b-8c75-476700ee2002",
         "can_revert": true,
         "view": view,
+        "changes": [
+            {
+                "at": 1_790_000_000, "page": "New customer",
+                "step": {"run": SALES_CHAT, "call": "call_add/2"},
+                "records": [{
+                    "page": "Customers", "record": "customer-8",
+                    "title": "Tern Studio",
+                }],
+            },
+            {
+                "at": 1_790_000_300, "page": "New customer",
+                "step": {"run": SALES_CHAT, "call": "call_follow_up/2"},
+                "records": [{
+                    "page": "Customers", "record": "customer-2",
+                    "title": "Orbit Freight",
+                }],
+            },
+        ],
     }))
     .expect("the demo's app is an app")
 }

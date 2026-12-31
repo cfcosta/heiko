@@ -418,10 +418,13 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 rendered.push(spacer());
             }
         }
-        Ok(apply_layout_style(
-            base.gap(sp(gap)).min_w(0.0).children(rendered),
+        Ok(self.reveal(
+            apply_layout_style(
+                base.gap(sp(gap)).min_w(0.0).children(rendered),
+                style,
+                self.palette,
+            ),
             style,
-            self.palette,
         ))
     }
 
@@ -460,11 +463,39 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 self.node(node, child_chrome, controls, input, shortcuts)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(apply_layout_style(
-            layout.gap(sp(gap)).min_w(0.0).children(children),
+        Ok(self.reveal(
+            apply_layout_style(
+                layout.gap(sp(gap)).min_w(0.0).children(children),
+                style,
+                self.palette,
+            ),
             style,
-            self.palette,
         ))
+    }
+
+    /// A piece the person was led to. The key holds the value, so a new
+    /// value mounts it again and scrolls to it once.
+    fn reveal(&self, el: El, style: &Style) -> El {
+        let Some(token) = &style.reveal else {
+            return el;
+        };
+        let key = format!("client-reveal-{token}");
+        let target = key.clone();
+        let mut outer = col()
+            .key(key)
+            .mx(-sp(2.0))
+            .my(-sp(1.0))
+            .px(sp(2.0))
+            .py(sp(1.0))
+            .min_w(0.0)
+            .self_stretch()
+            .fill(to_rune_color(self.palette.raised))
+            .radius(radius::CONTROL)
+            .on_mount(move |_: &mut S, tx| tx.scroll_center(target.clone()));
+        if style.grow == Some(true) {
+            outer = outer.grow(1.0).w(0.0);
+        }
+        outer.child(el.w_full())
     }
 }
 

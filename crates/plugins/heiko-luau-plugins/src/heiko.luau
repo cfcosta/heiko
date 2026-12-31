@@ -80,7 +80,7 @@ type ChoiceOpts = {
 }
 type ChartOpts = { title: string?, unit: string? }
 type ButtonOpts = { confirm: string?, icon: string?, size: ButtonSize?, wide: boolean? }
-type TableOpts = { widths: { number }?, sortable: boolean?, searchable: boolean? }
+type TableOpts = { widths: { number }?, sortable: boolean?, searchable: boolean?, records: { any }? }
 
 type CommandEntry = {
 	name: string,
@@ -733,7 +733,7 @@ end
 
 -- Chronological timeline entries with `date`, `title`, optional `detail`, `badge`, `tone`, and `children`.
 function ui.timeline(items: { { [string]: any } }?): UiPiece
-	local out: { { date: string, title: string, detail: string?, badge: string?, tone: Tone?, children: { UiPiece }? } } =
+	local out: { { date: string, title: string, detail: string?, badge: string?, tone: Tone?, record: string?, children: { UiPiece }? } } =
 		array({})
 	for _, item in (items or {}) :: { { [string]: any } } do
 		table.insert(out, {
@@ -742,6 +742,7 @@ function ui.timeline(items: { { [string]: any } }?): UiPiece
 			detail = if item.detail ~= nil then tostring(item.detail) else nil,
 			badge = if item.badge ~= nil then tostring(item.badge) else nil,
 			tone = if item.tone ~= nil then tone(item.tone) else nil,
+			record = if item.record ~= nil then tostring(item.record) else nil,
 			children = if item.children ~= nil then pieces(item.children) else nil,
 		})
 	end
@@ -994,7 +995,8 @@ end
 -- A header over rows; each row is a list of pieces or strings.
 -- `opts.widths` are the columns' shares of the width, 1 each when not
 -- given. `opts.sortable` and `opts.searchable` enable interactive sorting
--- and filtering in agent apps.
+-- and filtering in agent apps. `opts.records` is the record of each row
+-- in an agent app, as `ui.card` has one.
 function ui.table(head: { any }?, rows: { { any } }?, opts: TableOpts?): UiPiece
 	local h: { string } = array({})
 	for _, cell in (head or {}) :: { any } do
@@ -1012,6 +1014,14 @@ function ui.table(head: { any }?, rows: { { any } }?, opts: TableOpts?): UiPiece
 		end
 		widths = list
 	end
+	local records: { string }? = nil
+	if opts ~= nil and opts.records ~= nil then
+		local list: { string } = array({})
+		for _, record in opts.records do
+			table.insert(list, tostring(record))
+		end
+		records = list
+	end
 	return {
 		piece = "table",
 		head = h,
@@ -1019,6 +1029,7 @@ function ui.table(head: { any }?, rows: { { any } }?, opts: TableOpts?): UiPiece
 		widths = widths,
 		sortable = if opts ~= nil and opts.sortable == true then true else nil,
 		searchable = if opts ~= nil and opts.searchable == true then true else nil,
+		records = records,
 	}
 end
 
@@ -1102,9 +1113,15 @@ function ui.secret(name: any, opts: SecretOpts?): UiPiece
 	}
 end
 
--- Pieces in a group of their own, under a hairline.
-function ui.card(children: any): UiPiece
-	return { piece = "card", children = pieces(children) }
+-- Pieces in a group of their own, under a hairline. In an agent app
+-- `opts.record` is a short stable key of the record the card is about. It
+-- leads the person between the record and the step that changed it.
+function ui.card(children: any, opts: { record: any }?): UiPiece
+	return {
+		piece = "card",
+		children = pieces(children),
+		record = if opts ~= nil and opts.record ~= nil then tostring(opts.record) else nil,
+	}
 end
 
 -- A question that waits on the person (`.ask`), under the call that

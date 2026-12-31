@@ -64,9 +64,12 @@ export type CardOptions = {
 	align: Align?,
 	max_width: number?,
 	grow: boolean?,
+	reveal: string?,
 }
 
 export type TableOptions = {
+	-- By row number: the row the person was led to.
+	reveals: { [number]: string }?,
 	spacing: Spacing?,
 	row_spacing: Spacing?,
 	empty: string?,
@@ -366,8 +369,19 @@ local function card(items: { heiko.Piece }, opts: (Spacing | CardOptions)?): hei
 		if card_opts.grow ~= nil then
 			style.grow = card_opts.grow
 		end
+		style.reveal = card_opts.reveal
 	end
 	return ui.style(ui.stack(items), style)
+end
+
+-- The letter on an agent's face.
+local function initial(name: string): string
+	if #name == 0 then
+		return "P"
+	end
+	local first = utf8.offset(name, 2)
+	local letter = if first then string.sub(name, 1, first - 1) else name
+	return string.upper(letter)
 end
 
 local function button(label: string, action: heiko.Action, key: string?, variant: ButtonVariant?): heiko.Piece
@@ -621,7 +635,8 @@ local function table_view(
 			table.insert(lines, caption(empty_msg, empty_tone))
 		end
 	else
-		for _, row_cells in rows do
+		local reveals = if opts ~= nil and opts.reveals ~= nil then opts.reveals else {}
+		for index, row_cells in rows do
 			local rendered_cells: { heiko.Piece } = {}
 			for _, cell in row_cells do
 				if type(cell) == "string" then
@@ -630,7 +645,9 @@ local function table_view(
 					table.insert(rendered_cells, ui.style(ui.row({ cell :: heiko.Piece }), { grow = true }))
 				end
 			end
-			table.insert(lines, ui.style(ui.row(rendered_cells), { spacing = cell_spacing, align = "center" }))
+			table.insert(lines, ui.style(ui.row(rendered_cells), {
+				spacing = cell_spacing, align = "center", reveal = reveals[index],
+			}))
 		end
 	end
 
@@ -947,6 +964,7 @@ end
 return table.freeze({
 	INSPECTOR_DRAWER = "inspector-drawer",
 	enabled = enabled,
+	initial = initial,
 	style = style,
 	map = map,
 	grow = grow,

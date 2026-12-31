@@ -261,9 +261,11 @@ pub trait AgentsControl: Send + Sync {
 
     fn server_access(&self, actor: AgentId) -> Option<ServerAccess>;
 
+    /// `step` is the tool call that asks. A lifecycle hook has none.
     fn call<'a>(
         &'a self,
         actor: Actor,
+        step: Option<apps::Step>,
         command: Command,
     ) -> HostFuture<'a, Result<Value, String>>;
 }

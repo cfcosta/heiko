@@ -16,10 +16,16 @@ use heiko_ui_plugin::{
             AppId,
             AppRevision,
             AppValue,
+            Change,
             Edition,
             Export,
+            Label,
+            MAX_CHANGES,
             MAX_EFFECTS,
+            Place,
+            Seen,
             Sheet,
+            Step,
             Submit,
             Target,
             View,
@@ -58,6 +64,12 @@ pub(super) struct Installed {
     pub(super) installation: Edition,
     data: Data,
     view: View,
+    /// The last presses, oldest first. They outlive a new program, as the
+    /// records do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    changes: Vec<Change>,
+    #[serde(default)]
+    seen: Seen,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -93,6 +105,7 @@ impl Installed {
             view: self.view.clone(),
             installation: self.installation,
             can_revert: self.previous.is_some(),
+            changes: self.changes.clone(),
         }
     }
 
@@ -321,6 +334,7 @@ impl super::Sandbox<'_> {
 /// proposal or an offline test can produce a Trial, never a Candidate.
 struct Candidate {
     base: Option<(ViewVersion, Revision)>,
+    changes: Vec<Change>,
     trial: Trial,
     source: Activation<Application>,
 }
@@ -346,12 +360,17 @@ impl Candidate {
             input,
         };
         let package = source.package(registry).await?;
+        let changes = old
+            .as_ref()
+            .map(|app| app.changes.clone())
+            .unwrap_or_default();
         let (base, data) =
             old.map(|app| ((app.version, app.code), app.data)).unzip();
         let trial =
             Trial::run(registry.sandbox()?, data, package, extra_ctx).await?;
         Ok(Self {
             base,
+            changes,
             trial,
             source,
         })
@@ -360,6 +379,7 @@ impl Candidate {
     async fn install(self, registry: &Registry) -> anyhow::Result<Attempt> {
         let Self {
             base,
+            changes,
             trial,
             source,
         } = self;
@@ -396,7 +416,10 @@ impl Candidate {
                 version: ViewVersion::fresh(),
                 installation: Edition::fresh(),
                 data: trial.data,
+                // Another program may draw the same record otherwise.
+                seen: Seen::of(&trial.view),
                 view: trial.view,
+                changes,
             };
             let (app, _) = registry
                 .0
@@ -425,6 +448,14 @@ pub(crate) struct PlannedSubmit {
     code: Revision,
     data: Data,
     pub(crate) effects: Vec<AppEffect>,
+    press: Press,
+}
+
+/// A press on its way: the page it was on, who pressed, and what they saw.
+struct Press {
+    page: Label,
+    step: Option<Step>,
+    seen: View,
 }
 
 impl Registry {
@@ -606,7 +637,9 @@ impl Registry {
     ) -> anyhow::Result<Value> {
         let app = self.current(owner, id).await?.context("Unknown app")?;
         let files = self.modules(app.code).await?;
-        Ok(json!({"app":app.public(id),"files":files,"data":app.data}))
+        Ok(
+            json!({"app":App { changes: Vec::new(), ..app.public(id) },"files":files,"data":app.data}),
+        )
     }
 
     async fn candidate(
@@ -763,6 +796,7 @@ impl Registry {
         &self,
         owner: AgentId,
         submit: &Submit,
+        step: Option<Step>,
         live_override: Option<(ViewVersion, &View)>,
         extra_ctx: Map<String, Value>,
     ) -> anyhow::Result<PlannedSubmit> {
@@ -788,11 +822,18 @@ impl Registry {
         let runtime =
             Runtime::with_ctx(self.0.clock.as_ref(), code.as_ref(), extra_ctx);
         let (data, effects) = runtime.update(input).await?;
+        let seen = active_view.unwrap_or(&old.view).clone();
+        let page = seen.page(submit.page).context("Unknown app page")?;
         Ok(PlannedSubmit {
             target: persisted_target,
             code: old.code,
             data,
             effects,
+            press: Press {
+                page: page.title.clone(),
+                step,
+                seen,
+            },
         })
     }
 
@@ -803,28 +844,37 @@ impl Registry {
         owner: AgentId,
         planned: PlannedSubmit,
         post_ctx: Map<String, Value>,
-    ) -> anyhow::Result<App> {
+    ) -> anyhow::Result<(App, Vec<Place>)> {
         let code = self.app_code(planned.code).await?;
         let runtime =
             Runtime::with_ctx(self.0.clock.as_ref(), code.as_ref(), post_ctx);
         let view = runtime.render(&planned.data).await?;
-        self.commit_view(owner, planned.target, planned.data, view)
-            .await
+        self.commit_view(
+            owner,
+            planned.target,
+            planned.data,
+            view,
+            Some(planned.press),
+        )
+        .await
     }
 
     pub async fn submit_app(
         &self,
         owner: AgentId,
         submit: Submit,
+        step: Option<Step>,
     ) -> anyhow::Result<App> {
         let planned = self
-            .plan_submit_app(owner, &submit, None, Map::new())
+            .plan_submit_app(owner, &submit, step, None, Map::new())
             .await?;
         ensure!(
             planned.effects.is_empty(),
             "App effects require the host runtime"
         );
-        self.finish_submit_app(owner, planned, Map::new()).await
+        let (app, _) =
+            self.finish_submit_app(owner, planned, Map::new()).await?;
+        Ok(app)
     }
 
     async fn app_code(
@@ -878,7 +928,8 @@ impl Registry {
                 app: id,
                 version: app.version,
             };
-            self.commit_view(owner, target, app.data, view).await?;
+            self.commit_view(owner, target, app.data, view, None)
+                .await?;
         }
         Ok(())
     }
@@ -891,11 +942,13 @@ impl Registry {
         target: Target,
         data: Data,
         view: View,
-    ) -> anyhow::Result<App> {
+        press: Option<Press>,
+    ) -> anyhow::Result<(App, Vec<Place>)> {
         let registry = self.clone();
+        let at = self.0.clock.now();
         let slot = registry.0.apps.slot(owner);
         slot.publish(async move {
-            let app = registry
+            let result = registry
                 .0
                 .apps
                 .transact(owner, |apps| {
@@ -903,14 +956,33 @@ impl Registry {
                         .get_mut(&target.app)
                         .filter(|a| a.version == target.version)
                         .context("App changed. Open its latest version.")?;
+                    let mut records = Vec::new();
+                    if let Some(Press { page, step, seen }) = press {
+                        records = app.seen.press(&seen, &view, &page);
+                        // A step leads to its page even when it changed no
+                        // record. A person's press only takes a record
+                        // over from an agent.
+                        if step.is_some() || !records.is_empty() {
+                            app.changes.push(Change {
+                                at,
+                                page,
+                                step,
+                                records: records.clone(),
+                            });
+                        }
+                        let old = app.changes.len().saturating_sub(MAX_CHANGES);
+                        app.changes.drain(..old);
+                    } else {
+                        app.seen.note(&view);
+                    }
                     app.data = data;
                     app.view = view;
                     app.version = ViewVersion::fresh();
-                    Ok(app.public(&target.app))
+                    Ok((app.public(&target.app), records))
                 })
                 .await?;
             (registry.0.refresh)();
-            Ok(app)
+            Ok(result)
         })
         .await
     }

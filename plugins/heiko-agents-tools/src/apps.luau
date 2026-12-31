@@ -20,6 +20,17 @@ local published = object({
 }, { "target", "installation", "view", "can_revert" })
 local listing = object({ target = target, title = text, can_revert = { type = "boolean" } }, { "target", "title", "can_revert" })
 
+local pressed = object({
+	target = target,
+	installation = version,
+	view = { type = "object" },
+	can_revert = { type = "boolean" },
+	changed = {
+		type = "array",
+		items = object({ page = text, record = text, title = text }, { "page", "record", "title" }),
+	},
+}, { "target", "installation", "view", "can_revert", "changed" })
+
 local guide = [==[
 Use app_list for installed apps and workspace_list for all app folders, including drafts. Use app_read({app=id}) to inspect the published source, target and current records. Keep the records and make sure the new view renders them.
 
@@ -65,8 +76,10 @@ For an empty notes folder, set draft.files to tools.app_guide({}).example.files 
 
 The view has 1 to 12 named pages. On every editor page reused for different records, set record to a short stable string to keep drafts separate, e.g. {title = "Edit", record = "customer-" .. tostring(customer.id), body = form}. Omit record for a single stable form such as New customer.
 
-Layout and text: ui.stack(children), ui.row(children), ui.card(children), ui.heading(text), ui.text(text), ui.mono(text), ui.badge(text, hot?), ui.prose(markdown), ui.rule(), ui.empty(text), ui.code(lang, text), ui.progress(value, {label?, tone?}) (0-100), ui.alert(tone, text, title?). Tones are neutral, info, good, warn and bad.
-Data and structure: ui.metric(label, value, {delta?, tone?}), ui.details(rows) (1-24 {label, value} pairs; value is text or a piece), ui.board(columns) (1-6 {title, badge?, items} columns), ui.disclosure(title, children, open?), ui.chart(kind, series, {title?, unit?}) (kind: bar, horizontal_bar, line; 1-24 finite {label, value, tone?} points), ui.timeline(items) (up to 40 {date, title, detail?, badge?, tone?, children?} entries), ui.drawer(trigger, title, children, kind?), and ui.table(columnNames, rows, {sortable?, searchable?}) with 1 to 8 columns.
+Give every record you draw the same key: ui.card(children, {record = key}), ui.table(columns, rows, {records = {key, ...}}) with one key for each row, and record = key on a ui.timeline item. The person then sees which records you changed and goes from your step to the record and back. app_press returns the records it changed. A key is never private data.
+
+Layout and text: ui.stack(children), ui.row(children), ui.card(children, {record?}), ui.heading(text), ui.text(text), ui.mono(text), ui.badge(text, hot?), ui.prose(markdown), ui.rule(), ui.empty(text), ui.code(lang, text), ui.progress(value, {label?, tone?}) (0-100), ui.alert(tone, text, title?). Tones are neutral, info, good, warn and bad.
+Data and structure: ui.metric(label, value, {delta?, tone?}), ui.details(rows) (1-24 {label, value} pairs; value is text or a piece), ui.board(columns) (1-6 {title, badge?, items} columns), ui.disclosure(title, children, open?), ui.chart(kind, series, {title?, unit?}) (kind: bar, horizontal_bar, line; 1-24 finite {label, value, tone?} points), ui.timeline(items) (up to 40 {date, title, detail?, badge?, tone?, record?, children?} entries), ui.drawer(trigger, title, children, kind?), and ui.table(columnNames, rows, {sortable?, searchable?, records?}) with 1 to 8 columns.
 Inputs and actions: ui.input(id, {placeholder?, initial?, multiline?, keep?, kind?, prefix?, suffix?}), ui.number(id, opts?) and ui.date(id, opts?) (YYYY-MM-DD), ui.choice(id, options, {label?, initial?, multi?, keep?}) (1-32 pill options), ui.select(id, options, {label?, initial?, multi?, keep?}) (1-32 dropdown options), ui.switch(label, detail?, on, action, args), ui.button(label, action, args, kind?, {confirm?}), and ui.map(piece, lift) to namespace or transform nested button/switch actions cleanly. Standard helpers: require("heiko").args (trim, need_string, opt_string, opt_bool, opt_int, string_list) and require("heiko").text (trim, cut, one_line). Button kinds are plain, primary and ghost; confirm prompts before submitting. Inputs and choices share unique ids and the 12-input page limit. Use initial to prefill an editable value; untouched fields use that value, including on app_press. Use keep for search terms you want to retain after a successful edit. A button or switch calls update with its own action and args and the page's field values. Only data returned by update is saved. Keep private data out of the view and its button arguments. For a person-initiated CSV download use ui.csv(label, action, args) and export(data, action, args, ctx). Return {columns = {"Name"}, rows = {{"Lea"}}}. Use text, number or boolean cells. Only the person picks a file destination. Limit the view to 512 pieces, 12 levels, 12 fields per page and 32 KiB. Page large lists. Keep data under 256 KiB.
 
 Call app_press to use an existing button. Count pages and buttons from 1 in display order, including nested buttons. Refresh app_read after a stale button press. app_revert selects the previous code and keeps the current data.
@@ -136,7 +149,7 @@ return {
 		"Test and install your saved Luau app against the latest records. Pass saved.revision from workspace_save.",
 		revision, published),
 	press = command("press",
-		"Press a visible app button by its one-based page and button positions. Supply text fields by id.",
-		object({ target = target, page = index, button = index, fields = strings }, { "target", "page", "button" }), published),
+		"Press a visible app button by its one-based page and button positions. Supply text fields by id. Returns the app and the records that changed.",
+		object({ target = target, page = index, button = index, fields = strings }, { "target", "page", "button" }), pressed),
 	revert = command("revert", "Restore the previous program against current data.", target, published),
 }

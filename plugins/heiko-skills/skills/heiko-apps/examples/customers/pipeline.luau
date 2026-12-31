@@ -16,7 +16,7 @@ return function(data, pipeline, total)
 			local nextStage = customers.stages[index + 1]
 			if nextStage then table.insert(card, move("Move to " .. nextStage, nextStage)) end
 			if index > 1 then table.insert(card, move("Back to " .. customers.stages[index - 1], customers.stages[index - 1])) end
-			table.insert(cards, ui.card(card))
+			table.insert(cards, ui.card(card, { record = customers.key(record) }))
 		end
 		if pager then table.insert(cards, pager) end
 		table.insert(columns, {

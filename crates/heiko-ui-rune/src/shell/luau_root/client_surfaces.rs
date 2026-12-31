@@ -373,6 +373,14 @@ impl ClientActionHost for RuneShellState {
         self.navigate_workspace(Route::Run(run_id));
     }
 
+    fn show_step(&mut self, run: &RunId, call: &str) {
+        RuneShellState::show_step(self, run, call);
+    }
+
+    fn show_thing(&mut self) {
+        self.show_half(heiko_ui_state::tabs::TabSize::Thing);
+    }
+
     fn navigate_owner(&mut self, owner: OwnerId) {
         if self.with_workspace(|ws| ws.synced.catalog.owner(owner).is_some()) {
             self.select_owner(owner);

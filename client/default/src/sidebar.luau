@@ -13,17 +13,8 @@ export type View = {
 	revision: string, count: number, start: number, rows: { Row }, footer_rows: { Row },
 }
 
-local function initials(name: string): string
-	if #name == 0 then
-		return "P"
-	end
-	local first = utf8.offset(name, 2)
-	local letter = if first then string.sub(name, 1, first - 1) else name
-	return string.upper(letter)
-end
-
 local function avatar(name:string,selected:boolean):string
-    return (if selected then "owner-filled:" else "owner:") .. initials(name)
+    return (if selected then "owner-filled:" else "owner:") .. kit.initial(name)
 end
 
 local function row_piece(entry: Row, key_prefix: string?, compact: boolean?): heiko.Piece

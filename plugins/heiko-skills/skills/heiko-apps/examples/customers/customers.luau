@@ -42,6 +42,11 @@ function customers.find(data, id)
 	error("This customer has been removed", 0)
 end
 
+-- The same key on every page, for a card, a row or an editor.
+function customers.key(record)
+	return "customer-" .. tostring(record.id)
+end
+
 function customers.save(data, fields)
 	local name = trim(fields.company)
 	if name == "" or #name > 80 or name:find("%c") then
@@ -220,8 +225,9 @@ function customers.list(data, records, today, total, pipeline, due)
 	for _, stage in customers.stages do table.insert(stages, filter(stage)) end
 	table.insert(items, ui.row(stages))
 	local rows, pager = customers.slice(data, "Customers", records, 8)
-	local cells = {}
+	local cells, keys = {}, {}
 	for _, record in rows do
+		table.insert(keys, customers.key(record))
 		local when = if record.date == "" then "—"
 			elseif record.date == today then ui.badge("Today", true)
 			elseif record.date < today then ui.badge("Overdue", true)
@@ -234,7 +240,7 @@ function customers.list(data, records, today, total, pipeline, due)
 		})
 	end
 	table.insert(items, if #rows == 0 then ui.empty("No matching customers.") else
-		ui.table({ "Company", "Stage", "Value", "Follow-up" }, cells, { sortable = true, searchable = true }))
+		ui.table({ "Company", "Stage", "Value", "Follow-up" }, cells, { sortable = true, searchable = true, records = keys }))
 	if pager then table.insert(items, pager) end
 	return ui.stack(items)
 end

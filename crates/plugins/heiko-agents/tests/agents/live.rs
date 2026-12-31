@@ -26,6 +26,7 @@ use heiko_ui_plugin::{
         AgentsControl,
         Command,
         ServerAccess,
+        apps::Step,
         authored::Workspace,
     },
     registry::HostFuture,
@@ -69,6 +70,7 @@ impl AgentsControl for AppsOnly {
     fn call<'a>(
         &'a self,
         actor: Actor,
+        step: Option<Step>,
         command: Command,
     ) -> HostFuture<'a, Result<Value, String>> {
         Box::pin(async move {
@@ -76,7 +78,7 @@ impl AgentsControl for AppsOnly {
                 Command::App(_)
                 | Command::Workspace(
                     Workspace::List | Workspace::Application(..),
-                ) => self.0.downgrade().call(actor, command).await,
+                ) => self.0.downgrade().call(actor, step, command).await,
                 _ => Err("Only local apps are enabled for this session".into()),
             }
         })
@@ -167,6 +169,7 @@ fn build_an_app() {
             .downgrade()
             .call(
                 Actor::direct(id),
+                None,
                 Command::Workspace(Workspace::Application(
                     app.target.app.clone(),
                     heiko_ui_plugin::agents::authored::Edit::Read,
@@ -184,6 +187,7 @@ fn build_an_app() {
             .downgrade()
             .call(
                 Actor::direct(id),
+                None,
                 Command::App(apps::Command::Test(candidate)),
             )
             .await

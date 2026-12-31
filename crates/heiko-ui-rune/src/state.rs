@@ -37,7 +37,7 @@ use heiko_ui_state::{
     models::{InferenceOverride, InferenceTarget, ModelChoice, Speed},
     pull_request::{ChangeReview, DraftId},
     route::Route,
-    tabs::Thing,
+    tabs::{TabSize, Thing},
     update::HostUpdate,
     view::RunView,
     workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
@@ -230,6 +230,27 @@ impl<T: PartialEq> Revisioned<T> {
     }
 }
 
+/// A step shown because a record led to it. `count` tells a second visit
+/// from the first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShownStep {
+    pub(crate) run: heiko_agent::tool::RunId,
+    pub(crate) call: String,
+    pub(crate) count: u32,
+}
+
+impl ShownStep {
+    /// Whether the row of the call `call` holds this step. A script holds
+    /// the calls it makes, `<call>/<n>`.
+    pub(crate) fn is(
+        &self,
+        run: &heiko_agent::tool::RunId,
+        call: &str,
+    ) -> bool {
+        self.run == *run && self.call.split('/').next() == Some(call)
+    }
+}
+
 #[derive(Clone)]
 pub struct RuneShellState {
     pub(crate) window_root: crate::shell::root::ActiveRoot,
@@ -292,6 +313,8 @@ pub struct RuneShellState {
     pub(crate) ship_requests:
         std::collections::BTreeMap<heiko_agent::tool::RunId, ShipRequest>,
     pub(crate) run_changes: run_changes::RunChanges,
+    /// The step a record led to last.
+    pub(crate) shown_step: Option<ShownStep>,
     steering: heiko_ui_shell::Steering,
 
     /// Most recent host alert, shown on the run that was on screen when it
@@ -426,6 +449,7 @@ impl RuneShellState {
             expanded_cards: HashSet::new(),
             ship_requests: std::collections::BTreeMap::new(),
             run_changes: Default::default(),
+            shown_step: None,
             steering: Default::default(),
 
             run_alert: None,
@@ -895,6 +919,40 @@ impl RuneShellState {
             && crate::shell::is_app(self, &route);
         let event = self.lock_workspace().settle_tab(is_app, now);
         self.pending_workspace_events.extend(event);
+    }
+
+    /// Shows one half of the tab on show, beside the other when both fit.
+    pub(crate) fn show_half(&mut self, half: TabSize) {
+        if self.is_remote() || self.is_compact() {
+            return;
+        }
+        let now = heiko_ui_state::class_a::now_nanos();
+        let beside = self.window_size.0 >= crate::shell::TWO_HALVES;
+        let event = self.lock_workspace().show_half(half, beside, now);
+        self.pending_workspace_events.extend(event);
+    }
+
+    /// Leads to a step of a session: in the chat beside the app when it is
+    /// that chat, or in the session's own tab.
+    pub(crate) fn show_step(
+        &mut self,
+        run: &heiko_agent::tool::RunId,
+        call: &str,
+    ) {
+        let is_chat = !self.is_compact()
+            && crate::shell::active_agent_chat(self).as_ref() == Some(run)
+            && matches!(self.route(), Route::Plugin { .. } | Route::Home);
+        if is_chat {
+            self.show_half(TabSize::Session);
+        } else {
+            self.navigate_workspace(Route::Run(run.clone()));
+        }
+        let count = self.shown_step.as_ref().map_or(0, |step| step.count);
+        self.shown_step = Some(ShownStep {
+            run: run.clone(),
+            call: call.to_owned(),
+            count: count + 1,
+        });
     }
 
     /// Returns the debug representation of the active workspace [`Route`],

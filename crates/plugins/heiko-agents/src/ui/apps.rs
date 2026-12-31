@@ -8,6 +8,7 @@ use std::{
     num::NonZeroU16,
 };
 
+use heiko_agent::tool::RunId;
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     Link,
@@ -36,7 +37,7 @@ use crate::{
     Agent,
     NAME,
     Overview,
-    apps::{App, Edition, Export, Field, FieldText, Label, Page, Submit},
+    apps::{App, Edition, Export, Field, FieldText, Label, Page, Step, Submit},
 };
 
 pub(super) const PAGE: &str = "app";
@@ -109,6 +110,59 @@ enum Action {
     AskToRestore,
     Restore,
     Cancel,
+    /// Leads from a record to the step that changed it.
+    ShowStep {
+        record: String,
+    },
+}
+
+/// The record a step led to. `count` tells a second visit from the first.
+#[derive(Default, Serialize, Deserialize)]
+struct Shown {
+    record: Option<Label>,
+    count: u32,
+}
+
+fn shown_key(agent: &Agent, app: &App) -> String {
+    digest(("shown", agent.id, &app.target.app))
+}
+
+/// Leads from a step of the agent's chat to what it changed. `record` is
+/// the place in the change, or none for the page alone.
+fn show_change(payload: &Value, host: &mut dyn ClientActionHost) -> Option<()> {
+    let step = Step {
+        run: RunId(payload["run"].as_str()?.into()),
+        call: payload["call"].as_str()?.to_owned(),
+    };
+    let catalog = host.catalog_plugin_data(NAME)?;
+    let agent = catalog.get::<Overview>().owner(host.active_owner())?;
+    let (app, change) = agent.apps.iter().find_map(|app| {
+        let change = app
+            .changes
+            .iter()
+            .rev()
+            .find(|c| c.step.as_ref() == Some(&step))?;
+        Some((app, change))
+    })?;
+    let place = payload["record"]
+        .as_u64()
+        .and_then(|at| change.records.get(usize::try_from(at).ok()?));
+    let title = place.map_or(&change.page, |place| &place.page);
+    let pages = app.view.pages();
+    let page = pages
+        .iter()
+        .find(|page| page.title == *title)
+        .or(pages.first());
+    let key = shown_key(agent, app);
+    let old: Shown = host.local_ui(NAME, &key);
+    let shown = Shown {
+        record: place.map(|place| place.record.clone()),
+        count: old.count + 1,
+    };
+    host.save_local_ui(NAME, &key, &shown);
+    open_tab(host, agent, app, page?);
+    host.show_thing();
+    Some(())
 }
 
 // Two full sets of the app's twelve pages, including record-specific forms.
@@ -405,6 +459,26 @@ impl<'a> Open<'a> {
         if !table_filters.is_empty() {
             view["table_filters"] = json!(table_filters);
         }
+        let marks: BTreeMap<_, _> = self
+            .page
+            .records()
+            .filter_map(|record| {
+                let (_, place) = self.app.changed_by(record)?;
+                let named = !place.title.is_empty();
+                Some((
+                    record.as_str(),
+                    if named { place.title.as_str() } else { "this" },
+                ))
+            })
+            .collect();
+        if !marks.is_empty() {
+            view["marks"] = json!(marks);
+        }
+        let shown: Shown =
+            host.local_ui(NAME, &shown_key(self.agent, self.app));
+        if let Some(record) = shown.record {
+            view["shown"] = json!({"record": record, "count": shown.count});
+        }
         if full {
             view["draft_limit"] = json!(MAX_DRAFTS);
         }
@@ -558,6 +632,10 @@ impl ClientSurface for AppSurface {
         payload: &Value,
         host: &mut dyn ClientActionHost,
     ) -> bool {
+        if kind == "agent_show_change" {
+            show_change(payload, host);
+            return true;
+        }
         if kind != SURFACE && kind != EDIT {
             return false;
         }
@@ -600,7 +678,23 @@ impl ClientSurface for AppSurface {
             }
             return true;
         }
+        let key = shown_key(open.agent, open.app);
+        let mut shown: Shown = host.local_ui(NAME, &key);
+        if shown.record.take().is_some() {
+            host.save_local_ui(NAME, &key, &shown);
+        }
         match &action {
+            Action::ShowStep { record } => {
+                let step =
+                    Label::try_from(record.clone()).ok().and_then(|record| {
+                        let (step, _) = open.app.changed_by(&record)?;
+                        Some(step.clone())
+                    });
+                if let Some(step) = step {
+                    host.show_step(&step.run, &step.call);
+                }
+                return true;
+            }
             Action::PickChoice { id, value } => {
                 if let Some(choice) =
                     open.page.choices().find(|c| c.id.as_str() == id)

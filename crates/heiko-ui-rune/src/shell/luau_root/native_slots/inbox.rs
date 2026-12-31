@@ -1,9 +1,10 @@
 //! Native slots backing the desktop `Chat with <agent>` right rail.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_agent::tool::RunId;
 use heiko_ai::responses::request::ReasoningEffort;
+use heiko_ui_client::bridge::state::run::ChangedLink;
 use heiko_ui_data::theme::ToolKind;
 use heiko_ui_kit_rune::{
     assets::{Icon, State},
@@ -13,11 +14,13 @@ use heiko_ui_kit_rune::{
         Type,
         Weight,
         control,
+        radius,
         sp,
         text_style,
         text_style_weighted,
     },
 };
+use heiko_ui_plugin::{OwnerId, agents::apps::App};
 use heiko_ui_state::view::{Item, ToolCard, ToolState};
 use rune::{El, TextEdit, col, edit_access, el, row, text, text_input};
 use serde_json::{Value, json};
@@ -37,19 +40,25 @@ use crate::{
         client_surfaces::try_dispatch,
         plugin_helpers::read_overview,
     },
+    state::ShownStep,
 };
 
 pub(crate) const TEAM_CHAT_BODY: &str = "native/team-chat-body";
 pub(crate) const TEAM_CHAT_COMPOSER: &str = "native/team-message";
 
-pub(in crate::shell::luau_root) fn mark_active_agent_chat_seen(
-    state: &RuneShellState,
-) -> Option<RunId> {
-    let chat = state.with_workspace(|ws| {
+/// The saved conversation of the agent on show.
+pub(crate) fn active_agent_chat(state: &RuneShellState) -> Option<RunId> {
+    state.with_workspace(|ws| {
         let overview = read_overview(ws)?;
         let agent = overview.owner(ws.owner)?;
         agent.chat.as_deref().map(|id| RunId(id.into()))
-    })?;
+    })
+}
+
+pub(in crate::shell::luau_root) fn mark_active_agent_chat_seen(
+    state: &RuneShellState,
+) -> Option<RunId> {
+    let chat = active_agent_chat(state)?;
     state.mark_run_seen(&chat);
     Some(chat)
 }
@@ -73,6 +82,87 @@ impl RuneShellState {
 pub(crate) struct TeamChatTranscript {
     run_id: heiko_agent::tool::RunId,
     agent_name: String,
+    /// What each call changed in the agent's apps, by the call's id.
+    changed: BTreeMap<String, Vec<ChangedLink>>,
+    shown: Option<ShownStep>,
+}
+
+/// The links one step may have.
+const MAX_LINKS: usize = 4;
+
+/// A script presses a button in a call of its own, `<call>/<n>`. The chat
+/// shows the script, so the script leads to all that its calls changed.
+fn changed_links(
+    apps: &[App],
+    run: &RunId,
+) -> BTreeMap<String, Vec<ChangedLink>> {
+    let mut links: BTreeMap<String, Vec<ChangedLink>> = BTreeMap::new();
+    let changes = apps.iter().flat_map(|app| &app.changes);
+    for change in changes {
+        let Some(step) = change.step.as_ref().filter(|s| s.run == *run) else {
+            continue;
+        };
+        let call = step.call.split('/').next().unwrap_or_default();
+        let list = links.entry(call.to_owned()).or_default();
+        let places = change.records.iter().enumerate();
+        let mut titles: Vec<_> = places
+            .map(|(at, place)| (place.title.as_str(), Some(at)))
+            .collect();
+        if titles.is_empty() {
+            titles.push((change.page.as_str(), None));
+        }
+        for (title, record) in titles {
+            let title = if title.is_empty() {
+                change.page.as_str()
+            } else {
+                title
+            };
+            // The last press of a script is the one that shows the record
+            // as it is now.
+            list.retain(|link| link.title != title);
+            list.push(ChangedLink {
+                title: title.to_owned(),
+                run: step.run.0.to_string(),
+                call: step.call.clone(),
+                record,
+            });
+        }
+        let old = list.len().saturating_sub(MAX_LINKS);
+        list.drain(..old);
+    }
+    links
+}
+
+/// What each call of `run` changed in the apps of its agent, by the call's
+/// id.
+pub(in crate::shell::luau_root) fn agent_changes(
+    state: &RuneShellState,
+    owner: OwnerId,
+    run: &RunId,
+) -> BTreeMap<String, Vec<ChangedLink>> {
+    state.with_workspace(|ws| {
+        read_overview(ws)
+            .and_then(|all| Some(changed_links(&all.owner(owner)?.apps, run)))
+            .unwrap_or_default()
+    })
+}
+
+fn render_changed(links: &[ChangedLink], is_phone: bool, t: &Theme) -> El {
+    let mut line = row().flex_wrap().gap(sp(1.5)).pb(sp(1.5));
+    for link in links {
+        let payload = json!({
+            "kind": "agent_show_change", "run": link.run, "call": link.call,
+            "record": link.record,
+        });
+        line = line.child(
+            pieces::btn(&link.title, BtnKind::Secondary, BtnSize::Small, t)
+                .key(format!("changed-{}-{}", link.call, link.title))
+                .on_press(move |state: &mut RuneShellState| {
+                    try_dispatch(state, &payload);
+                }),
+        );
+    }
+    pieces::feed_said(line, is_phone, t)
 }
 
 impl TeamChatTranscript {
@@ -89,9 +179,14 @@ impl TeamChatTranscript {
             let visible = run.items.iter().any(is_team_chat_item);
             (visible || run.status.is_live()).then_some(())
         });
-        has_content.map(|()| Self {
+        has_content?;
+        let owner = state.active_owner();
+        let changed = agent_changes(state, owner, run_id);
+        Some(Self {
             run_id: run_id.clone(),
             agent_name: agent_name.to_owned(),
+            changed,
+            shown: state.shown_step.clone(),
         })
     }
 
@@ -112,7 +207,13 @@ impl TeamChatTranscript {
                 .min_w(0.0)
                 .gap(sp(2.0))
                 .children(run.items.iter().enumerate().filter_map(
-                    |(idx, item)| render_run_item(idx, item, true, false, t),
+                    |(idx, item)| {
+                        let drawn = render_run_item(idx, item, true, false, t)?;
+                        let Item::Tool(card) = item else {
+                            return Some(drawn);
+                        };
+                        Some(self.around_step(&card.call_id, drawn, t))
+                    },
                 ));
             if run.status.is_live() {
                 body = body.child(
@@ -124,6 +225,38 @@ impl TeamChatTranscript {
             }
             Some(body)
         })
+    }
+
+    /// A step with the records it changed under it. The one a record led to
+    /// stands out and scrolls into view once.
+    fn around_step(&self, call: &str, step: El, t: &Theme) -> El {
+        let mut out = step;
+        if let Some(links) = self.changed.get(call) {
+            out = col()
+                .w_full()
+                .min_w(0.0)
+                .child(out)
+                .child(render_changed(links, true, t));
+        }
+        let shown = self
+            .shown
+            .as_ref()
+            .filter(|shown| shown.call.split('/').next() == Some(call));
+        let Some(shown) = shown else {
+            return out;
+        };
+        let key = format!("shown-step-{call}-{}", shown.count);
+        let target = key.clone();
+        col()
+            .key(key)
+            .w_full()
+            .min_w(0.0)
+            .fill(t.raised)
+            .radius(radius::CONTROL)
+            .on_mount(move |_: &mut RuneShellState, tx| {
+                tx.scroll_center(target.clone());
+            })
+            .child(out)
     }
 }
 
@@ -799,6 +932,69 @@ mod tests {
             size: 0,
             anchors: Vec::new(),
         }))
+    }
+
+    fn pressed(call: &str, page: &str, records: &[(&str, &str)]) -> Value {
+        json!({
+            "at": 1, "page": page, "step": {"run": "chat", "call": call},
+            "records": records.iter().map(|(record, title)| json!({
+                "page": page, "record": record, "title": title,
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    fn links_of(changes: Vec<Value>) -> BTreeMap<String, Vec<ChangedLink>> {
+        let apps: Vec<App> = serde_json::from_value(json!([{
+            "target": {
+                "app": "crm",
+                "version": "0199b283-f06a-722b-8c75-476700ee2001",
+            },
+            "installation": "0199b283-f06a-722b-8c75-476700ee2002",
+            "can_revert": false,
+            "view": {"title": "CRM", "pages": [{
+                "title": "Deals", "body": {"piece": "text", "text": "x"},
+            }]},
+            "changes": changes,
+        }]))
+        .unwrap();
+        changed_links(&apps, &RunId("chat".into()))
+    }
+
+    fn titles(links: &[ChangedLink]) -> Vec<&str> {
+        links.iter().map(|link| link.title.as_str()).collect()
+    }
+
+    #[test]
+    fn a_script_leads_to_all_that_its_presses_changed() {
+        let links = links_of(vec![
+            pressed("c1/2", "Deals", &[("a", "Acme"), ("b", "Orbit")]),
+            pressed("c1/3", "Deals", &[("a", "Acme")]),
+            pressed("c2", "Settings", &[]),
+            pressed("c3", "Deals", &[("c", "")]),
+        ]);
+        assert_eq!(titles(&links["c1"]), ["Orbit", "Acme"]);
+        assert_eq!(links["c1"][1].call, "c1/3");
+        assert_eq!(links["c1"][0].record, Some(1));
+        assert_eq!(titles(&links["c2"]), ["Settings"]);
+        assert_eq!(links["c2"][0].record, None);
+        assert_eq!(titles(&links["c3"]), ["Deals"]);
+    }
+
+    #[test]
+    fn a_step_leads_to_its_latest_records_and_never_to_another_session() {
+        let mut other = pressed("c1", "Deals", &[("z", "Elsewhere")]);
+        other["step"]["run"] = json!("another");
+        let mut person = pressed("c1", "Deals", &[("y", "By hand")]);
+        person.as_object_mut().unwrap().remove("step");
+        let names = ["1", "2", "3", "4", "5", "6"];
+        let mut changes: Vec<_> = names
+            .iter()
+            .map(|n| pressed("c1", "Deals", &[(n, n)]))
+            .collect();
+        changes.extend([other, person]);
+        let links = links_of(changes);
+        assert_eq!(links.len(), 1);
+        assert_eq!(titles(&links["c1"]), ["3", "4", "5", "6"]);
     }
 
     #[test]

@@ -730,7 +730,7 @@ fn replaying_a_filing_cannot_redirect_or_repeat_a_handoff() {
         key: "login".to_owned().try_into().unwrap(),
     };
     let control = f.agents.downgrade();
-    let call = |cmd| block_on_io(control.call(actor, cmd));
+    let call = |cmd| block_on_io(control.call(actor, None, cmd));
     let registry = common::issue_tracker(f.home.path());
     assert!(f.host.tracker.set(registry.tracker()).is_ok());
     f.act(AgentAction::Delivery(DeliveryControl::Pause).for_agent(to))
@@ -739,7 +739,9 @@ fn replaying_a_filing_cannot_redirect_or_repeat_a_handoff() {
     assert_eq!(first["status"]["kind"], "queued");
     assert_eq!(call(command("Fix login")).unwrap(), first);
     assert!(call(command("Change scope")).is_err());
-    assert!(block_on_io(control.call(Actor::direct(to), receipt())).is_err());
+    assert!(
+        block_on_io(control.call(Actor::direct(to), None, receipt())).is_err()
+    );
     assert!(f.tick_past_window().is_empty());
     assert_eq!(call(receipt()).unwrap(), first);
     let db = block_on_io(common::work_database(f.home.path()));
@@ -794,7 +796,7 @@ fn replaying_a_filing_cannot_redirect_or_repeat_a_handoff() {
         block_on_io(restored.tick());
     }
     let replay =
-        block_on_io(restored.downgrade().call(actor, receipt())).unwrap();
+        block_on_io(restored.downgrade().call(actor, None, receipt())).unwrap();
     assert_eq!(replay, answer);
     assert_eq!(pending(), 0);
     assert!(f.host.conversation.turns.lock().unwrap().is_empty());

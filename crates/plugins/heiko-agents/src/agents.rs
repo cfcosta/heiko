@@ -971,7 +971,7 @@ impl Agents {
                 self.0.roster.rename(agent, name).await?
             }
             AgentAction::SubmitApp(submit) => {
-                self.submit_app(agent, submit).await?;
+                self.submit_app(agent, submit, None).await?;
                 return Ok(None);
             }
             AgentAction::ExportApp(export) => {

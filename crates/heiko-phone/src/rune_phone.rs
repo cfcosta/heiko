@@ -2914,6 +2914,7 @@ return {
             let draft = client
                 .call(
                     Actor::direct(identity.id),
+                    None,
                     Command::Workspace(
                         serde_json::from_value(
                             json!({"op": "read", "app": "jobs"}),
@@ -2926,6 +2927,7 @@ return {
             let saved = client
                 .call(
                     Actor::direct(identity.id),
+                    None,
                     Command::Workspace(
                         serde_json::from_value(json!({
                             "op": "save",

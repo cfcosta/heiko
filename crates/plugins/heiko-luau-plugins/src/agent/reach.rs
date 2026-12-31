@@ -75,11 +75,30 @@ impl Reach for ToolReach {
         {
             return files.call(&call.name, &call.args).await;
         }
-        if let Some(op) = crate::agents_bridge::operation(&call.name)
-            && let Some(request) =
+        if let Some(op) = crate::agents_bridge::operation(&call.name) {
+            if let Some(request) =
                 crate::agents_bridge::live(op, &mut call.args)?
-        {
-            return self.agent_work(request).await;
+            {
+                return self.agent_work(request).await;
+            }
+            let agents = self
+                .run
+                .dispatch
+                .as_ref()
+                .and_then(|dispatch| dispatch.registry.agents());
+            let step = heiko_ui_plugin::agents::apps::Step {
+                run: self.ctx.run.clone(),
+                call: self.ctx.call_id().to_owned(),
+            };
+            return crate::agents_bridge::call(
+                agents.as_deref(),
+                self.run.place.actor(),
+                Some(step),
+                op,
+                call.args,
+            )
+            .await
+            .map(ToolReply::success);
         }
         match call.name.as_str() {
             "allow" => {

@@ -1,6 +1,11 @@
 //! Agent-facing app operations. Only the owner can act on live data.
 
-use heiko_ui_plugin::agents::{Actor, AgentId, apps::Command, work::Answer};
+use heiko_ui_plugin::agents::{
+    Actor,
+    AgentId,
+    apps::{App, Command, Step},
+    work::Answer,
+};
 use serde_json::{Value, json};
 
 use super::Agents;
@@ -64,6 +69,7 @@ impl Agents {
     pub(crate) async fn app_command(
         &self,
         actor: Actor,
+        step: Option<Step>,
         request: Command,
     ) -> anyhow::Result<Value> {
         let registry = self.registry();
@@ -118,7 +124,13 @@ impl Agents {
                 self.0.live_views.invalidate(owner, &app.target.app);
                 app
             }
-            Command::Press(submit) => self.submit_app(owner, submit).await?,
+            Command::Press(submit) => {
+                let (app, changed) =
+                    self.submit_app(owner, submit, step).await?;
+                let mut result = published(app);
+                result["changed"] = json!(changed);
+                return Ok(result);
+            }
             Command::Revert(target) => {
                 let app_id = target.app.clone();
                 let ctx = self.full_app_context().await;
@@ -128,6 +140,13 @@ impl Agents {
                 app
             }
         };
-        Ok(json!(response))
+        Ok(published(response))
     }
+}
+
+/// The app as its owner reads it. The presses it remembers are for the
+/// person's window.
+fn published(mut app: App) -> Value {
+    app.changes.clear();
+    json!(app)
 }

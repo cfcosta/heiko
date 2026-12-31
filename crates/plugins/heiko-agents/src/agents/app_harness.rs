@@ -18,8 +18,10 @@ use heiko_ui_plugin::{
             AppEffect,
             AppId,
             Export,
+            Place,
             ReadSource,
             Sheet,
+            Step,
             Submit,
             View,
             ViewVersion,
@@ -429,7 +431,8 @@ impl Agents {
         &self,
         owner: AgentId,
         submit: Submit,
-    ) -> anyhow::Result<App> {
+        step: Option<Step>,
+    ) -> anyhow::Result<(App, Vec<Place>)> {
         let cached = self
             .0
             .live_views
@@ -468,7 +471,7 @@ impl Agents {
         let planned = self
             .0
             .registry
-            .plan_submit_app(owner, &submit, live_override, pre_ctx)
+            .plan_submit_app(owner, &submit, step, live_override, pre_ctx)
             .await?;
 
         if !planned.effects.is_empty() {
@@ -487,14 +490,14 @@ impl Agents {
             .await
         };
 
-        let app = self
+        let (app, changed) = self
             .0
             .registry
             .finish_submit_app(owner, planned, post_ctx)
             .await?;
         self.0.live_views.invalidate(owner, &app.target.app);
         self.0.env.refresh();
-        Ok(app)
+        Ok((app, changed))
     }
 
     pub(crate) async fn export_app(

@@ -1,7 +1,12 @@
 //! Split publication at the actual trial/commit boundary to force concurrent edits.
 use std::{fs, path::Path};
 
-use heiko_ui_plugin::{Services, UiPlugin, UnscopedHostCx};
+use heiko_ui_plugin::{
+    Services,
+    UiPlugin,
+    UnscopedHostCx,
+    agents::apps::Command,
+};
 
 use super::*;
 use crate::{Agents, AgentsUi, clock::FakeClock, env::HostEnv};
@@ -79,6 +84,7 @@ pub(in crate::registry) async fn increment(
                 button: 1.try_into()?,
                 fields: Default::default(),
             },
+            None,
         )
         .await
 }
@@ -130,5 +136,90 @@ fn app_publication_retries_records_but_rejects_changed_source()
         assert_eq!(current["data"]["count"], 1);
         assert_eq!(current["app"]["view"]["title"], "Winner");
         Ok(())
+    })
+}
+
+const DEALS: &str = r#"
+local ui = require("heiko").ui
+return {
+    init = function() return {stage="Lead", edits=0} end,
+    update = function(data, action, args)
+        data.edits = (data.edits or 0) + 1
+        if action == "move" then data.stage = args.to end
+        return data
+    end,
+    view = function(data)
+        return {title="Deals", pages={{title="All", body=ui.stack({
+            ui.table({"Company", "Stage"}, {{"Orbit", data.stage or "Lead"}, {"Acme", "Won"}},
+                {records = {"orbit", "acme"}}),
+            ui.button("Win", "move", {to="Won"}),
+            ui.button("Nothing", "look"),
+        })}}}
+    end,
+}
+"#;
+
+/// A press by a step names the record it changed and the step. A press by
+/// a person takes the record back. A new program keeps both.
+#[test]
+fn a_press_remembers_its_step_and_the_records_it_changed() -> anyhow::Result<()>
+{
+    heiko_testing::block_on_io(async {
+        let home = tempfile::tempdir()?;
+        let (agents, owner, _) = installed(home.path()).await?;
+        let registry = agents.registry();
+        let source = agents
+            .roster()
+            .home(owner)
+            .unwrap()
+            .join("apps/counter/app.luau");
+        fs::write(&source, DEALS)?;
+        let mut app = registry
+            .publish_app(owner, revision(registry, owner).await?)
+            .await?;
+        let step = Step {
+            run: heiko_agent::tool::RunId("chat".into()),
+            call: "call-7/2".into(),
+        };
+        let press = |app: &App, button: u16| Submit {
+            target: app.target.clone(),
+            page: 1.try_into().unwrap(),
+            button: button.try_into().unwrap(),
+            fields: Default::default(),
+        };
+        let command = Command::Press(press(&app, 2));
+        let actor = heiko_ui_plugin::agents::Actor::direct(owner);
+        let looked = agents
+            .app_command(actor, Some(step.clone()), command)
+            .await?;
+        assert_eq!(looked["changed"], json!([]));
+
+        app = registry.apps(owner).await?.remove(0);
+        let command = Command::Press(press(&app, 1));
+        let moved = agents
+            .app_command(actor, Some(step.clone()), command)
+            .await?;
+        assert_eq!(
+            moved["changed"],
+            json!([{"page": "All", "record": "orbit", "title": "Orbit"}])
+        );
+        assert!(moved.get("changes").is_none());
+
+        app = registry.apps(owner).await?.remove(0);
+        let orbit = Label::try_from("orbit".to_owned()).unwrap();
+        let acme = Label::try_from("acme".to_owned()).unwrap();
+        assert_eq!(app.changes.len(), 2);
+        assert_eq!(app.changed_by(&orbit).map(|by| by.0), Some(&step));
+        assert_eq!(app.changed_by(&acme), None);
+
+        fs::write(&source, DEALS.replace("\"Won\"})", "\"Lost\"})"))?;
+        app = registry
+            .publish_app(owner, revision(registry, owner).await?)
+            .await?;
+        assert_eq!(app.changed_by(&orbit).map(|by| by.0), Some(&step));
+        let app = registry.submit_app(owner, press(&app, 1), None).await?;
+        assert_eq!(app.changed_by(&orbit), None);
+        assert_eq!(app.changes.len(), 3);
+        anyhow::Ok(())
     })
 }

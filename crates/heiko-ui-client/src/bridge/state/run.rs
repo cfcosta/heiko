@@ -195,6 +195,23 @@ pub struct TranscriptToolRow {
     pub stat_slots: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fallback: Option<FallbackSummary>,
+    /// What the step changed in an app.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<ChangedLink>,
+    /// How many times a record has led here, when one led here last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shown: Option<u32>,
+}
+
+/// A record, or a page, that a step leads to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ChangedLink {
+    pub title: String,
+    pub run: String,
+    pub call: String,
+    /// The place in the change, or none for the page alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

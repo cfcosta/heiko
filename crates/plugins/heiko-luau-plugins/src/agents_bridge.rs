@@ -4,6 +4,7 @@ use heiko_ui_plugin::agents::{
     Actor,
     AgentsControl,
     Command,
+    apps::Step,
     github::{Pull, Read},
     work::{Decide, IssueId, Report, StartChange},
 };
@@ -93,13 +94,14 @@ fn parse(op: &str, args: Value) -> Result<Command, String> {
 pub async fn call(
     agents: Option<&dyn AgentsControl>,
     actor: Option<&Actor>,
+    step: Option<Step>,
     op: &str,
     args: Value,
 ) -> Result<Value, String> {
     let actor = actor.ok_or("Only a named agent can use cmd.agents")?;
     agents
         .ok_or("this host runs no autonomous agents")?
-        .call(*actor, parse(op, args)?)
+        .call(*actor, step, parse(op, args)?)
         .await
 }
 

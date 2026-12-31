@@ -42,6 +42,7 @@ use crate::{
         canonical_digest as digest,
         display_capped as capped,
         native_slots::{
+            inbox::agent_changes,
             inspector::Inspector,
             transcript_text::TranscriptText,
             transcript_tools::{TranscriptTools, project_tool},
@@ -148,6 +149,7 @@ fn capture_transcript_page(
         .filter(|item| matches!(item, Item::Events(_)))
         .count();
     let events_per_batch = (MAX_EVENTS / batches.max(1)).max(1);
+    let mut changed = agent_changes(state, run.owner, &run.id);
     let mut preview_bytes = 0;
     let mut preview_fields = 0;
     for idx in range {
@@ -156,12 +158,14 @@ fn capture_transcript_page(
         let row_selected = selected_item == Some(id.as_str());
         let mut item = match item {
             Item::Tool(card) if calls.insert(card.call_id.as_str()) => {
-                TranscriptPageItem::Tool(Box::new(project_tool(
+                let mut row = project_tool(
                     state,
                     &info,
                     card,
                     native.as_mut().map(|n| &mut n.tools),
-                )))
+                );
+                row.changed = changed.remove(&card.call_id).unwrap_or_default();
+                TranscriptPageItem::Tool(Box::new(row))
             }
             _ => project_item(
                 item,
