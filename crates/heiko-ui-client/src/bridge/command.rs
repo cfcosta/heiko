@@ -279,6 +279,10 @@ pub enum NavCommand {
     TabClose {
         tab: String,
     },
+    TabResize {
+        tab: String,
+        size: super::state::nav::TabSize,
+    },
     PhoneNav {
         action: PhoneAction,
     },

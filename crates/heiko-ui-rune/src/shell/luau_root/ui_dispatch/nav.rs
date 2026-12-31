@@ -94,6 +94,16 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
                 });
             }
         }
+        NavDispatch::TabResize { tab, size } => {
+            let tabs = open_tabs(state);
+            if let Some((thing, _)) = tabs.iter().find(|(_, t)| t.id == tab) {
+                let now = heiko_ui_state::class_a::now_nanos();
+                state.update_workspace(|ws| {
+                    let event = ws.resize_tab(thing, size, now);
+                    ((), event.into_iter().collect())
+                });
+            }
+        }
         NavDispatch::PhoneNav { action } => apply_phone_nav(state, action),
         NavDispatch::PhoneTab { tab } => state.switch_workspace_tab(tab),
         NavDispatch::PluginDirectoryOpen { package, revision } => {

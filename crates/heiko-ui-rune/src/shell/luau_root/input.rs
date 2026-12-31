@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use heiko_ui_client::binding::MountId;
+use heiko_ui_client::{binding::MountId, bridge::state::nav::TabSize};
 
 use super::{
     agent_keys,
@@ -126,11 +126,14 @@ impl Input {
             );
         let client_surfaces =
             client_surfaces::CapturedClientSurfaces::capture(state, plugins);
-        // When the desktop "Chat with <agent>" rail is visible on screen, the
-        // person is already reading that agent's persistent chat there. Mark
-        // its replies seen and exclude it from Inbox so the same conversation
-        // is not duplicated side-by-side.
-        let visible_team_view = (!compact && viewport.0 >= 1120.0)
+        // While the agent's chat is on screen the person is reading it
+        // there: mark its replies seen. An app can hide the chat, or be
+        // hidden by it, and other screens show it when there is room.
+        let chat_shows = match ui_state::nav::tab_sizes(state, viewport.0) {
+            Some(sizes) => sizes.now != TabSize::Thing,
+            None => !compact && viewport.0 >= ui_state::nav::TWO_HALVES,
+        };
+        let visible_team_view = chat_shows
             .then(|| client_surfaces.views.get("agent_team"))
             .flatten()
             .filter(|view| {

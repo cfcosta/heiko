@@ -37,7 +37,7 @@ use crate::{
     phones::PhoneUp,
     route::{Route, Tab},
     setup::{Setup, SetupPage, SetupStep, SetupUpdate},
-    tabs::{DESKTOP, TABS, Tabs, Thing},
+    tabs::{DESKTOP, TABS, TabSize, Tabs, Thing},
     update::HostUpdate,
     view::RunView,
 };
@@ -1056,6 +1056,17 @@ impl HeadlessWorkspace {
             events.extend(self.entered());
         }
         events
+    }
+
+    /// How much of its tab `thing` takes from now on.
+    pub fn resize_tab(
+        &mut self,
+        thing: &Thing,
+        size: TabSize,
+        now: u64,
+    ) -> Option<WorkspaceEvent> {
+        let mut tabs = self.tabs();
+        tabs.resize(thing, size).then(|| self.save_tabs(&tabs, now))
     }
 
     fn save_tabs(&mut self, tabs: &Tabs, now: u64) -> WorkspaceEvent {
@@ -2204,10 +2215,14 @@ mod tab_tests {
         let mut ws = workspace();
         go(&mut ws, app("crm"), 2);
         go(&mut ws, Route::run_id("a"), 3);
+        let crm = Thing::of(&app("crm")).unwrap();
+        assert!(ws.resize_tab(&crm, TabSize::Session, 4).is_some());
+        assert!(ws.resize_tab(&crm, TabSize::Session, 5).is_none());
         let mut next = HeadlessWorkspace::new(replica(2));
         let saved = ws.synced.crdt.clone();
-        next.apply(&HostUpdate::ClassADelta(Box::new(saved)), 4);
+        next.apply(&HostUpdate::ClassADelta(Box::new(saved)), 6);
         assert_eq!(next.tabs(), ws.tabs());
+        assert_eq!(next.tabs().size(&crm), Some(TabSize::Session));
     }
 
     /// Whatever the person opens, closes or goes back to: an app or a run

@@ -167,6 +167,21 @@ icon_static!(
     "heiko-key",
     r#"<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3"/>"#
 );
+icon_static!(
+    IC_THING,
+    "heiko-thing",
+    r#"<rect x="3" y="5" width="18" height="14" rx="3"/><rect x="6" y="8" width="12" height="8" rx="1" fill="currentColor" stroke="none"/>"#
+);
+icon_static!(
+    IC_BOTH,
+    "heiko-both",
+    r#"<rect x="3" y="5" width="18" height="14" rx="3"/><rect x="6" y="8" width="6.5" height="8" rx="1" fill="currentColor" stroke="none"/><path d="M15.5 9v6"/>"#
+);
+icon_static!(
+    IC_SESSION,
+    "heiko-session",
+    r#"<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 10h10M7 14h6"/>"#
+);
 icon_static!(IC_CHAT, "heiko-chat", r#"<path d="M4 5h16v11H9l-5 4z"/>"#);
 icon_static!(
     IC_FOLDER,
@@ -398,6 +413,9 @@ pub fn rune_icon(icon: Icon) -> &'static rune::Icon {
         Icon::Shield => &IC_SHIELD,
         Icon::Goal => &IC_GOAL,
         Icon::More => &IC_MORE,
+        Icon::Thing => &IC_THING,
+        Icon::Both => &IC_BOTH,
+        Icon::Session => &IC_SESSION,
     }
 }
 

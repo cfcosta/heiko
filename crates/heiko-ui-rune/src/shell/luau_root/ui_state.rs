@@ -110,7 +110,7 @@ pub(super) fn capture(
     setup::populate(state, &mut map);
 
     let attention = state.attention_count();
-    nav::populate(&mut map, state, &route, owner.id, attention);
+    nav::populate(&mut map, state, &route, owner.id, attention, viewport.0);
 
     let (transcript, inspector_slot) =
         run::insert(&mut map, state, viewport, inspector_drawer_open, position);

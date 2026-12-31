@@ -85,10 +85,14 @@ pub enum Icon {
     Goal,
     /// More navigation options: three horizontal dots.
     More,
+    /// A tab's thing alone, both halves, or its session alone (ADR 0093).
+    Thing,
+    Both,
+    Session,
 }
 
 impl Icon {
-    pub const ALL: [Self; 58] = [
+    pub const ALL: [Self; 61] = [
         Self::Check,
         Self::Spinner,
         Self::Blocked,
@@ -147,6 +151,9 @@ impl Icon {
         Self::Shield,
         Self::Goal,
         Self::More,
+        Self::Thing,
+        Self::Both,
+        Self::Session,
     ];
 
     pub fn path(self) -> &'static str {
@@ -209,6 +216,9 @@ impl Icon {
             Self::Shield => "icons/shield.svg",
             Self::Goal => "icons/goal.svg",
             Self::More => "icons/more.svg",
+            Self::Thing => "icons/thing.svg",
+            Self::Both => "icons/both.svg",
+            Self::Session => "icons/session.svg",
         }
     }
 

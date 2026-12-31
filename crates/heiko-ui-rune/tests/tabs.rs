@@ -22,6 +22,7 @@ use crate::common::{
     route,
 };
 
+const SIZES: [&str; 3] = ["App only", "App and chat", "Chat only"];
 const SALES: &str = "agent-0199b283-f06a-722b-8c75-476700ee1003";
 
 fn app(id: &str) -> Value {
@@ -30,7 +31,9 @@ fn app(id: &str) -> Value {
         "target": {"app": id, "version": "0199b283-f06a-722b-8c75-476700ee2001"},
         "installation": "0199b283-f06a-722b-8c75-476700ee2002",
         "can_revert": false,
-        "view": {"title": id, "pages": [{"title": "All", "body": body}]},
+        "view": {"title": id, "pages": [
+            {"title": "All", "body": body}, {"title": "Due", "body": body},
+        ]},
     })
 }
 
@@ -98,7 +101,9 @@ fn tabs(runner: &RuneScreenRunner) -> Vec<rune::ElementInfo> {
                 && el.role == "button"
                 && x > 244.
                 && y < 48.
-                && !el.label.as_ref().is_some_and(|l| l.starts_with("Close "))
+                && !el.label.as_ref().is_some_and(|l| {
+                    l.starts_with("Close ") || SIZES.contains(&l.as_str())
+                })
         })
         .collect();
     tabs.sort_by(|a, b| a.rect[0].total_cmp(&b.rect[0]));
@@ -170,6 +175,48 @@ fn a_crowded_strip_keeps_every_tab_in_the_window_without_overlap() {
         button_by_label(&runner, "Close A run with a long title 19").is_some()
     );
     assert!(runner.overflow_boxes().is_empty());
+}
+
+/// An app's tab shows the app, its owner's chat, or both, and each tab
+/// comes back at the size it had.
+#[test]
+fn an_app_and_its_chat_share_the_tab_in_three_sizes() {
+    let mut runner = runner(DESKTOP, 1);
+    let shows = |runner: &RuneScreenRunner| {
+        let has = |label: &str| {
+            runner
+                .elements()
+                .iter()
+                .any(|el| !el.exiting && el.label.as_deref() == Some(label))
+        };
+        (has("Due"), has("Message sales"))
+    };
+    click_label(&mut runner, "customers");
+    assert_eq!(shows(&runner), (true, true));
+    click_label(&mut runner, "Chat only");
+    assert_eq!(shows(&runner), (false, true));
+    assert_eq!(saved_tabs(&mut runner), 2);
+
+    go(&mut runner, Route::run_id("run-0"));
+    assert!(button_by_label(&runner, "Chat only").is_none());
+    click_label(&mut runner, "customers");
+    assert_eq!(shows(&runner), (false, true));
+    click_label(&mut runner, "App only");
+    assert_eq!(shows(&runner), (true, false));
+}
+
+/// A window too narrow for two halves shows the app first and offers the
+/// chat in its place.
+#[test]
+fn a_narrow_window_shows_one_half_of_a_tab() {
+    let mut runner = runner((1000., 800.), 0);
+    click_label(&mut runner, "customers");
+    assert!(button_by_label(&runner, "App and chat").is_none());
+    assert!(button_by_label(&runner, "Chat with sales").is_none());
+    click_label(&mut runner, "Chat only");
+    assert!(runner.elements().iter().any(|el| {
+        !el.exiting && el.label.as_deref() == Some("Message sales")
+    }));
 }
 
 #[test]

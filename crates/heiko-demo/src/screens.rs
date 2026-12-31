@@ -20,6 +20,7 @@ use heiko_ui_state::{
     pairing::PairStep,
     route::{IssuesView, Route},
     setup::SetupStep,
+    tabs::{TabSize, Thing},
     update::HostUpdate,
     workspace::headless::HeadlessWorkspace,
 };
@@ -144,7 +145,15 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("agent-new", |ws, host| agents(ws, host, AgentsAt::New)),
     ("agents-home", |ws, host| agents(ws, host, AgentsAt::Home)),
     // An agent's app, with a run in the tab beside it (ADR 0093).
-    ("app", |ws, host| agents(ws, host, AgentsAt::App)),
+    ("app", |ws, host| {
+        agents(ws, host, AgentsAt::App(TabSize::Both))
+    }),
+    ("app-alone", |ws, host| {
+        agents(ws, host, AgentsAt::App(TabSize::Thing))
+    }),
+    ("app-chat", |ws, host| {
+        agents(ws, host, AgentsAt::App(TabSize::Session))
+    }),
     // Background commands & Ask & PR
     ("background-commands", |ws, _| open_background_commands(ws)),
     ("ask", |ws, _| ask_at(ws, "ask")),
@@ -717,7 +726,7 @@ enum AgentsAt {
     Conversation,
     New,
     Home,
-    App,
+    App(TabSize),
 }
 
 fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
@@ -841,7 +850,7 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
     let owner = overview.agents[0].id.scope();
     let owners = ws.synced.catalog.owners.as_mut().expect("demo catalog");
     let keeper = overview.agents[1].clone();
-    if at == AgentsAt::App {
+    if matches!(at, AgentsAt::App(_)) {
         let id: heiko_ui_plugin::agents::AgentId =
             "0199b283-f06a-722b-8c75-476700ee1003"
                 .to_owned()
@@ -912,7 +921,7 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
         AgentsAt::Conversation => Route::Run(main),
         AgentsAt::New => agent_page(heiko_agents::ui::NEW),
         AgentsAt::Home => Route::Home,
-        AgentsAt::App => {
+        AgentsAt::App(_) => {
             nav(ws, Route::Run(main));
             ws.settle_tab(false, 1);
             Route::Plugin {
@@ -928,7 +937,12 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
         }
     };
     nav(ws, route);
-    ws.settle_tab(at == AgentsAt::App, 2);
+    ws.settle_tab(matches!(at, AgentsAt::App(_)), 2);
+    if let AgentsAt::App(size) = at
+        && let Some(app) = Thing::of(ws.route())
+    {
+        ws.resize_tab(&app, size, 3);
+    }
 }
 
 /// The Customers example that ships with the heiko-apps skill, as its

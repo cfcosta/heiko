@@ -2,6 +2,7 @@
 -- A conversation belongs to the agent, so switching its apps keeps the draft.
 local heiko = require("@heiko")
 local kit = require("./ui-kit")
+local tabs = require("./tabs")
 local ui = heiko.ui
 
 type Chat = {
@@ -31,8 +32,10 @@ type View = {
     apps: { App }?,
 }
 
+local CHAT = 324
+
 local function width(window: heiko.Window): number
-    return if window.viewport.width >= 1120 then 324 else 0
+    return if window.viewport.width >= 1120 then CHAT else 0
 end
 
 local function handoff_list(view: View, orders: { Handoff }, window: heiko.Window): heiko.Piece
@@ -81,7 +84,7 @@ local function handoff_list(view: View, orders: { Handoff }, window: heiko.Windo
     end
     local header = kit.between({
         kit.heading("Handoffs"),
-        kit.button(if width(window) == 0 then "Back" else "Back to chat",
+        kit.button(if width(window) == 0 and not tabs.size(window) then "Back" else "Back to chat",
             { kind = "agent_hide_handoffs", token = view.token }, "team-back", "ghost"),
     }, "small", "center")
     return ui.with_header(header, kit.stack(cards, "normal"))
@@ -186,7 +189,14 @@ local function wrap(
     if view.first_request and is_home and not has_notices then
         return first_request(view, children)
     end
-    local size = width(window)
+    -- A tab says whether the chat shows. Other screens show it when there
+    -- is room.
+    local shown = tabs.size(window)
+    if shown == "thing" then return content end
+    local size = if shown then CHAT else width(window)
+    local function beside(panel: heiko.Piece): heiko.Piece
+        return if shown == "session" then panel else ui.split(panel, content, size, "right")
+    end
     -- On small screens the list takes the page. Opening an issue must
     -- reveal its detail, and returning to the board restores the list.
     local orders = if size == 0 and window.state.issue_detail then nil else view.handoffs
@@ -194,7 +204,7 @@ local function wrap(
     if orders then
         if view.show_handoffs then
             local panel = handoff_list(view, orders, window)
-            return if size == 0 then panel else ui.split(panel, content, size, "right")
+            return if size == 0 then panel else beside(panel)
         end
         handoffs = ui.style(ui.button("Handoffs", { kind = "agent_show_handoffs", token = view.token }, "team-handoffs"),
             { variant = "secondary", badge = tostring(#orders) })
@@ -214,12 +224,15 @@ local function wrap(
             else kit.stack(kit.chunk_rows(tools, 2), "small")
         return ui.with_header(bar, content)
     end
-    local header = kit.heading("Chat with " .. view.name)
-    if #tools > 0 then
+    local header = kit.heading(if shown then view.name else "Chat with " .. view.name)
+    if #tools > 0 and shown == "session" then
+        header = kit.between({ header, kit.row(tools, "small") }, "small", "center")
+    elseif #tools > 0 then
         local rows = kit.chunk_rows(tools, 2)
         table.insert(rows, 1, header)
         header = kit.stack(rows, "small")
     end
+    local measure = if shown == "session" then 760 else nil
     local native_chat = children["native/team-chat-body"]
     local body: heiko.Piece
     if native_chat then
@@ -229,7 +242,7 @@ local function wrap(
                 key = "team-chat-" .. view.token,
                 children = { native_chat },
             },
-            { spacing = "none", stick_bottom = true }
+            { spacing = "none", stick_bottom = true, max_width = measure }
         )
     else
         local lines: { heiko.Piece } = {}
@@ -255,11 +268,13 @@ local function wrap(
                 key = "team-chat-" .. view.token,
                 children = lines,
             },
-            { spacing = "large", stick_bottom = true }
+            { spacing = "large", stick_bottom = true, max_width = measure }
         )
     end
-    local panel = ui.with_footer(ui.with_header(header, body), composer(view, children))
-    return ui.split(panel, content, size, "right")
+    local message = composer(view, children)
+    if measure then message = ui.style(ui.stack({ message }), { max_width = measure }) end
+    local panel = ui.with_footer(ui.with_header(header, body), message)
+    return beside(panel)
 end
 
 return table.freeze({ wrap = wrap, width = width, apps = apps })

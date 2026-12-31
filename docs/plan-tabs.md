@@ -21,16 +21,18 @@ change. No step keeps a shim for what it replaces.
   for each thing on show, and a save followed by a load gives the same
   tabs.
 
-## 2. Three sizes
+## 2. Three sizes (built 2026-12-31)
 
 - Each tab keeps its size: thing, both or session.
-- The agent's chat rail and the run's transcript become the same half.
-  A run and an app get the same frame.
+- The control sits at the end of the strip and shows for a tab with two
+  halves. A window under 1120 px has room for one half at a time.
+- A chat that is not on screen keeps its replies unread.
 
 ## 3. A repository change is a thing
 
 - The host gives a run's changed files and its last test runs as data.
-- Pages Changes and Checks beside the session.
+- Pages Changes and Checks beside the session. A run with a checkout
+  gets the three sizes.
 - The actions of Review & ship move there, and that screen is deleted.
 
 ## 4. Steps lead to the thing

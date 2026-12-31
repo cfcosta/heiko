@@ -2,7 +2,7 @@
 //! `active_work`, `conversations`, `sidebar`, `phone_drawer`, `phone_navigation`,
 //! `more`, and `plugin_directory`.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ActiveWorkRow {
@@ -79,6 +79,32 @@ pub struct SidebarPageState {
     pub footer_rows: Vec<SidebarRow>,
 }
 
+/// How much of a tab shows (ADR 0093): the thing it is about, the session
+/// that works on it, or both beside each other.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TabSize {
+    Thing,
+    #[default]
+    Both,
+    Session,
+}
+
+impl TabSize {
+    pub const ALL: [Self; 3] = [Self::Thing, Self::Both, Self::Session];
+    /// A narrow window has room for one half.
+    pub const ONE_HALF: [Self; 2] = [Self::Thing, Self::Session];
+}
+
+/// The size of the tab on show, and those it can take in this window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct TabSizes {
+    pub now: TabSize,
+    pub all: &'static [TabSize],
+}
+
 /// An open tab (ADR 0093): an app or a run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TabState {
@@ -86,6 +112,9 @@ pub struct TabState {
     pub title: String,
     pub selected: bool,
     pub kind: SidebarRowKind,
+    /// Only the tab on show has sizes, and only when it has two halves.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<TabSizes>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

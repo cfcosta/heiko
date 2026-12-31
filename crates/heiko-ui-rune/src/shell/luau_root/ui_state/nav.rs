@@ -17,6 +17,8 @@ use heiko_ui_client::bridge::state::nav::{
     SidebarPageState,
     SidebarRow,
     SidebarRowKind,
+    TabSize,
+    TabSizes,
     TabState,
 };
 use heiko_ui_data::assets::Icon;
@@ -62,6 +64,7 @@ pub(super) fn populate(
     route: &heiko_ui_client::route::Route,
     owner: heiko_ui_plugin::OwnerId,
     attention: usize,
+    width: f32,
 ) {
     let compact = phone_layout(state);
     let (active_work, conversations, plugin_directory) =
@@ -86,8 +89,14 @@ pub(super) fn populate(
         );
     } else {
         insert_view(map, "sidebar", sidebar);
-        let tabs: Vec<TabState> =
-            open_tabs(state).into_iter().map(|(_, tab)| tab).collect();
+        let sizes = tab_sizes(state, width);
+        let tabs: Vec<TabState> = open_tabs(state)
+            .into_iter()
+            .map(|(_, tab)| TabState {
+                size: sizes.filter(|_| tab.selected),
+                ..tab
+            })
+            .collect();
         insert_opt(map, "tabs", (!tabs.is_empty()).then_some(tabs));
     }
     insert_opt(map, "plugin_directory", plugin_directory);
@@ -323,10 +332,44 @@ pub(in crate::shell::luau_root) fn open_tabs(
                 title,
                 selected: shown.as_ref() == Some(thing),
                 kind,
+                size: None,
             };
             Some((thing.clone(), tab))
         })
         .collect()
+}
+
+/// Two halves need this much window. A narrower one shows them in turns.
+pub(in crate::shell::luau_root) const TWO_HALVES: f32 = 1120.0;
+
+/// The sizes of the tab on show, when it has a thing and a session.
+pub(in crate::shell::luau_root) fn tab_sizes(
+    state: &RuneShellState,
+    width: f32,
+) -> Option<TabSizes> {
+    if state.is_remote() || phone_layout(state) {
+        return None;
+    }
+    let saved = state.with_workspace(|ws| {
+        let thing = Thing::of(ws.route())?;
+        matches!(thing, Thing::App { .. })
+            .then(|| ws.tabs().size(&thing))
+            .flatten()
+    })?;
+    Some(if width >= TWO_HALVES {
+        TabSizes {
+            now: saved,
+            all: &TabSize::ALL,
+        }
+    } else {
+        TabSizes {
+            now: match saved {
+                TabSize::Both => TabSize::Thing,
+                one => one,
+            },
+            all: &TabSize::ONE_HALF,
+        }
+    })
 }
 
 /// The desktop, drawer and lists publish the same typed destinations.
