@@ -78,12 +78,15 @@ up to date. **Undo** is `app_revert`, which keeps the records.
 Publishing by hand is new. The owner agent can still publish on its own,
 as it does today. The two take the same path and the same tests.
 
-### Tabs are this device's state
+### Tabs are the computer's saved state
 
-The open tabs, their order, sizes and the one on show are kept on the
-device and survive a restart. They hold ids and never contents. A tab
-whose app, agent or run is gone is dropped when the catalog says so.
-Closing a tab does not end or hide its session.
+The open tabs, their order and their sizes are kept with the rest of the
+interface's saved state and survive a restart. They hold ids and never
+contents. The tab on show is the one of the open screen, so it is not
+kept twice. A tab whose app or run is gone does not show. It stays saved,
+because the catalog arrives after the tabs do, and a removed app can come
+back. Closing a tab does not end or hide its session. A phone has no tabs
+and never writes the computer's.
 
 ## Alternatives considered
 

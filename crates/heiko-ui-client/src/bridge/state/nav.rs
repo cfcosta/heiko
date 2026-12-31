@@ -79,6 +79,15 @@ pub struct SidebarPageState {
     pub footer_rows: Vec<SidebarRow>,
 }
 
+/// An open tab (ADR 0093): an app or a run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TabState {
+    pub id: String,
+    pub title: String,
+    pub selected: bool,
+    pub kind: SidebarRowKind,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PhoneNavigationState {
     pub revision: String,

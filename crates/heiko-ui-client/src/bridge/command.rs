@@ -46,6 +46,7 @@ impl UiCommand {
         } else if kind.starts_with("active_work_")
             || kind.starts_with("conversation_")
             || kind.starts_with("sidebar_")
+            || kind.starts_with("tab_")
             || kind.starts_with("phone_")
             || kind.starts_with("plugin_directory_")
         {
@@ -271,6 +272,12 @@ pub enum NavCommand {
     },
     SidebarOpen {
         row: String,
+    },
+    TabOpen {
+        tab: String,
+    },
+    TabClose {
+        tab: String,
     },
     PhoneNav {
         action: PhoneAction,

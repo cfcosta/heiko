@@ -1,0 +1,865 @@
+{
+ "daily": true,
+ "pages": [
+  {
+   "body": {
+    "children": [
+     {
+      "children": [
+       {
+        "piece": "heading",
+        "text": "8 customers"
+       },
+       {
+        "hot": false,
+        "piece": "badge",
+        "text": "$200,750.50 open"
+       },
+       {
+        "children": [
+         {
+          "action": "customers",
+          "args": {},
+          "label": "Export CSV",
+          "piece": "csv"
+         },
+         {
+          "action": "new",
+          "args": {},
+          "kind": "primary",
+          "label": "Add customer",
+          "piece": "button"
+         }
+        ],
+        "piece": "row"
+       }
+      ],
+      "piece": "row"
+     },
+     {
+      "children": [
+       {
+        "label": "Customers",
+        "piece": "metric",
+        "value": "8"
+       },
+       {
+        "label": "Open pipeline",
+        "piece": "metric",
+        "tone": "info",
+        "value": "$200,750.50"
+       },
+       {
+        "label": "Won",
+        "piece": "metric",
+        "tone": "good",
+        "value": "$8,300"
+       },
+       {
+        "label": "Due",
+        "piece": "metric",
+        "tone": "warn",
+        "value": "2"
+       }
+      ],
+      "piece": "row"
+     },
+     {
+      "label": "Closed won share",
+      "piece": "progress",
+      "tone": "good",
+      "value": 4
+     },
+     {
+      "children": [
+       {
+        "id": "query",
+        "initial": "",
+        "keep": false,
+        "multiline": false,
+        "piece": "input",
+        "placeholder": "Company, contact or stage"
+       },
+       {
+        "action": "find",
+        "args": {},
+        "kind": "plain",
+        "label": "Find",
+        "piece": "button"
+       }
+      ],
+      "piece": "row"
+     },
+     {
+      "children": [
+       {
+        "action": "stage",
+        "args": {},
+        "kind": "plain",
+        "label": "All",
+        "piece": "button"
+       },
+       {
+        "action": "stage",
+        "args": {
+         "stage": "Lead"
+        },
+        "kind": "ghost",
+        "label": "Lead",
+        "piece": "button"
+       },
+       {
+        "action": "stage",
+        "args": {
+         "stage": "In talks"
+        },
+        "kind": "ghost",
+        "label": "In talks",
+        "piece": "button"
+       },
+       {
+        "action": "stage",
+        "args": {
+         "stage": "Proposal"
+        },
+        "kind": "ghost",
+        "label": "Proposal",
+        "piece": "button"
+       },
+       {
+        "action": "stage",
+        "args": {
+         "stage": "Won"
+        },
+        "kind": "ghost",
+        "label": "Won",
+        "piece": "button"
+       }
+      ],
+      "piece": "row"
+     },
+     {
+      "head": [
+       "Company",
+       "Stage",
+       "Value",
+       "Follow-up"
+      ],
+      "piece": "table",
+      "rows": [
+       [
+        {
+         "children": [
+          {
+           "action": "edit",
+           "args": {
+            "id": 8,
+            "page": "Customers"
+           },
+           "kind": "ghost",
+           "label": "Tern Studio",
+           "piece": "button"
+          },
+          {
+           "piece": "text",
+           "text": "Rui Costa"
+          }
+         ],
+         "piece": "stack"
+        },
+        {
+         "hot": false,
+         "piece": "badge",
+         "text": "Lead"
+        },
+        {
+         "piece": "text",
+         "text": "$12,900"
+        },
+        {
+         "piece": "text",
+         "text": "2026-10-14"
+        }
+       ],
+       [
+        {
+         "children": [
+          {
+           "action": "edit",
+           "args": {
+            "id": 7,
+            "page": "Customers"
+           },
+           "kind": "ghost",
+           "label": "Blue Kiln",
+           "piece": "button"
+          },
+          {
+           "piece": "text",
+           "text": "Ana Prado"
+          }
+         ],
+         "piece": "stack"
+        },
+        {
+         "hot": false,
+         "piece": "badge",
+         "text": "Won"
+        },
+        {
+         "piece": "text",
+         "text": "$3,100"
+        },
+        {
+         "piece": "text",
+         "text": "\u2014"
+        }
+       ],
+       [
+        {
+         "children": [
+          {
+           "action": "edit",
+           "args": {
+            "id": 6,
+            "page": "Customers"
+           },
+           "kind": "ghost",
+           "label": "Kestrel Maps",
+           "piece": "button"
+          },
+          {
+           "piece": "text",
+           "text": "Sam Oduya"
+          }
+         ],
+         "piece": "stack"
+        },
+        {
+         "hot": false,
+         "piece": "badge",
+         "text": "In talks"
+        },
+        {
+         "piece": "text",
+         "text": "$23,800"
+        },
+        {
+         "piece": "text",
+         "text": "2026-10-07"
+        }
+       ],
+       [
+        {
+         "children": [
+          {
+           "action": "edit",
+           "args": {
+            "id": 5,
+            "page": "Customers"
+           },
+           "kind": "ghost",
+           "label": "Paper & Pine",
+           "piece": "button"
+          },
+          {
+           "piece": "text",
+           "text": "Jo Adeyemi"
+          }
+         ],
+         "piece": "stack"
+        },
+        {
+         "hot": false,
+         "piece": "badge",
+         "text": "Won"
+        },
+        {
+         "piece": "text",
+         "text": "$5,200"
+        },
+        {
+         "piece": "text",
+         "text": "\u2014"
+        }
+       ],
+       [
+        {
+         "children": [
+          {
+           "action": "edit",
+           "args": {
+            "id": 4,
+            "page": "Customers"
+           },
+           "kind": "ghost",
+           "label": "Fjord Energy",
+           "piece": "button"
+          },
+          {
+           "piece": "text",
+           "text": "Ines Rocha"
+          }
+         ],
+         "piece": "stack"
+        },
+        {
+         "hot": false,
+         "piece": "badge",
+         "text": "Proposal"
+        },
+        {
+         "piece": "text",
+         "text": "$96,000"
+        },
+        {
+         "piece": "text",
+         "text": "2026-10-12"
+        }
+       ],
+       [
+        {
+         "children": [
+          {
+           "action": "edit",
+           "args": {
+            "id": 3,
+            "page": "Customers"
+           },
+           "kind": "ghost",
+           "label": "Halden Labs",
+           "piece": "button"
+          },
+          {
+           "piece": "text",
+           "text": "Tomas Berg"
+          }
+         ],
+         "piece": "stack"
+        },
+        {
+         "hot": false,
+         "piece": "badge",
+         "text": "Lead"
+        },
+        {
+         "piece": "text",
+         "text": "$7,650.50"
+        },
+        {
+         "piece": "text",
+         "text": "2026-10-09"
+        }
+       ],
+       [
+        {
+         "children": [
+          {
+           "action": "edit",
+           "args": {
+            "id": 2,
+            "page": "Customers"
+           },
+           "kind": "ghost",
+           "label": "Orbit Freight",
+           "piece": "button"
+          },
+          {
+           "piece": "text",
+           "text": "Lea Park"
+          }
+         ],
+         "piece": "stack"
+        },
+        {
+         "hot": false,
+         "piece": "badge",
+         "text": "In talks"
+        },
+        {
+         "piece": "text",
+         "text": "$42,000"
+        },
+        {
+         "hot": true,
+         "piece": "badge",
+         "text": "Overdue"
+        }
+       ],
+       [
+        {
+         "children": [
+          {
+           "action": "edit",
+           "args": {
+            "id": 1,
+            "page": "Customers"
+           },
+           "kind": "ghost",
+           "label": "Northwind",
+           "piece": "button"
+          },
+          {
+           "piece": "text",
+           "text": "Mara Lind"
+          }
+         ],
+         "piece": "stack"
+        },
+        {
+         "hot": false,
+         "piece": "badge",
+         "text": "Proposal"
+        },
+        {
+         "piece": "text",
+         "text": "$18,400"
+        },
+        {
+         "hot": true,
+         "piece": "badge",
+         "text": "Today"
+        }
+       ]
+      ],
+      "searchable": true,
+      "sortable": true
+     }
+    ],
+    "piece": "stack"
+   },
+   "title": "Customers"
+  },
+  {
+   "body": {
+    "children": [
+     {
+      "piece": "heading",
+      "text": "$200,750.50 in open deals"
+     },
+     {
+      "columns": [
+       {
+        "badge": "2 \u00b7 $20,550.50",
+        "items": [
+         {
+          "children": [
+           {
+            "action": "edit",
+            "args": {
+             "id": 8,
+             "page": "Pipeline"
+            },
+            "kind": "ghost",
+            "label": "Tern Studio",
+            "piece": "button"
+           },
+           {
+            "piece": "text",
+            "text": "$12,900"
+           },
+           {
+            "action": "move",
+            "args": {
+             "id": 8,
+             "stage": "In talks"
+            },
+            "kind": "ghost",
+            "label": "Move to In talks",
+            "piece": "button"
+           }
+          ],
+          "piece": "card"
+         },
+         {
+          "children": [
+           {
+            "action": "edit",
+            "args": {
+             "id": 3,
+             "page": "Pipeline"
+            },
+            "kind": "ghost",
+            "label": "Halden Labs",
+            "piece": "button"
+           },
+           {
+            "piece": "text",
+            "text": "$7,650.50"
+           },
+           {
+            "action": "move",
+            "args": {
+             "id": 3,
+             "stage": "In talks"
+            },
+            "kind": "ghost",
+            "label": "Move to In talks",
+            "piece": "button"
+           }
+          ],
+          "piece": "card"
+         }
+        ],
+        "title": "Lead"
+       },
+       {
+        "badge": "2 \u00b7 $65,800",
+        "items": [
+         {
+          "children": [
+           {
+            "action": "edit",
+            "args": {
+             "id": 6,
+             "page": "Pipeline"
+            },
+            "kind": "ghost",
+            "label": "Kestrel Maps",
+            "piece": "button"
+           },
+           {
+            "piece": "text",
+            "text": "$23,800"
+           },
+           {
+            "action": "move",
+            "args": {
+             "id": 6,
+             "stage": "Proposal"
+            },
+            "kind": "ghost",
+            "label": "Move to Proposal",
+            "piece": "button"
+           },
+           {
+            "action": "move",
+            "args": {
+             "id": 6,
+             "stage": "Lead"
+            },
+            "kind": "ghost",
+            "label": "Back to Lead",
+            "piece": "button"
+           }
+          ],
+          "piece": "card"
+         },
+         {
+          "children": [
+           {
+            "action": "edit",
+            "args": {
+             "id": 2,
+             "page": "Pipeline"
+            },
+            "kind": "ghost",
+            "label": "Orbit Freight",
+            "piece": "button"
+           },
+           {
+            "piece": "text",
+            "text": "$42,000"
+           },
+           {
+            "action": "move",
+            "args": {
+             "id": 2,
+             "stage": "Proposal"
+            },
+            "kind": "ghost",
+            "label": "Move to Proposal",
+            "piece": "button"
+           },
+           {
+            "action": "move",
+            "args": {
+             "id": 2,
+             "stage": "Lead"
+            },
+            "kind": "ghost",
+            "label": "Back to Lead",
+            "piece": "button"
+           }
+          ],
+          "piece": "card"
+         }
+        ],
+        "title": "In talks"
+       },
+       {
+        "badge": "2 \u00b7 $114,400",
+        "items": [
+         {
+          "children": [
+           {
+            "action": "edit",
+            "args": {
+             "id": 4,
+             "page": "Pipeline"
+            },
+            "kind": "ghost",
+            "label": "Fjord Energy",
+            "piece": "button"
+           },
+           {
+            "piece": "text",
+            "text": "$96,000"
+           },
+           {
+            "action": "move",
+            "args": {
+             "id": 4,
+             "stage": "Won"
+            },
+            "kind": "ghost",
+            "label": "Move to Won",
+            "piece": "button"
+           },
+           {
+            "action": "move",
+            "args": {
+             "id": 4,
+             "stage": "In talks"
+            },
+            "kind": "ghost",
+            "label": "Back to In talks",
+            "piece": "button"
+           }
+          ],
+          "piece": "card"
+         },
+         {
+          "children": [
+           {
+            "action": "edit",
+            "args": {
+             "id": 1,
+             "page": "Pipeline"
+            },
+            "kind": "ghost",
+            "label": "Northwind",
+            "piece": "button"
+           },
+           {
+            "piece": "text",
+            "text": "$18,400"
+           },
+           {
+            "action": "move",
+            "args": {
+             "id": 1,
+             "stage": "Won"
+            },
+            "kind": "ghost",
+            "label": "Move to Won",
+            "piece": "button"
+           },
+           {
+            "action": "move",
+            "args": {
+             "id": 1,
+             "stage": "In talks"
+            },
+            "kind": "ghost",
+            "label": "Back to In talks",
+            "piece": "button"
+           }
+          ],
+          "piece": "card"
+         }
+        ],
+        "title": "Proposal"
+       },
+       {
+        "badge": "2 \u00b7 $8,300",
+        "items": [
+         {
+          "children": [
+           {
+            "action": "edit",
+            "args": {
+             "id": 7,
+             "page": "Pipeline"
+            },
+            "kind": "ghost",
+            "label": "Blue Kiln",
+            "piece": "button"
+           },
+           {
+            "piece": "text",
+            "text": "$3,100"
+           },
+           {
+            "action": "move",
+            "args": {
+             "id": 7,
+             "stage": "Proposal"
+            },
+            "kind": "ghost",
+            "label": "Back to Proposal",
+            "piece": "button"
+           }
+          ],
+          "piece": "card"
+         },
+         {
+          "children": [
+           {
+            "action": "edit",
+            "args": {
+             "id": 5,
+             "page": "Pipeline"
+            },
+            "kind": "ghost",
+            "label": "Paper & Pine",
+            "piece": "button"
+           },
+           {
+            "piece": "text",
+            "text": "$5,200"
+           },
+           {
+            "action": "move",
+            "args": {
+             "id": 5,
+             "stage": "Proposal"
+            },
+            "kind": "ghost",
+            "label": "Back to Proposal",
+            "piece": "button"
+           }
+          ],
+          "piece": "card"
+         }
+        ],
+        "title": "Won"
+       }
+      ],
+      "piece": "board"
+     },
+     {
+      "kind": "horizontal_bar",
+      "piece": "chart",
+      "series": [
+       {
+        "label": "Lead",
+        "tone": "neutral",
+        "value": 20550.5
+       },
+       {
+        "label": "In talks",
+        "tone": "neutral",
+        "value": 65800
+       },
+       {
+        "label": "Proposal",
+        "tone": "info",
+        "value": 114400
+       },
+       {
+        "label": "Won",
+        "tone": "good",
+        "value": 8300
+       }
+      ],
+      "title": "Pipeline value by stage",
+      "unit": "USD"
+     }
+    ],
+    "piece": "stack"
+   },
+   "title": "Pipeline"
+  },
+  {
+   "body": {
+    "children": [
+     {
+      "piece": "heading",
+      "text": "Due by 2026-10-05 \u00b7 2"
+     },
+     {
+      "piece": "alert",
+      "text": "1 follow-up is past due.",
+      "title": "Overdue follow-ups",
+      "tone": "warn"
+     },
+     {
+      "items": [
+       {
+        "badge": "In talks",
+        "children": [
+         {
+          "children": [
+           {
+            "action": "edit",
+            "args": {
+             "id": 2,
+             "page": "Follow-ups"
+            },
+            "kind": "ghost",
+            "label": "Orbit Freight",
+            "piece": "button"
+           },
+           {
+            "action": "done",
+            "args": {
+             "id": 2
+            },
+            "kind": "plain",
+            "label": "Mark done",
+            "piece": "button"
+           }
+          ],
+          "piece": "row"
+         }
+        ],
+        "date": "2026-10-03",
+        "detail": "Ask about the pilot dates",
+        "title": "Orbit Freight",
+        "tone": "warn"
+       },
+       {
+        "badge": "Proposal",
+        "children": [
+         {
+          "children": [
+           {
+            "action": "edit",
+            "args": {
+             "id": 1,
+             "page": "Follow-ups"
+            },
+            "kind": "ghost",
+            "label": "Northwind",
+            "piece": "button"
+           },
+           {
+            "action": "done",
+            "args": {
+             "id": 1
+            },
+            "kind": "plain",
+            "label": "Mark done",
+            "piece": "button"
+           }
+          ],
+          "piece": "row"
+         }
+        ],
+        "date": "Today",
+        "detail": "Send the revised quote",
+        "title": "Northwind",
+        "tone": "info"
+       }
+      ],
+      "piece": "timeline"
+     }
+    ],
+    "piece": "stack"
+   },
+   "title": "Follow-ups"
+  }
+ ],
+ "title": "Customers"
+}

@@ -9,7 +9,7 @@ use crate::RuneShellState;
 
 mod issues;
 pub(crate) mod models;
-pub(super) mod nav;
+pub(crate) mod nav;
 pub(super) mod plugin_details;
 pub(crate) mod review;
 pub(crate) mod run;

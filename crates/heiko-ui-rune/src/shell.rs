@@ -20,6 +20,7 @@ pub(crate) mod luau_root;
 pub(crate) use luau_root::{
     ui_dispatch::issues::finish_issue_triage,
     ui_state::{
+        nav::is_app,
         setup_helpers as repository_folder,
         setup_helpers::RepositoryOperations,
     },

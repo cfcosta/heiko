@@ -1041,11 +1041,15 @@ impl LiveDraftSyncModel {
         let s = self.peer_mut(peer);
         s.navigate_workspace(route);
         let events = s.take_workspace_events();
-        // Navigating must never emit a composer draft delta.
-        assert!(
-            extract_class_a_deltas(&events).is_empty(),
-            "navigation must not echo draft deltas"
-        );
+        // Opening a run can open its tab. It never writes a draft.
+        for event in &events {
+            if let WorkspaceEvent::Command(HostCommand::Ui { event, .. }) =
+                event
+            {
+                assert_eq!(event.plugin, heiko_ui_state::tabs::TABS);
+            }
+        }
+        self.enqueue(peer, &events);
     }
 
     #[rule(weight = 2)]

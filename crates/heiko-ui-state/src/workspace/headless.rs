@@ -37,6 +37,7 @@ use crate::{
     phones::PhoneUp,
     route::{Route, Tab},
     setup::{Setup, SetupPage, SetupStep, SetupUpdate},
+    tabs::{DESKTOP, TABS, Tabs, Thing},
     update::HostUpdate,
     view::RunView,
 };
@@ -994,6 +995,72 @@ impl HeadlessWorkspace {
         self.back_stack.clear();
         self.route = tab.into();
         self.entered()
+    }
+
+    // Tabs (ADR 0093).
+
+    /// The open tabs, kept with the interface's saved state.
+    pub fn tabs(&self) -> Tabs {
+        Tabs::read(self.synced.ui_state.get(TABS, DESKTOP))
+    }
+
+    /// Gives the open screen its tab, beside the one the person came from.
+    /// `is_app` says whether an open plugin page is an app: the other
+    /// pages, like settings, get no tab.
+    pub fn settle_tab(
+        &mut self,
+        is_app: bool,
+        now: u64,
+    ) -> Option<WorkspaceEvent> {
+        let thing = Thing::of(&self.route)?;
+        let exists = match &thing {
+            Thing::App { .. } => is_app,
+            Thing::Run { .. } => {
+                self.route.run().is_some_and(|run| self.run(run).is_some())
+            }
+        };
+        let mut tabs = self.tabs();
+        if !exists || tabs.contains(&thing) {
+            return None;
+        }
+        let from = self
+            .back_stack
+            .last()
+            .and_then(|entry| Thing::of(&entry.route));
+        tabs.open(thing, from.as_ref());
+        Some(self.save_tabs(&tabs, now))
+    }
+
+    /// Closes the tab of `thing`; its session goes on. The one on show
+    /// makes room for the nearest tab whose thing `exists`, and the way
+    /// back no longer leads to it.
+    pub fn close_tab(
+        &mut self,
+        thing: &Thing,
+        exists: impl Fn(&Thing) -> bool,
+        now: u64,
+    ) -> Vec<WorkspaceEvent> {
+        let mut tabs = self.tabs();
+        if !tabs.contains(thing) {
+            return Vec::new();
+        }
+        let next = tabs.close(thing, exists);
+        let mut events = vec![self.save_tabs(&tabs, now)];
+        self.back_stack
+            .retain(|entry| Thing::of(&entry.route).as_ref() != Some(thing));
+        if Thing::of(&self.route).as_ref() == Some(thing) {
+            self.route = next.map_or_else(
+                || Route::default_for(self.owner),
+                |thing| thing.route(),
+            );
+            events.extend(self.entered());
+        }
+        events
+    }
+
+    fn save_tabs(&mut self, tabs: &Tabs, now: u64) -> WorkspaceEvent {
+        let value = serde_json::json!(tabs);
+        self.set_plugin_ui(TABS, DESKTOP, Some(value), now)
     }
 
     /// What arriving on the route changes: the screen's owner is
@@ -2027,5 +2094,170 @@ mod plugin_ui_tests {
         assert_eq!(ws.owner, OwnerId::Personal);
         ws.apply(&HostUpdate::catalog(catalog), 3);
         assert_eq!(ws.owner, OwnerId::Personal);
+    }
+}
+
+#[cfg(test)]
+mod tab_tests {
+    use hegel::{TestCase, generators as gs};
+
+    use super::*;
+    use crate::{
+        catalog::{Catalog, OwnerCatalog},
+        test_support::{replica, run_id},
+    };
+
+    fn agent() -> OwnerId {
+        "agent-0199b283-f06a-722b-8c75-476700ee1001"
+            .parse()
+            .unwrap()
+    }
+
+    fn app(name: &str) -> Route {
+        let Route::Plugin { plugin, page, .. } =
+            Route::plugin_page("apps", "app")
+        else {
+            unreachable!()
+        };
+        Route::Plugin {
+            plugin,
+            page,
+            params: [("owner", agent().to_string()), ("app", name.into())]
+                .map(|(key, value)| (key.to_owned(), value))
+                .into(),
+        }
+    }
+
+    fn workspace() -> HeadlessWorkspace {
+        let mut ws = HeadlessWorkspace::new(replica(1));
+        let catalog = Catalog {
+            owners: Some(OwnerCatalog::new([
+                (OwnerId::Personal, "Heiko"),
+                (agent(), "Docbert"),
+            ])),
+            ..Catalog::default()
+        };
+        ws.apply(&HostUpdate::catalog(catalog), 1);
+        for id in ["a", "b"] {
+            let run = RunView::new(run_id(id), id, "coder", "test");
+            ws.apply(&HostUpdate::Run(Box::new(run)), 1);
+        }
+        ws
+    }
+
+    /// What the window does on every change of screen.
+    fn go(ws: &mut HeadlessWorkspace, route: Route, now: u64) {
+        let is_app =
+            matches!(&route, Route::Plugin { page, .. } if page == "app");
+        ws.navigate(route);
+        ws.settle_tab(is_app, now);
+    }
+
+    fn open(ws: &HeadlessWorkspace) -> Vec<Route> {
+        ws.tabs().iter().map(Thing::route).collect()
+    }
+
+    #[test]
+    fn apps_and_runs_get_a_tab_and_other_screens_do_not() {
+        let mut ws = workspace();
+        go(&mut ws, app("crm"), 2);
+        go(&mut ws, Route::run_id("a"), 3);
+        go(&mut ws, Route::plugin_page("memory", "notes"), 4);
+        go(&mut ws, Route::Models, 5);
+        go(&mut ws, Route::run_id("missing"), 6);
+        go(&mut ws, Route::pull_request("a"), 7);
+        assert_eq!(open(&ws), [app("crm"), Route::run_id("a")]);
+    }
+
+    #[test]
+    fn closing_the_tab_on_show_opens_its_neighbour_with_its_owner() {
+        let mut ws = workspace();
+        go(&mut ws, app("crm"), 2);
+        go(&mut ws, Route::run_id("a"), 3);
+        assert_eq!(ws.owner, OwnerId::Personal);
+        let run = Thing::of(&Route::run_id("a")).unwrap();
+        ws.close_tab(&run, |_| true, 4);
+        assert_eq!(ws.route(), &app("crm"));
+        assert_eq!(ws.owner, agent());
+        assert!(ws.run(&run_id("a")).is_some());
+        let crm = Thing::of(&app("crm")).unwrap();
+        ws.close_tab(&crm, |_| true, 5);
+        assert_eq!(ws.route(), &Route::Home);
+        assert_eq!(open(&ws), []);
+    }
+
+    #[test]
+    fn the_way_back_never_reopens_a_closed_tab() {
+        let mut ws = workspace();
+        go(&mut ws, Route::run_id("a"), 2);
+        go(&mut ws, Route::run_id("b"), 3);
+        go(&mut ws, Route::Models, 4);
+        let b = Thing::of(&Route::run_id("b")).unwrap();
+        ws.close_tab(&b, |_| true, 5);
+        assert_eq!(ws.route(), &Route::Models);
+        ws.go_back();
+        assert_eq!(ws.route(), &Route::run_id("a"));
+    }
+
+    #[test]
+    fn tabs_come_back_after_a_restart() {
+        let mut ws = workspace();
+        go(&mut ws, app("crm"), 2);
+        go(&mut ws, Route::run_id("a"), 3);
+        let mut next = HeadlessWorkspace::new(replica(2));
+        let saved = ws.synced.crdt.clone();
+        next.apply(&HostUpdate::ClassADelta(Box::new(saved)), 4);
+        assert_eq!(next.tabs(), ws.tabs());
+    }
+
+    /// Whatever the person opens, closes or goes back to: an app or a run
+    /// on show has a tab, each thing has at most one, and closing one
+    /// leaves every session as it was.
+    #[hegel::test(test_cases = 200)]
+    fn the_thing_on_show_always_has_its_one_tab(tc: TestCase) {
+        let mut ws = workspace();
+        let screens = [
+            app("crm"),
+            app("sales"),
+            Route::run_id("a"),
+            Route::run_id("b"),
+            Route::pull_request("b"),
+            Route::board(),
+            Route::Models,
+            Route::plugin_page("memory", "notes"),
+        ];
+        let is_app = |route: &Route| matches!(route, Route::Plugin { page, .. } if page == "app");
+        let steps = tc.draw(gs::integers::<usize>().max_value(30));
+        for now in 2..steps as u64 + 2 {
+            let at = tc.draw(gs::integers::<usize>().max_value(7));
+            match tc.draw(gs::integers::<u8>().max_value(5)) {
+                0 => {
+                    ws.go_back();
+                }
+                1 | 2 => {
+                    if let Some(thing) = Thing::of(&screens[at]) {
+                        let had = ws.tabs().contains(&thing);
+                        let before = ws.route().clone();
+                        ws.close_tab(&thing, |_| true, now);
+                        assert!(!ws.tabs().contains(&thing));
+                        let left = Thing::of(&before) == Some(thing) && had;
+                        assert_eq!(ws.route() != &before, left);
+                    }
+                }
+                _ => {
+                    ws.navigate(screens[at].clone());
+                }
+            }
+            let shown = ws.route().clone();
+            ws.settle_tab(is_app(&shown), now);
+            let tabs = open(&ws);
+            assert_eq!(ws.route(), &shown);
+            if is_app(&shown) || shown.run().is_some() {
+                let own = Thing::of(&shown).unwrap().route();
+                assert_eq!(tabs.iter().filter(|t| **t == own).count(), 1);
+            }
+            assert!(tabs.iter().all(|t| is_app(t) || t.run().is_some()));
+            assert_eq!(ws.synced.runs.len(), 2);
+        }
     }
 }

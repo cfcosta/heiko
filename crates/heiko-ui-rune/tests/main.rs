@@ -11,6 +11,7 @@ mod pull_request;
 mod search;
 mod shell_observation;
 mod slash_submission;
+mod tabs;
 
 use common::{DESKTOP, make_run_state};
 use hegel::{Generator as _, TestCase, generators as gs};

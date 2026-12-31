@@ -18,7 +18,12 @@ use crate::{
     },
     shell::luau_root::{
         phone_layout,
-        ui_state::nav::{SidebarTarget, destination, directory_target},
+        ui_state::nav::{
+            SidebarTarget,
+            destination,
+            directory_target,
+            open_tabs,
+        },
     },
 };
 
@@ -72,6 +77,23 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
             }
         }
         NavDispatch::SidebarOpen { row } => apply_sidebar(state, &row),
+        NavDispatch::TabOpen { tab } => {
+            let tabs = open_tabs(state);
+            if let Some((thing, _)) = tabs.iter().find(|(_, t)| t.id == tab) {
+                state.navigate_workspace(thing.route());
+            }
+        }
+        NavDispatch::TabClose { tab } => {
+            let mut tabs = open_tabs(state);
+            if let Some(at) = tabs.iter().position(|(_, t)| t.id == tab) {
+                let (thing, _) = tabs.remove(at);
+                let now = heiko_ui_state::class_a::now_nanos();
+                state.update_workspace(|ws| {
+                    let exists = |thing: &_| tabs.iter().any(|t| &t.0 == thing);
+                    ((), ws.close_tab(&thing, exists, now))
+                });
+            }
+        }
         NavDispatch::PhoneNav { action } => apply_phone_nav(state, action),
         NavDispatch::PhoneTab { tab } => state.switch_workspace_tab(tab),
         NavDispatch::PluginDirectoryOpen { package, revision } => {

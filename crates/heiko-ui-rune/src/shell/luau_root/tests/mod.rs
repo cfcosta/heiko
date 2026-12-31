@@ -317,9 +317,19 @@ fn events(
     state: &mut RuneShellState,
 ) -> Vec<WorkspaceEvent> {
     assert_eq!(route(runner.state()), route(state));
-    let actual = runner.state_mut().take_workspace_events();
-    assert_eq!(actual, state.take_workspace_events());
-    actual
+    // Both open the same tabs, each at its own time.
+    let opened = |state: &mut RuneShellState| {
+        let mut events = state.take_workspace_events();
+        events.retain(|event| {
+            !matches!(event, WorkspaceEvent::Command(
+                heiko_ui_state::HostCommand::Ui { event, .. }
+            ) if event.plugin == heiko_ui_state::tabs::TABS)
+        });
+        (events, state.with_workspace(|ws| ws.tabs()))
+    };
+    let actual = opened(runner.state_mut());
+    assert_eq!(actual, opened(state));
+    actual.0
 }
 
 #[test]
@@ -413,6 +423,7 @@ fn client_workspace_snapshot_renders_the_owned_header_in_a_real_root() {
         ((), Vec::new())
     });
     state.navigate_workspace(Route::Run(run));
+    state.take_workspace_events();
     let mut roots = Roots::default();
     let id = identity("header");
     roots

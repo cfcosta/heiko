@@ -143,6 +143,8 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("agent", |ws, host| agents(ws, host, AgentsAt::Conversation)),
     ("agent-new", |ws, host| agents(ws, host, AgentsAt::New)),
     ("agents-home", |ws, host| agents(ws, host, AgentsAt::Home)),
+    // An agent's app, with a run in the tab beside it (ADR 0093).
+    ("app", |ws, host| agents(ws, host, AgentsAt::App)),
     // Background commands & Ask & PR
     ("background-commands", |ws, _| open_background_commands(ws)),
     ("ask", |ws, _| ask_at(ws, "ask")),
@@ -709,11 +711,13 @@ fn yours(ws: &mut HeadlessWorkspace, host: &DemoHost, entry: Option<&str>) {
     );
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum AgentsAt {
     Overview,
     Conversation,
     New,
     Home,
+    App,
 }
 
 fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
@@ -728,7 +732,7 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
 
     let now = heiko_agents::shown::now();
     let main = rid("agent-pr-triage");
-    let overview = Overview {
+    let mut overview = Overview {
         agents: vec![
             Agent {
                 id: "0199b283-f06a-722b-8c75-476700ee3488"
@@ -836,6 +840,25 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
     };
     let owner = overview.agents[0].id.scope();
     let owners = ws.synced.catalog.owners.as_mut().expect("demo catalog");
+    let keeper = overview.agents[1].clone();
+    if at == AgentsAt::App {
+        let id: heiko_ui_plugin::agents::AgentId =
+            "0199b283-f06a-722b-8c75-476700ee1003"
+                .to_owned()
+                .try_into()
+                .unwrap();
+        owners
+            .agents
+            .insert(id, heiko_ui_state::catalog::OwnerInfo::new("sales"));
+        overview.agents.push(Agent {
+            id,
+            name: "sales".into(),
+            purpose: "Keeps track of customers and who to call next.".into(),
+            apps: vec![customers_app()],
+            ..keeper
+        });
+    }
+    let sales = overview.agents.last().expect("demo agents").id.scope();
     owners.agents.insert(
         overview.agents[0].id,
         heiko_ui_state::catalog::OwnerInfo::new("pr-triage"),
@@ -889,8 +912,41 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
         AgentsAt::Conversation => Route::Run(main),
         AgentsAt::New => agent_page(heiko_agents::ui::NEW),
         AgentsAt::Home => Route::Home,
+        AgentsAt::App => {
+            nav(ws, Route::Run(main));
+            ws.settle_tab(false, 1);
+            Route::Plugin {
+                plugin: heiko_agents::NAME.to_owned(),
+                page: "app".to_owned(),
+                params: [
+                    ("owner", sales.to_string()),
+                    ("app", "customers".into()),
+                ]
+                .map(|(key, value)| (key.to_owned(), value))
+                .into(),
+            }
+        }
     };
     nav(ws, route);
+    ws.settle_tab(at == AgentsAt::App, 2);
+}
+
+/// The Customers example that ships with the heiko-apps skill, as its
+/// `app.view` draws it with a few records.
+fn customers_app() -> heiko_ui_plugin::agents::apps::App {
+    let view: Value =
+        serde_json::from_str(include_str!("../fixtures/customers-app.json"))
+            .expect("the app's view is JSON");
+    serde_json::from_value(json!({
+        "target": {
+            "app": "customers",
+            "version": "0199b283-f06a-722b-8c75-476700ee2001",
+        },
+        "installation": "0199b283-f06a-722b-8c75-476700ee2002",
+        "can_revert": true,
+        "view": view,
+    }))
+    .expect("the demo's app is an app")
 }
 
 fn seed_turn(ws: &mut HeadlessWorkspace, run: &RunId, turn: u32, used: u64) {

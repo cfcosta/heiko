@@ -36,6 +36,7 @@ use heiko_ui_state::{
     models::{InferenceOverride, InferenceTarget, ModelChoice, Speed},
     pull_request::{ChangeReview, DraftId},
     route::Route,
+    tabs::Thing,
     update::HostUpdate,
     view::RunView,
     workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
@@ -835,6 +836,28 @@ impl RuneShellState {
         }
         drop(ws);
         crate::shell::reconcile_account_slices(self);
+        self.settle_tab();
+    }
+
+    /// Every way of opening an app or a run leads to its tab (ADR 0093).
+    /// A phone has no tabs, and its workspace is the computer's: it must
+    /// not write that computer's tabs.
+    fn settle_tab(&mut self) {
+        if self.is_remote() || self.is_compact() {
+            return;
+        }
+        let page = self.with_workspace(|ws| {
+            let thing = Thing::of(ws.route())?;
+            (!ws.tabs().contains(&thing)).then(|| ws.route().clone())
+        });
+        let Some(route) = page else {
+            return;
+        };
+        let is_app = matches!(route, Route::Plugin { .. })
+            && crate::shell::is_app(self, &route);
+        let now = heiko_ui_state::class_a::now_nanos();
+        let event = self.lock_workspace().settle_tab(is_app, now);
+        self.pending_workspace_events.extend(event);
     }
 
     /// Returns the debug representation of the active workspace [`Route`],

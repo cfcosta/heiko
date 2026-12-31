@@ -200,6 +200,8 @@ fn an_issue_can_only_link_to_the_owners_own_work() {
                     && el.role == "button"
                     && el.rect[0] >= 244.
                     && el.label.as_deref() == Some("My work")
+                    // Below the strip, where the run has its tab.
+                    && el.rect[1] > 52.
             })
             .expect("issue run link in detail")
     };

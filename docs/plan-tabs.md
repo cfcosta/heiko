@@ -8,18 +8,18 @@ Each step can ship alone. It ends with a look at the real app on the
 desktop, the tests it touches, workspace-wide clippy and one commit per
 change. No step keeps a shim for what it replaces.
 
-## 1. Tabs
+## 1. Tabs (built 2026-12-31)
 
 - `heiko-ui-state`: the workspace holds the open tabs. A tab names an
   app (its owner and id) or a run. Opening a thing that has a tab shows
   that tab. Opening another adds one after it. Closing the one on show
   shows its neighbour, or the default screen when none is left.
-- The tabs are saved on the device and read at launch.
+- The tabs are saved with the interface's state and read at launch.
 - `window.state.tabs` and a tab strip in `client/default/src/tabs.luau`.
 - The sidebar lists every agent's apps, not only the selected agent's.
 - Laws in the headless model: at most one tab per thing, at most one tab
-  on show, no tab for a thing that the catalog does not have, and a save
-  followed by a load gives the same tabs.
+  for each thing on show, and a save followed by a load gives the same
+  tabs.
 
 ## 2. Three sizes
 

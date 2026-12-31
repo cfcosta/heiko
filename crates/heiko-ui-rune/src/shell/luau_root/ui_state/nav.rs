@@ -17,6 +17,7 @@ use heiko_ui_client::bridge::state::nav::{
     SidebarPageState,
     SidebarRow,
     SidebarRowKind,
+    TabState,
 };
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
@@ -29,6 +30,7 @@ use heiko_ui_state::{
     plugins::registry,
     route::Route,
     run_display::RunDisplay,
+    tabs::Thing,
     view::RunView,
     workspace::headless::HeadlessWorkspace,
 };
@@ -84,6 +86,9 @@ pub(super) fn populate(
         );
     } else {
         insert_view(map, "sidebar", sidebar);
+        let tabs: Vec<TabState> =
+            open_tabs(state).into_iter().map(|(_, tab)| tab).collect();
+        insert_opt(map, "tabs", (!tabs.is_empty()).then_some(tabs));
     }
     insert_opt(map, "plugin_directory", plugin_directory);
 }
@@ -254,6 +259,76 @@ fn capture_conversations(
     })
 }
 
+/// The apps of every workspace. The detail names the owner.
+fn apps(state: &RuneShellState) -> Vec<(Route, heiko_ui_plugin::NavEntry)> {
+    let owners: Vec<(OwnerId, String)> = state.with_workspace(|ws| {
+        ws.synced
+            .catalog
+            .owners()
+            .map(|(id, owner)| (id, owner.name.clone()))
+            .collect()
+    });
+    owners
+        .into_iter()
+        .flat_map(|(owner, name)| {
+            contributions_by(state, points::OWNER_APPS, &owner)
+                .into_iter()
+                .map(move |(plugin, entry)| (plugin, entry.detail(&name)))
+        })
+        .map(|(plugin, entry)| {
+            (link_to_route(state, plugin, entry.to.clone()), entry)
+        })
+        .collect()
+}
+
+/// Whether the open screen is an app, and not another plugin page.
+pub(crate) fn is_app(state: &RuneShellState, route: &Route) -> bool {
+    apps(state).iter().any(|(app, _)| app == route)
+}
+
+/// The tabs as they show. A tab stays saved while its app or run is not
+/// there: at launch the catalog comes after it, and a removed app can come
+/// back.
+pub(in crate::shell::luau_root) fn open_tabs(
+    state: &RuneShellState,
+) -> Vec<(Thing, TabState)> {
+    let (tabs, shown) =
+        state.with_workspace(|ws| (ws.tabs(), Thing::of(ws.route())));
+    if tabs.iter().len() == 0 || state.is_remote() {
+        return Vec::new();
+    }
+    let apps = apps(state);
+    tabs.iter()
+        .filter_map(|thing| {
+            let route = thing.route();
+            let (title, kind) = match thing {
+                Thing::App { .. } => {
+                    let (_, app) =
+                        apps.iter().find(|(app, _)| *app == route)?;
+                    let icon = app.icon.name();
+                    (display(&app.label, 100), SidebarRowKind::Link { icon })
+                }
+                Thing::Run { .. } => state.with_workspace(|ws| {
+                    let id = route.run()?;
+                    let run = ws.synced.runs.iter().find(|r| r.id == *id)?;
+                    let status = RunDisplay::of(run).word();
+                    Some((
+                        display(&run.title, 120),
+                        SidebarRowKind::Run { status },
+                    ))
+                })?,
+            };
+            let tab = TabState {
+                id: address_id("tab", thing),
+                title,
+                selected: shown.as_ref() == Some(thing),
+                kind,
+            };
+            Some((thing.clone(), tab))
+        })
+        .collect()
+}
+
 /// The desktop, drawer and lists publish the same typed destinations.
 pub(in crate::shell::luau_root) enum SidebarTarget {
     Route(Route),
@@ -351,19 +426,22 @@ impl Menu<'_> {
                 continue;
             }
             let target = link_to_route(self.state, plugin, entry.to);
-            let id = address_id(
-                "nav-page",
-                heiko_ui_client::route::Route::from(&target),
-            );
-            self.link(
-                section,
-                &id,
-                &entry.label,
-                entry.icon,
-                SidebarTarget::Route(target),
-                entry.detail,
-            );
+            self.page(section, &entry.label, entry.icon, target, entry.detail);
         }
+    }
+
+    fn page(
+        &mut self,
+        section: Section,
+        label: &str,
+        icon: Icon,
+        page: Route,
+        detail: Option<String>,
+    ) {
+        let id =
+            address_id("nav-page", heiko_ui_client::route::Route::from(&page));
+        let target = SidebarTarget::Route(page);
+        self.link(section, &id, label, icon, target, detail);
     }
 
     fn sidebar(mut self, compact: bool) -> SidebarPageState {
@@ -457,6 +535,14 @@ fn menu(
         items: Vec::new(),
         actions: BTreeMap::new(),
     };
+    let apps = apps(state);
+    if !apps.is_empty() {
+        m.heading(Apps, "heading-apps", "Apps");
+    }
+    let on_app = apps.iter().any(|(route, _)| *route == m.route);
+    for (route, app) in apps {
+        m.page(Apps, &app.label, app.icon, route, app.detail);
+    }
     m.heading(Team, "heading-team", "Team");
     let (work, repos) = state.with_workspace(|ws| {
         let overview = super::super::plugin_helpers::read_overview(ws);
@@ -508,9 +594,14 @@ fn menu(
             ws.synced.catalog.listed().count(),
         )
     });
+    if on_app {
+        // The app is the place, not its owner's workspace.
+        for (section, row) in &mut m.items {
+            row.selected &= *section != Team;
+        }
+    }
     m.extensions(Team, contributions_by(state, points::SIDEBAR, &AtApp));
     m.heading(Main, "heading-owner", "Workspace");
-    m.extensions(Apps, contributions_by(state, points::OWNER_APPS, &owner));
     let _ = attention;
     m.link(
         Main,

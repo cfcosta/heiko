@@ -152,6 +152,9 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 	if state.agent_team then
 		content = require("./agent-team").wrap(state.agent_team, content, window, children, overlays)
 	end
+	if state.tabs then
+		content = heiko.ui.with_header(require("./tabs").render(state.tabs), content)
+	end
 	local insp = state.inspector
 	local inspector_drawer_id: string? = nil
 	if insp and insp.placement == "drawer" then

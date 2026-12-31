@@ -301,6 +301,8 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 || (variant.is_none() && style.tone == Some(GraphTone::Bad)));
         let is_chip = variant == Some(ButtonVariant::Chip);
         let is_tab = variant == Some(ButtonVariant::Tab);
+        // A tab in a crowded strip gives up its label's end first.
+        let growing_tab = is_tab && style.grow == Some(true);
         let is_secondary = variant == Some(ButtonVariant::Secondary);
         let is_ghost = variant == Some(ButtonVariant::Ghost);
         let is_segment = variant == Some(ButtonVariant::Segment);
@@ -483,7 +485,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             || trailing_kbd.is_some()
         {
             let mut content = row().center_y().gap(sp(2.0)).min_w(0.0);
-            if chrome == Chrome::Rail {
+            if chrome == Chrome::Rail || growing_tab {
                 content = content.w_full();
             }
             if let Some(mark) = leading_mark {
@@ -574,9 +576,12 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 } else {
                     size::TAB
                 })
-                .center()
-                .shrink_by(0.0)
                 .radius(radius::CONTROL);
+            let b = if growing_tab {
+                b.center_y().justify_start()
+            } else {
+                b.center().shrink_by(0.0)
+            };
             button = if selected {
                 b.fill(to_rune_color(palette.raised))
             } else {
