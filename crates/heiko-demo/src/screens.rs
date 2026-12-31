@@ -987,7 +987,10 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
         AgentsAt::Overview => agent_page(heiko_agents::ui::OVERVIEW),
         AgentsAt::Conversation => Route::Run(main),
         AgentsAt::New => agent_page(heiko_agents::ui::NEW),
-        AgentsAt::Home => Route::Home,
+        AgentsAt::Home => {
+            let _ = ws.select_owner(owner);
+            Route::Home
+        }
         AgentsAt::App(_) | AgentsAt::AppChange => {
             nav(ws, Route::Run(main));
             ws.settle_tab(false, 1);

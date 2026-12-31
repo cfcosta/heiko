@@ -48,9 +48,7 @@ t.case("the page shows each skill, and the folder's button reveals it", function
 	t.contains(text, "1 file", text)
 	t.contains(text, "2 files", text)
 	t.contains(text, '"action":"heiko.reveal"', text)
-	local details = t.ui.find(page, "details")
-	t.equal(#details, 1)
-	t.equal(details[1].rows, { { label = "Folder", value = { piece = "mono", text = "/mine" } } })
+	t.equal(t.ui.find(page, "mono")[1].text, "/mine")
 	-- Broken skill folders surface a warning alert on the page.
 	local broken = table.clone(FILES)
 	broken["/mine/not-a-skill/SKILL.md"] = "no frontmatter"

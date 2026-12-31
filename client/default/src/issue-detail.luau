@@ -238,7 +238,8 @@ local function render(
 				kit.between({ kit.caption("Column"), ui.badge(detail.column, false) }, "small", "center")
 			)
 		end
-		if kit.non_empty(detail.priority) then
+		-- Where it can be changed, the choices below say it.
+		if kit.non_empty(detail.priority) and not triage then
 			table.insert(
 				rail_items,
 				kit.between({ kit.caption("Priority"), ui.badge(detail.priority, false) }, "small", "center")

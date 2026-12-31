@@ -7,7 +7,7 @@ local selector_ui = require("./model-selector")
 local accounts = require("./accounts")
 local KEY = "models-page"
 
-local function model_row(model: heiko.ModelsPageRow): heiko.Piece
+local function model_row(model: heiko.ModelsPageRow, compact: boolean): heiko.Piece
 	local name = model.label
 	-- The name can be shared by distinct models. Identify the choice where it is activated.
 	if string.lower(model.model) ~= string.lower(model.label) then
@@ -25,7 +25,10 @@ local function model_row(model: heiko.ModelsPageRow): heiko.Piece
 		ui.button(name, kit.dispatch({ kind = "models_select", row = model.id }), "select"),
 		{ selected = model.active, grow = true }
 	)
-	return kit.stack({ ui.style(ui.row({ choose }), { align = "center", spacing = "none" }), kit.caption(detail) }, "none")
+	if compact then
+		return kit.stack({ kit.row({ choose }, "none"), kit.caption(detail) }, "none")
+	end
+	return kit.row({ choose, kit.caption(detail) }, "normal", "center")
 end
 
 -- The accounts rail stays narrow even in a wide desktop window.
@@ -71,18 +74,21 @@ local function render(models: heiko.ModelsPage, window: heiko.Window, nav: heiko
 		error = kit.non_empty(models.error),
 		compact = compact,
 	})
+	local narrow = window.viewport.width < 1100
 	local body = kit.virtual_list({
 		key = KEY,
 		count = models.count,
 		revision = models.revision,
-		row_height = 60,
+		row_height = if narrow then 56 else 40,
 		start = models.start,
 		rows = models.rows,
 		anchor_index = models.anchor_index,
 		id = kit.row_id,
 		viewport = window.virtual_lists[KEY],
 		empty = ui.text("No models are available."),
-		render_row = model_row,
+		render_row = function(model: heiko.ModelsPageRow)
+			return model_row(model, narrow)
+		end,
 	})
 	local accounts = account_cards(window, nav, children, models.has_accounts and not models.accounts_page)
 	-- Narrow windows and phones share one pane between two pages.

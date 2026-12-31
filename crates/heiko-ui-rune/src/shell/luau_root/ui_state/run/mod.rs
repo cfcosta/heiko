@@ -156,10 +156,9 @@ fn extract_plan_title(node: &heiko_ui_client::plan::Node) -> Option<&str> {
     use heiko_ui_client::plan::{Node as PlanNode, TextHierarchy};
     match node {
         PlanNode::Styled { style, content } => {
-            if matches!(
-                style.text,
-                Some(TextHierarchy::Heading | TextHierarchy::Title)
-            ) && let PlanNode::Text { text, .. } = content.as_ref()
+            // A smaller heading names a part of the panel, not the panel.
+            if style.text == Some(TextHierarchy::Title)
+                && let PlanNode::Text { text, .. } = content.as_ref()
             {
                 return Some(text.as_str());
             }

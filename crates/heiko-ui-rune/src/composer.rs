@@ -672,7 +672,7 @@ fn draw_composer(
     };
     if let Some(choice) = assigned {
         sentence.push(Phrase::Said(format!(
-            "with {} · {}",
+            "{} · {}",
             choice.model,
             choice.effort.label()
         )));

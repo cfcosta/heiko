@@ -11,7 +11,6 @@ use heiko_ui_client::{
 use heiko_ui_data::theme::Palette;
 use heiko_ui_kit_rune::{
     assets::State,
-    pieces::Hang,
     theme::{
         Theme,
         Type,
@@ -517,8 +516,12 @@ impl TranscriptTools {
                 card,
                 content,
             } => {
-                let hang = if is_phone { Hang::Phone } else { Hang::Feed };
-                let body_w = (thread_w - hang.left()).max(160.0);
+                let hang = if is_phone {
+                    size::FEED_INDENT_PHONE
+                } else {
+                    size::FEED_INDENT
+                };
+                let body_w = (thread_w - hang).max(160.0);
                 let body_el = match content {
                     StepBody::Plugin { owner, body } => {
                         render_step_body_scoped(
@@ -539,7 +542,7 @@ impl TranscriptTools {
                         .key(format!("tool-body-{call_id}"))
                         .w_full()
                         .min_w(0.0)
-                        .pl(hang.left())
+                        .pl(hang)
                         .pt(sp(1.5))
                         .pb(sp(1.5))
                         .child(body_el),

@@ -341,38 +341,6 @@ pub fn status_icon_in(state: State, c: Color) -> El {
 
 // ── Feed & tool rows ──────────────────────────────────────────────────────────
 
-/// How far a card hangs in from the feed's vertical spine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Hang {
-    /// Under a desktop feed row: 32 pt.
-    Feed,
-    /// Under a phone feed row: 30 pt.
-    Phone,
-    /// Not in a feed: 0 pt.
-    Flush,
-}
-
-impl Hang {
-    pub const fn left(self) -> f32 {
-        match self {
-            Self::Feed => size::FEED_INDENT,
-            Self::Phone => size::FEED_INDENT_PHONE,
-            Self::Flush => size::NONE,
-        }
-    }
-
-    pub const fn flush(self) -> bool {
-        matches!(self, Self::Flush)
-    }
-
-    pub const fn button(self) -> BtnSize {
-        match self {
-            Self::Phone => BtnSize::Touch,
-            Self::Feed | Self::Flush => BtnSize::Medium,
-        }
-    }
-}
-
 /// The line icon of a [`ToolKind`], or [`Icon::Spark`] when unknown.
 pub fn tool_kind_icon(kind: Option<ToolKind>) -> Icon {
     match kind {
@@ -500,39 +468,6 @@ pub fn feed_said(said: El, compact: bool, _t: &Theme) -> El {
         size::FEED_INDENT
     };
     col().min_w(0.0).ml(indent).child(said)
-}
-
-/// A question card waiting on user input.
-pub fn ask_card(
-    question: impl Into<String>,
-    answers: Vec<El>,
-    hang: Hang,
-    stacked: bool,
-    t: &Theme,
-) -> El {
-    let answer_box = if stacked {
-        col().gap(sp(2.0)).children(answers)
-    } else {
-        row().flex_wrap().gap(sp(2.0)).children(answers)
-    };
-    let mut card = col()
-        .min_w(0.0)
-        .ml(hang.left())
-        .gap(sp(3.5))
-        .padding(sp(4.0))
-        .fill(t.blue_soft)
-        .border(1.0, t.accent_border)
-        .radius(radius::LARGE);
-    if !hang.flush() {
-        card = card.mt(sp(0.5)).mb(sp(1.0));
-    }
-    card.child(
-        text(question)
-            .font(text_style(Type::QUESTION))
-            .color(t.text)
-            .wrap(),
-    )
-    .child(answer_box)
 }
 
 /// A user's message box in the transcript. `about` stands above the text.

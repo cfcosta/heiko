@@ -43,62 +43,25 @@
   "page": {
     "children": [
       {
-        "actions": [],
-        "meta": [
-          {
-            "piece": "num",
-            "text": "2"
-          }
-        ],
-        "piece": "header",
-        "title": "Handed over"
-      },
-      {
         "children": [
           {
-            "label": "Outputs",
-            "piece": "metric",
-            "value": "2"
-          },
-          {
-            "label": "Saved",
-            "piece": "metric",
-            "value": "1"
-          }
-        ],
-        "piece": "row"
-      },
-      {
-        "children": [
-          {
-            "actions": [],
-            "meta": [
+            "children": [
               {
-                "piece": "num",
-                "text": "3.9 KB"
-              }
-            ],
-            "piece": "header",
-            "title": "Latency report"
-          },
-          {
-            "piece": "details",
-            "rows": [
-              {
-                "label": "File",
-                "value": {
-                  "piece": "mono",
-                  "text": "reports/latency.md"
-                }
+                "piece": "heading",
+                "text": "Latency report"
               },
               {
-                "label": "Version",
-                "value": {
-                  "piece": "text",
-                  "text": "v2"
-                }
+                "mono": false,
+                "piece": "toned",
+                "text": "3.9 KB · v2",
+                "tone": "neutral"
               }
-            ]
+            ],
+            "piece": "row"
+          },
+          {
+            "piece": "mono",
+            "text": "reports/latency.md"
           },
           {
             "markdown": "Added the cold-start table.",
@@ -113,7 +76,7 @@
                   "run": "rerank-latency",
                   "version": 2
                 },
-                "kind": "primary",
+                "kind": "plain",
                 "label": "Save to Downloads",
                 "piece": "button",
                 "size": "small"
@@ -140,27 +103,23 @@
       {
         "children": [
           {
-            "actions": [],
-            "meta": [
+            "children": [
               {
-                "piece": "num",
-                "text": "48.2 KB"
+                "piece": "heading",
+                "text": "p99 by stage"
+              },
+              {
+                "mono": false,
+                "piece": "toned",
+                "text": "48.2 KB",
+                "tone": "neutral"
               }
             ],
-            "piece": "header",
-            "title": "p99 by stage"
+            "piece": "row"
           },
           {
-            "piece": "details",
-            "rows": [
-              {
-                "label": "File",
-                "value": {
-                  "piece": "mono",
-                  "text": "reports/p99.png"
-                }
-              }
-            ]
+            "piece": "mono",
+            "text": "reports/p99.png"
           },
           {
             "piece": "alert",

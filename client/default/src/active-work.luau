@@ -27,10 +27,6 @@ local function render_row(row: Row, compact: boolean): heiko.Piece
 			grow = true,
 		}
 	)
-	-- The button grows along a row of its own: straight in the stack
-	-- below it would have no width, and without grow its label would
-	-- centre over the metadata line beneath it.
-	local open_line = kit.row({ open_btn }, "none")
 	local context_text = kit.caption(row.context)
 	local unread = kit.non_empty(row.unread_label)
 
@@ -66,21 +62,17 @@ local function render_row(row: Row, compact: boolean): heiko.Piece
 		)
 	end
 
-	local left_col = ui.style(
-		ui.stack({ open_line, context_text }),
-		{ spacing = "none", grow = true }
-	)
-	local trailing: heiko.Piece = if unread
-		then kit.action_row({ kit.caption(unread, "warn"), control })
-		else control
-	return ui.style(
-		ui.row({ left_col, trailing }),
-		{ surface = "inset", justify = "between", align = "center", spacing = "normal" }
-	)
+	local parts: { heiko.Piece } = { open_btn }
+	if unread then
+		table.insert(parts, kit.caption(unread, "warn"))
+	end
+	table.insert(parts, context_text)
+	table.insert(parts, control)
+	return ui.style(ui.row(parts), { surface = "table_row", align = "center", spacing = "normal" })
 end
 
 local function render_lane_header(lane: Lane): heiko.Piece
-	local label = string.format("%s (%d)", lane.title, lane.count)
+	local label = string.format("%s %d", lane.title, lane.count)
 	local tone: kit.Tone = if lane.accent then "warn" else "neutral"
 	return ui.style(
 		ui.row({ kit.caption(label, tone) }),

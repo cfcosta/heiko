@@ -116,7 +116,6 @@ impl From<ToneWire> for GraphTone {
 pub(super) enum ButtonKind {
     Primary,
     Danger,
-    #[serde(alias = "plain")]
     Ghost,
     #[default]
     #[serde(other)]
@@ -290,6 +289,13 @@ pub(super) struct StepWire {
     pub(super) sub: Option<String>,
     #[serde(default, deserialize_with = "lenient_opt")]
     pub(super) summary: Option<String>,
+    /// A note's kind, how many notes link it and how old it is.
+    #[serde(default, deserialize_with = "lenient_opt")]
+    pub(super) pill: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    pub(super) links: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    pub(super) age: Option<String>,
     #[serde(default, deserialize_with = "lenient_opt")]
     pub(super) to: Option<LinkWire>,
     #[serde(default, deserialize_with = "lenient_opt")]

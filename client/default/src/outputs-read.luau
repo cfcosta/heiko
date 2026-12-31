@@ -3,6 +3,7 @@
 local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
+local destination = require("./outputs-destination")
 
 type OutputsReadRow = {
 	key: string, run: string, path: string, display_name: string, safe_note: string?, size_bytes: number,
@@ -25,51 +26,64 @@ end
 local function render_row(
 	row: OutputsReadRow,
 	view: OutputsRead,
+	saves: destination.OutputsDestination?,
 	compact: boolean
 ): heiko.Piece
-	local select_btn = ui.style(
+	local title = ui.style(
 		ui.button(
 			row.display_name,
 			{ kind = "outputs_read_select", key = row.key, revision = view.revision },
 			"output-select-" .. row.key
 		),
-		{ selected = view.selected_key == row.key }
+		{ selected = view.selected_key == row.key, variant = "ghost" }
 	)
-
-	local meta_text = string.format("%s · %s · Run %s", row.path, format_size(row.size_bytes), row.run)
+	local about = string.format("%s · %s · Run %s", row.path, format_size(row.size_bytes), row.run)
 	if row.version > 1 then
-		meta_text ..= " · v" .. tostring(row.version)
+		about ..= " · v" .. tostring(row.version)
 	end
-	local meta_piece = kit.caption(meta_text)
-
-	local open_btn = ui.button(
-		"Open run",
-		{ kind = "outputs_read_open_run", key = row.key, run = row.run, revision = view.revision },
-		"output-open-" .. row.key
-	)
-
-	local pieces: { heiko.Piece } = if compact
-		then { select_btn, meta_piece }
-		else { kit.row({ select_btn, open_btn }, "small"), meta_piece }
-
+	local lines: { heiko.Piece } = { title, kit.caption(about) }
 	local note = kit.non_empty(row.safe_note)
 	if note then
-		table.insert(pieces, kit.caption(note))
-	end
-	if row.saved.kind == "saved" then
-		table.insert(pieces, kit.caption("Saved to " .. row.saved.label, "good"))
-	end
-	if compact then
-		table.insert(pieces, open_btn)
+		table.insert(lines, kit.caption(note))
 	end
 
-	return kit.stack(pieces, "none")
+	local said: heiko.Piece? = nil
+	local save: heiko.Piece? = nil
+	if saves then
+		said, save = destination.render_row(saves, row.key)
+	end
+	if said == nil and row.saved.kind == "saved" then
+		said = kit.caption("Saved to " .. row.saved.label, "good")
+	end
+	if said then
+		table.insert(lines, said)
+	end
+
+	local actions: { heiko.Piece } = {
+		kit.button(
+			"Open run",
+			{ kind = "outputs_read_open_run", key = row.key, run = row.run, revision = view.revision },
+			"output-open-" .. row.key,
+			"ghost"
+		),
+	}
+	if save then
+		table.insert(actions, save)
+	end
+	if compact then
+		table.insert(lines, kit.action_row(actions))
+		return ui.style(ui.stack(lines), { surface = "table_row", spacing = "none" })
+	end
+	return ui.style(
+		ui.row({ ui.style(ui.stack(lines), { spacing = "none", grow = true }), kit.action_row(actions) }),
+		{ surface = "table_row", spacing = "normal", align = "center" }
+	)
 end
 
 local function render(
 	view: OutputsRead,
 	window: heiko.Window,
-	_nav: heiko.Navigation
+	saves: destination.OutputsDestination?
 ): heiko.Piece
 	local state_view = window.state.outputs_read
 	local active_view: OutputsRead = if state_view ~= nil then state_view else view
@@ -77,7 +91,12 @@ local function render(
 	local badges: { heiko.Piece }? = if active_view.stale or active_view.phase == "cached"
 		then { ui.badge("Offline · showing cached outputs", false) }
 		else nil
-	local header = kit.page_header({ title = "Outputs", badges = badges })
+	local header = kit.page_header({
+		title = "Outputs",
+		badges = badges,
+		actions = if saves then { destination.render_place(saves, compact) } else nil,
+		compact = compact,
+	})
 
 	if active_view.phase == "loading" then
 		return ui.with_header(header, ui.text("Loading outputs…"))
@@ -90,8 +109,12 @@ local function render(
 	end
 
 	local body_items: { heiko.Piece } = {}
+	local confirm = if saves then destination.render_confirm(saves, compact) else nil
+	if confirm then
+		table.insert(body_items, confirm)
+	end
 	for _, row in active_view.items do
-		table.insert(body_items, render_row(row, active_view, compact))
+		table.insert(body_items, render_row(row, active_view, saves, compact))
 	end
 
 	if active_view.page > 0 or active_view.has_more then
@@ -117,10 +140,10 @@ local function render(
 				)
 			)
 		end
-		table.insert(body_items, kit.row(pager, "small"))
+		table.insert(body_items, kit.action_row(pager))
 	end
 
-	return ui.with_header(header, kit.stack(body_items, "small"))
+	return ui.with_header(header, kit.stack(body_items, "none"))
 end
 
 return table.freeze({ render = render })

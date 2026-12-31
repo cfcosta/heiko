@@ -33,14 +33,14 @@ local function render(ready: Ready, viewport: heiko.VirtualViewport?): heiko.Pie
 		key = KEY,
 		count = ready.count,
 		revision = ready.clone_revision,
-		row_height = 68,
+		row_height = 44,
 		rows = ready.clones,
 		start = ready.start,
 		viewport = viewport,
 		id = kit.row_id,
 		render_row = clone_row,
 	})
-	return ui.with_header(title, ui.with_footer(area, skip))
+	return ui.with_header(title, ui.with_footer(area, kit.action_row({ skip })))
 end
 
 return table.freeze({render = render})

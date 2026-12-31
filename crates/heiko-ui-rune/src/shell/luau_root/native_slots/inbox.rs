@@ -8,7 +8,7 @@ use heiko_ui_client::bridge::state::{nav::SidebarRowKind, run::ChangedLink};
 use heiko_ui_data::theme::IconSize;
 use heiko_ui_kit_rune::{
     assets::{Icon, State, icon},
-    pieces::{self, BtnKind, BtnSize, ComposerLook, Hang, Phrase},
+    pieces::{self, BtnKind, BtnSize, ComposerLook, Phrase},
     theme::{
         Theme,
         Type,
@@ -25,7 +25,7 @@ use heiko_ui_plugin::{
     agents::apps::{App, read_about},
 };
 use heiko_ui_state::view::{Item, ToolCard, ToolState};
-use rune::{El, TextEdit, col, edit_access, el, row, text, text_input};
+use rune::{El, TextEdit, col, edit_access, row, text, text_input};
 use serde_json::{Value, json};
 
 use crate::{
@@ -195,7 +195,11 @@ fn render_changed(links: &[ChangedLink], is_phone: bool, t: &Theme) -> El {
                 }),
         );
     }
-    pieces::feed_said(line, is_phone, t)
+    col()
+        .w_full()
+        .min_w(0.0)
+        .child(pieces::feed_line(true, t))
+        .child(pieces::feed_said(line, is_phone, t))
 }
 
 impl TeamChatTranscript {
@@ -758,7 +762,7 @@ fn render_run_item(
         Item::Plugin(note) => {
             Some(render_assistant_body(&note.text, is_phone, t))
         }
-        Item::Tool(card) => Some(render_tool_card(card, is_phone, t)),
+        Item::Tool(card) => Some(render_tool_card(card, t)),
         Item::Retry {
             attempt,
             delay,
@@ -904,8 +908,7 @@ fn render_transcript_notice(
     out
 }
 
-fn render_tool_card(card: &ToolCard, is_phone: bool, t: &Theme) -> El {
-    let hang = if is_phone { Hang::Phone } else { Hang::Feed };
+fn render_tool_card(card: &ToolCard, t: &Theme) -> El {
     let receipt = match &card.state {
         ToolState::Running => String::new(),
         ToolState::Done { summary } => summary.clone().unwrap_or_default(),
@@ -921,57 +924,14 @@ fn render_tool_card(card: &ToolCard, is_phone: bool, t: &Theme) -> El {
             .min_w(0.0)
     });
 
-    if matches!(card.state, ToolState::Flagged { .. }) {
-        let ask_row = pieces::feed_row_saying(
-            pieces::feed_node(pieces::feed_color(Some(State::Asks), t)),
-            &card.tool,
-            el().w(0.0).h(0.0),
-            None,
-            t,
-        );
-        let card = pieces::ask_card(
-            &card.summary,
-            vec![
-                pieces::btn("Confirm", BtnKind::Primary, BtnSize::Medium, t),
-                pieces::btn("Decline", BtnKind::Secondary, BtnSize::Medium, t),
-            ],
-            hang,
-            is_phone,
-            t,
-        )
-        .child(
-            row()
-                .flex_wrap()
-                .center_y()
-                .gap(sp(3.5))
-                .pt(sp(1.0))
-                .child(
-                    text("Add a note")
-                        .font(text_style(Type::CAPTION))
-                        .color(t.text_soft),
-                )
-                .child(
-                    text("Cancel the run")
-                        .font(text_style(Type::CAPTION))
-                        .color(t.text_soft),
-                ),
-        );
-
-        return col()
-            .w_full()
-            .min_w(0.0)
-            .pb(sp(2.5))
-            .child(pieces::feed_line(true, t))
-            .child(ask_row)
-            .child(card);
-    }
-
     let state = match &card.state {
         ToolState::Running => Some(State::Working),
         ToolState::Failed(_) | ToolState::Blocked { .. } => {
             Some(State::Failing)
         }
-        ToolState::Done { .. } | ToolState::Flagged { .. } => None,
+        // It ran, and a plugin wants a person to look at it.
+        ToolState::Flagged { .. } => Some(State::Asks),
+        ToolState::Done { .. } => None,
     };
     let glyph = pieces::feed_node(pieces::feed_color(state, t));
 

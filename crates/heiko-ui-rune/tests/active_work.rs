@@ -74,11 +74,11 @@ fn every_owners_runs_are_listed_by_lane_on_desktop_and_phone() {
         let runner = RuneScreenRunner::new(state(size.0), size);
         assert!(runner.overflow_boxes().is_empty(), "{size:?}");
         let at = |needle: &str| text_position(&runner, needle);
-        assert!(at("Needs you (1)") < at("failed"));
-        assert!(at("failed") < at("Working (1)"));
-        assert!(at("Working (1)") < at("working"));
-        assert!(at("working") < at("Idle (1)"));
-        assert!(at("Idle (1)") < at("idle"));
+        assert!(at("Needs you 1") < at("failed"));
+        assert!(at("failed") < at("Working 1"));
+        assert!(at("Working 1") < at("working"));
+        assert!(at("working") < at("Idle 1"));
+        assert!(at("Idle 1") < at("idle"));
         // A live run is stopped; one that is not, closed.
         let buttons: Vec<String> = runner
             .elements()
@@ -149,7 +149,7 @@ fn stop_cancels_and_close_closes_on_every_device() {
         "{events:?}"
     );
     assert!(!has_live_text(&runner, "idle"));
-    assert!(!has_live_text(&runner, "Idle (1)"));
+    assert!(!has_live_text(&runner, "Idle 1"));
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn the_sidebar_and_more_reach_it_and_count_what_needs_you() {
     desk.settle();
     click_label(&mut desk, "Active work");
     assert_eq!(route(&desk), Route::Active);
-    assert!(has_live_text(&desk, "Needs you (1)"));
+    assert!(has_live_text(&desk, "Needs you 1"));
 
     let mut phone = RuneScreenRunner::new(state(PHONE.0), PHONE);
     phone.state_mut().navigate_workspace(Route::More);

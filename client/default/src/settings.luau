@@ -18,12 +18,15 @@ local function render(settings: SettingsState, children: heiko.RootChildren): he
 	local body = content or ui.text(kit.non_empty(settings.message) or "This settings page is unavailable.")
 	local header: { heiko.Piece } = {}
 	if settings.can_go_back then
-		table.insert(header, ui.button("Back", kit.dispatch({ kind = "back" }), "plugin-page-back"))
+		table.insert(header, ui.style(
+			ui.button("Back", kit.dispatch({ kind = "back" }), "plugin-page-back"),
+			{ variant = "icon", icon = "back", accessible_name = "Back" }
+		))
 	end
 	if settings.framed then
 		table.insert(header, kit.heading(settings.title))
 	end
-	return if #header == 0 then body else ui.with_header(kit.row(header, "normal"), body)
+	return if #header == 0 then body else ui.with_header(kit.row(header, "small", "center"), body)
 end
 
 return table.freeze({ render = render })

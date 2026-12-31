@@ -55,14 +55,14 @@ local function load_into_model(model)
 	return skills
 end
 
--- The page's head: its title, how many skills there are, and the way
--- to open the folder they are read from.
-local function header(skills, private)
-	local actions = {}
-	if skills.dir and not private then
-		table.insert(actions, ui.button("Open folder", "heiko.reveal", { path = skills.dir }, "plain"))
-	end
-	return ui.header("Skills", { meta = { ui.badge(tostring(#skills.found)) }, actions = actions })
+-- The page's head: the folder its skills are read from, and the way to
+-- open it.
+local function header(skills)
+	return ui.row({
+		ui.mono(skills.dir),
+		ui.spacer(),
+		ui.button("Open folder", "heiko.reveal", { path = skills.dir }, "plain", nil, "small"),
+	})
 end
 
 -- A skill as a row: its name, and a pill when heiko comes with it;
@@ -102,7 +102,7 @@ local function list(skills, private)
 	for _, problem in ipairs(skills.problems) do
 		table.insert(rows, problem_row(problem))
 	end
-	return ui.table({ "Skill", "What it is for", if private then "Source" else "Files" }, rows, { widths = { 2.2, 7, 1 } })
+	return ui.table({ "Skill", "What it is for", if private then "Source" else "Files" }, rows, { widths = { 3.6, 7, 1 } })
 end
 
 -- The folders that are no skill, as one item in the inbox (ADR 0075):
@@ -207,9 +207,9 @@ local function example(args, model)
 end
 
 local function page(skills, private)
-	local pieces = { header(skills, private) }
+	local pieces = {}
 	if skills.dir and not private then
-		table.insert(pieces, ui.details({ { "Folder", ui.mono(skills.dir) } }))
+		table.insert(pieces, header(skills))
 	end
 	if #skills.problems > 0 then
 		local count = heiko.count.plural(#skills.problems, "folder")
@@ -217,9 +217,6 @@ local function page(skills, private)
 			pieces,
 			ui.alert("warn", count .. " could not be loaded as a skill and will not be offered to the model.", "Invalid skill folders")
 		)
-	end
-	if #pieces > 1 then
-		table.insert(pieces, ui.rule())
 	end
 	table.insert(pieces, list(skills, private))
 	return ui.stack(pieces)

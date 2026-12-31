@@ -44,7 +44,7 @@ local function render(editor: View, children: heiko.RootChildren): heiko.Piece
 		table.insert(fields, kit.caption(status.message, "bad"))
 	end
 	table.insert(fields, ui.style(ui.row(actions), { spacing = "small", justify = "end", align = "center" }))
-	return ui.with_header(kit.title(editor.heading), kit.stack(fields, "small"))
+	return ui.with_header(kit.heading(editor.heading), ui.style(ui.stack(fields), { spacing = "small", max_width = 760 }))
 end
 
 return table.freeze({ render = render })

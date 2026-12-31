@@ -24,11 +24,11 @@ end
 -- was handed over, the agent's note, and Save, or where it was saved.
 -- On the workspace's page, `opens` adds a way to its run.
 local function row(one, opens)
-	local meta = { { "File", ui.mono(one.path) } }
-	if one.version > 1 then
-		table.insert(meta, { "Version", "v" .. one.version })
-	end
-	local children = { ui.header(one.title or one.name, { meta = outputs.size(one.size) }), ui.details(meta) }
+	local about = outputs.size(one.size) .. (one.version > 1 and (" · v" .. one.version) or "")
+	local children = {
+		ui.row({ ui.heading(one.title or one.name), ui.toned(about, "neutral") }),
+		ui.mono(one.path),
+	}
 	if one.note ~= nil then
 		table.insert(children, ui.prose(one.note))
 	end
@@ -38,7 +38,7 @@ local function row(one, opens)
 		table.insert(children, ui.alert("good", "Saved to " .. outputs.shown(one.saved)))
 		table.insert(actions, ui.button("Save again", "save", args, "ghost", nil, "small"))
 	else
-		table.insert(actions, ui.button("Save to Downloads", "save", args, "primary", nil, "small"))
+		table.insert(actions, ui.button("Save to Downloads", "save", args, "plain", nil, "small"))
 	end
 	if opens then
 		table.insert(actions, ui.button("Open run", "open_run", { run = one.run }, "ghost", nil, "small"))
@@ -47,21 +47,9 @@ local function row(one, opens)
 	return ui.stack(children)
 end
 
--- A list of outputs under its header, a rule between each.
-local function section(title, list, opens)
-	local rows = { ui.header(title, { meta = #list }) }
-	if opens and #list > 0 then
-		local saved_count = 0
-		for _, one in ipairs(list) do
-			if one.saved ~= nil then
-				saved_count += 1
-			end
-		end
-		table.insert(rows, ui.row({
-			ui.metric("Outputs", #list),
-			ui.metric("Saved", saved_count),
-		}))
-	end
+-- A list of outputs, a rule between each.
+local function section(list, opens)
+	local rows = {}
 	for index, one in ipairs(list) do
 		if index > 1 then
 			table.insert(rows, ui.rule())
@@ -197,7 +185,7 @@ return heiko.plugin({
 					ui.empty("No run has handed over an output yet. Ask a run for a report, an export or an image, and it shows here."),
 				})
 			end
-			return ui.stack(section("Handed over", list, true))
+			return ui.stack(section(list, true))
 		end,
 	},
 
@@ -207,6 +195,6 @@ return heiko.plugin({
 		if #list == 0 then
 			return {}
 		end
-		return { inspector = ui.stack(section("Outputs", list, false)) }
+		return { inspector = ui.stack(section(list, false)) }
 	end,
 })

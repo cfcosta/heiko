@@ -14,7 +14,7 @@ sign_in.PERMISSIONS = {
 }
 
 local function token_link()
-	return ui.button("Use a personal access token", "token_form", { open = true }, "plain")
+	return ui.button("Use a personal access token", "token_form", { open = true }, "ghost")
 end
 
 local function permissions()

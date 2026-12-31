@@ -40,6 +40,9 @@ local function render(
 	local mcp_status = if mcp
 		then mcp_contributions.render_status(mcp, not phone_chrome and tabs.narrow(window))
 		else nil
+	local agents: agent_panel.Page? = state.agents
+	local agent_parts = if agents and agents.page == "panel" then agent_panel.header_parts(agents.panel, window) else {}
+	local own_line = compact or tabs.narrow(window)
 	if phone_chrome then
 		if mcp_status then table.insert(items, mcp_status) end
 	else
@@ -54,6 +57,11 @@ local function render(
 		end
 		if details_toggle ~= nil then
 			table.insert(action_parts, details_toggle)
+		end
+		if not own_line then
+			for _, part in agent_parts do
+				table.insert(action_parts, part)
+			end
 		end
 		if chrome.control.kind == "cancelling" then
 			table.insert(action_parts, kit.caption("Cancelling…"))
@@ -86,6 +94,10 @@ local function render(
 		end
 	end
 
+	if own_line and #agent_parts > 0 then
+		table.insert(items, kit.action_row(agent_parts))
+	end
+
 	local alert = chrome.alert
 	if alert ~= nil then
 		table.insert(
@@ -98,11 +110,6 @@ local function render(
 				kit.caption(alert.message),
 			}, "small")
 		)
-	end
-
-	local agents: agent_panel.Page? = state.agents
-	if agents and agents.page == "panel" then
-		table.insert(items, agent_panel.render_banner(agents.panel, window, navigation))
 	end
 
 	local direnv: heiko.DirenvContributions? = state.direnv_contributions

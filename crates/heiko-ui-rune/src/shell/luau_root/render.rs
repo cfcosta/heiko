@@ -11,7 +11,7 @@ use heiko_ui_client::{
     bridge::search as search_contract,
     plan::{NodeKey, VirtualList, VirtualViewport},
 };
-use heiko_ui_data::theme::Palette;
+use heiko_ui_data::theme::{Palette, size};
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::sp,
@@ -33,6 +33,9 @@ use crate::{
     RuneShellState,
     shell::{ContentFrame, frame, root::ActiveRoot, search},
 };
+
+/// How wide a page of the setup or the pairing grows in a wide window.
+const SETUP_PAGE: f32 = 760.;
 
 impl Live {
     fn wrap_virtual_scroll(
@@ -257,13 +260,27 @@ impl Live {
                 );
                 rendered_overlays.push(panel);
             }
-            let mut view = base.view.key("luau-window-root").w_full().h_full();
+            let mut view = base.view.w_full().h_full();
             if self.input.as_ref().is_some_and(|input| {
                 input.ui_state.contains_key("setup")
                     || input.ui_state.contains_key("pair_flow")
             }) {
-                view = view.pt(frame.titlebar_inset).px(sp(4.)).pb(sp(4.));
+                // The inset is how far the window's own buttons reach
+                // along the top bar. Below them there is one bar's height.
+                let top = if frame.titlebar_inset > 0. {
+                    size::TOP_BAR
+                } else {
+                    sp(2.)
+                };
+                let page = view
+                    .pt(top)
+                    .px(sp(4.))
+                    .pb(sp(4.))
+                    .max_w(SETUP_PAGE)
+                    .key("luau-setup-page");
+                view = col().w_full().h_full().items_center().child(page);
             }
+            let view = view.key("luau-window-root");
             let search = current
                 .frame
                 .search

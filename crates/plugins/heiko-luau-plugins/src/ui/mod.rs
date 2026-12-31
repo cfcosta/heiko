@@ -160,17 +160,14 @@ impl UiPlugin for LuauPluginsUi {
                         let declared =
                             view.data.package(name).map(|p| p.declaration);
                         let of_owner = view.params.contains_key(OWNER_PARAM);
-                        let label = declared
-                            .filter(|_| view.params.contains_key(PAGE_PARAM))
-                            .and_then(|declared| {
-                                let label = if of_owner {
-                                    &declared.owner_nav.as_ref()?.label
-                                } else {
-                                    &declared.nav.as_ref()?.label
-                                };
-                                Some(label.clone())
-                            });
-                        label.unwrap_or_else(|| name.to_owned())
+                        let label = declared.and_then(|declared| {
+                            let own = declared.owner_nav.as_ref();
+                            let own = own.map(|row| &row.label);
+                            let app = declared.nav.as_ref();
+                            let app = app.map(|row| &row.label);
+                            if of_owner { own.or(app) } else { app.or(own) }
+                        });
+                        label.map_or_else(|| name.to_owned(), Clone::clone)
                     })
                     .framed(),
             )

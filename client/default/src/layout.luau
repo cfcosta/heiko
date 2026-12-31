@@ -54,15 +54,7 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 		return require("./decide-settings").render(state.decide_settings, navigation, children)
 	elseif state.outputs_read then
 		if not kit.enabled(window, "heiko-outputs") then return unavailable() end
-		local read = require("./outputs-read").render(state.outputs_read, window, navigation)
-		if state.outputs_destination then
-			local destination = require("./outputs-destination").render(state.outputs_destination, window, navigation, children)
-			return heiko.ui.with_footer(read, destination)
-		end
-		return read
-	elseif state.outputs_destination then
-		if not kit.enabled(window, "heiko-outputs") then return unavailable() end
-		return require("./outputs-destination").render(state.outputs_destination, window, navigation, children)
+		return require("./outputs-read").render(state.outputs_read, window, state.outputs_destination)
 	elseif state.mcp_editor then
 		if not kit.enabled(window, "heiko-mcp") then return unavailable() end
 		return require("./mcp-editor").render(state.mcp_editor, window, navigation, children)

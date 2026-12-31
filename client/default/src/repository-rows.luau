@@ -60,7 +60,7 @@ local function repository_list(
 		key = "repository-rows",
 		count = page.count,
 		revision = page.revision,
-		row_height = 52,
+		row_height = 40,
 		start = page.start,
 		rows = page.rows,
 		id = kit.row_id,

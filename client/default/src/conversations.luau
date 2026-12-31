@@ -15,11 +15,12 @@ type Row = {
 type Conversations = { revision: string, anchor_index: number?, rows: { Row } }
 
 local function render(page: Conversations, window: heiko.Window, _nav: heiko.Navigation): heiko.Piece
+	local compact = window.viewport.width < 720
 	local body = kit.virtual_list({
 		key = "conversations",
 		count = #page.rows,
 		revision = page.revision,
-		row_height = 68,
+		row_height = if compact then 56 else 40,
 		start = 0,
 		rows = page.rows,
 		anchor_index = page.anchor_index,
@@ -31,24 +32,21 @@ local function render(page: Conversations, window: heiko.Window, _nav: heiko.Nav
 				ui.button(row.title, kit.dispatch({ kind = "conversation_open", run = row.id }), "open"),
 				{ variant = "ghost", selected = index == page.anchor_index, mark = row.status, grow = true }
 			)
-			local heading_items: { heiko.Piece } = { open }
-			local ts = kit.non_empty(row.timestamp)
-			if ts ~= nil then
-				table.insert(heading_items, kit.caption(ts))
-			end
-			local meta_items: { heiko.Piece } = {
-				ui.style(ui.badge(kit.run_label(row.status), false), { tone = kit.run_tone(row.status) }),
-				kit.caption(row.subtitle),
-			}
 			local model = kit.non_empty(row.model)
-			if model ~= nil then
-				table.insert(meta_items, kit.caption("·"))
-				table.insert(meta_items, kit.caption(model))
+			local about = if model then row.subtitle .. " · " .. model else row.subtitle
+			local when = kit.non_empty(row.timestamp)
+			if compact then
+				local first: { heiko.Piece } = { open }
+				if when then
+					table.insert(first, kit.caption(when))
+				end
+				return kit.stack({ kit.row(first, "small", "center"), kit.caption(about) }, "none")
 			end
-			return kit.stack({
-				ui.style(ui.row(heading_items), { align = "center", spacing = "small" }),
-				ui.style(ui.row(meta_items), { align = "center", spacing = "small" }),
-			}, "none")
+			return kit.row({
+				open,
+				kit.caption(about),
+				ui.style(ui.row({ kit.caption(when or "") }), { justify = "end", grow = true, max_width = 120 }),
+			}, "normal", "center")
 		end,
 	})
 	return ui.with_header(kit.heading("Conversations"), body)

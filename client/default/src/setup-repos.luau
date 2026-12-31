@@ -35,28 +35,28 @@ local function render(repos: View, viewport: heiko.VirtualViewport?, compact: bo
 		key = KEY,
 		count = repos.count,
 		revision = repos.revision,
-		row_height = 72,
+		row_height = if compact then 56 else 40,
 		start = repos.start,
 		rows = repos.rows,
 		id = kit.row_id,
 		viewport = viewport,
 		render_row = function(entry: Repository)
-			local items: { heiko.Piece } = {
-				kit.toggle(
-					entry.name,
-					entry.selected,
-					kit.dispatch({ kind = "setup_repos_toggle", row = entry.id }),
-					"pick"
-				),
-			}
+			local pick = kit.toggle(
+				entry.name,
+				entry.selected,
+				kit.dispatch({ kind = "setup_repos_toggle", row = entry.id }),
+				"pick"
+			)
 			local details = if entry.available then entry.description else "Unavailable · previously selected"
 			if entry.available and type(entry.branch) == "string" and #entry.branch > 0 then
 				details = if details ~= "" then details .. " · " .. entry.branch else entry.branch
 			end
-			if details ~= "" then
-				table.insert(items, kit.caption(details))
+			if details == "" then
+				return kit.row({ pick }, "none", "center")
+			elseif compact then
+				return kit.stack({ pick, kit.caption(details) }, "none")
 			end
-			return kit.stack(items, "none")
+			return kit.between({ pick, kit.caption(details) }, "normal", "center")
 		end,
 	})
 	local footer: { heiko.Piece } = {}
@@ -69,8 +69,8 @@ local function render(repos: View, viewport: heiko.VirtualViewport?, compact: bo
 		table.insert(header, kit.caption("Review unavailable selections before cloning."))
 	end
 	return ui.with_header(
-		ui.style(ui.stack(header), { spacing = "small", max_width = 640 }),
-		ui.with_footer(list, kit.actions(footer, compact, 640))
+		ui.style(ui.stack(header), { spacing = "small" }),
+		ui.with_footer(list, kit.actions(footer, compact))
 	)
 end
 

@@ -52,13 +52,20 @@ local function drawer_anchor(window: heiko.Window): string?
 	return nil
 end
 
-local function render_banner(data: Panel, window: heiko.Window, _nav: heiko.Navigation): heiko.Piece
-	local compact = window.viewport.width < 720
-	local controls: { heiko.Piece } = {}
+-- What the header of an agent's session adds: a state that stops it, what
+-- waits for it, and the way to pause it.
+local function header_parts(data: Panel, window: heiko.Window): { heiko.Piece }
+	local parts: { heiko.Piece } = {}
+	if data.status == "at_cap" or data.status == "broken" then
+		table.insert(parts, ui.badge(data.status_label, true))
+	end
+	if data.queued > 0 then
+		table.insert(parts, kit.caption(events_count_label(data.queued) .. " waiting"))
+	end
 	local anchor = drawer_anchor(window)
 	if anchor then
 		table.insert(
-			controls,
+			parts,
 			ui.style(
 				ui.button(
 					string.format("%d for you", data.waits),
@@ -69,40 +76,16 @@ local function render_banner(data: Panel, window: heiko.Window, _nav: heiko.Navi
 			)
 		)
 	end
-
 	table.insert(
-		controls,
-		ui.button(
+		parts,
+		kit.button(
 			if data.delivery == "resume" then "Resume" else "Pause",
 			{ kind = "agent_panel_delivery", agent = data.agent, delivery = data.delivery },
-			"agent-panel-" .. data.delivery .. "-" .. data.agent
+			"agent-panel-" .. data.delivery .. "-" .. data.agent,
+			"ghost"
 		)
 	)
-
-	local identity = ui.style(
-		ui.row({
-			kit.body(data.agent_name, kit.status_tone(data.status)),
-			ui.badge(data.status_label, data.status == "at_cap" or data.status == "broken"),
-		}),
-		{ spacing = "small" }
-	)
-
-	local items = { identity }
-	if data.queued > 0 then
-		table.insert(items, kit.caption(events_count_label(data.queued) .. " waiting"))
-	end
-	if compact then
-		table.insert(items, kit.row(controls, "small"))
-	else
-		for _, control in controls do
-			table.insert(items, control)
-		end
-	end
-	return {
-		piece = "stack",
-		key = "agent-panel-banner",
-		children = { if compact then kit.stack(items, "small") else kit.row(items, "small") },
-	}
+	return parts
 end
 
 local function render_event_card(card: EventCard): heiko.Piece
@@ -226,7 +209,7 @@ local function render_inspector(
 end
 
 return table.freeze({
-	render_banner = render_banner,
+	header_parts = header_parts,
 	render_inspector = render_inspector,
 	drawer_anchor = drawer_anchor,
 	render_event_card = render_event_card,

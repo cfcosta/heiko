@@ -33,7 +33,7 @@ export type AccountRowOptions = {
 
 --- The button that makes the account `label` the active one.
 local function switch_button(label: string, action: heiko.Action, key: string): heiko.Piece
-	return ui.style(ui.button("Switch", action, key), { accessible_name = "Switch to " .. label })
+	return ui.style(ui.button("Switch", action, key), { variant = "ghost", accessible_name = "Switch to " .. label })
 end
 
 --- Heading for a provider's sign-in phase in setup. Uses `overrides[phase]`
@@ -61,19 +61,18 @@ end
 --- One row in an account list: label, optional caption detail, and either
 --- an "Active" caption or a Switch button.
 local function account_row(opts: AccountRowOptions): heiko.Piece
-	local items: { heiko.Piece } = {
-		kit.body(opts.label),
-	}
+	local about: { heiko.Piece } = { kit.body(opts.label) }
 	local detail = kit.non_empty(opts.detail)
 	if detail ~= nil then
-		table.insert(items, kit.caption(detail))
+		table.insert(about, kit.caption(detail))
 	end
+	local items: { heiko.Piece } = { ui.style(ui.stack(about), { spacing = "none", grow = true }) }
 	if opts.active_caption then
 		table.insert(items, kit.caption("Active"))
 	elseif opts.switch_action ~= nil and opts.switch_key ~= nil then
 		table.insert(items, switch_button(opts.label, opts.switch_action, opts.switch_key))
 	end
-	return kit.row(items, "small")
+	return kit.row(items, "small", "center")
 end
 
 --- Adds a card's head: in setup the heading of its phase over the

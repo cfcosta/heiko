@@ -34,33 +34,32 @@ type Editor = {
 	errors: { string }?,
 }
 
-local function row(r: Server, offline: boolean): heiko.Piece
+local function row(r: Server, offline: boolean, compact: boolean): heiko.Piece
 	local function button(label: string, action: string): heiko.Piece
-		return ui.button(label, { kind = "mcp_editor_" .. action, name = r.name }, "mcp-" .. action .. "-" .. r.name)
+		local accessible = if action == "open_edit" then "Edit " .. r.name else label
+		return ui.style(
+			ui.button(label, { kind = "mcp_editor_" .. action, name = r.name }, "mcp-" .. action .. "-" .. r.name),
+			{ variant = "ghost", accessible_name = accessible }
+		)
 	end
 	local status = if not r.enabled
 		then "Disabled"
 		elseif not r.shared then "Runs in a checkout"
 		else (r.status or "Ready to connect")
-	local items = {
-		kit.heading(r.name),
-		kit.caption(r.origin .. " · " .. status),
-	}
+	local about = r.origin .. " · " .. status
+	if r.status == "connected" then
+		about ..= string.format(" · %d tools · %d resources · %d prompts", r.tools, r.resources, r.prompts)
+	end
+	local lines: { heiko.Piece } = { kit.row({ kit.body(r.name), kit.caption(about) }, "normal", "center") }
 	if r.description then
-		table.insert(items, kit.body(r.description))
+		table.insert(lines, kit.caption(r.description))
 	end
 	if r.error then
-		table.insert(items, kit.caption(r.error, "bad"))
-	end
-	if r.status == "connected" then
-		table.insert(
-			items,
-			kit.caption(string.format("%d tools · %d resources · %d prompts", r.tools, r.resources, r.prompts))
-		)
+		table.insert(lines, kit.caption(r.error, "bad"))
 	end
 	local actions: { heiko.Piece } = {}
 	if r.editable then
-		table.insert(actions, button("Edit " .. r.name, "open_edit"))
+		table.insert(actions, button("Edit", "open_edit"))
 	end
 	if not offline then
 		if r.enabled and r.shared then
@@ -80,10 +79,19 @@ local function row(r: Server, offline: boolean): heiko.Piece
 			table.insert(actions, button("Remove", "arm_remove"))
 		end
 	end
-	if #actions > 0 then
-		table.insert(items, kit.row(actions, "small"))
+	if compact then
+		lines[1] = kit.body(r.name)
+		table.insert(lines, 2, kit.caption(about))
+		if #actions > 0 then
+			table.insert(lines, kit.action_row(actions))
+		end
+		return ui.style(ui.stack(lines), { surface = "table_row", spacing = "none" })
 	end
-	return kit.card(items, "small")
+	local parts: { heiko.Piece } = { ui.style(ui.stack(lines), { spacing = "none", grow = true }) }
+	if #actions > 0 then
+		table.insert(parts, kit.action_row(actions))
+	end
+	return ui.style(ui.row(parts), { surface = "table_row", spacing = "normal", align = "center" })
 end
 
 local function render(
@@ -144,9 +152,9 @@ local function render(
 			table.insert(items, kit.empty_state("No MCP servers configured. Add one to connect external tools."))
 		end
 		for _, r in rows do
-			table.insert(items, row(r, editor.offline))
+			table.insert(items, row(r, editor.offline, compact))
 		end
-		return ui.with_header(head, kit.stack(items, "normal"))
+		return ui.with_header(head, kit.stack(items, "none"))
 	end
 
 	local mode = editor.mode

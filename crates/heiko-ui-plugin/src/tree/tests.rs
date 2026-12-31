@@ -1,3 +1,4 @@
+use hegel::generators as gs;
 use heiko_ui_client::plan::{Alignment, Spacing};
 use serde_json::json;
 
@@ -470,7 +471,7 @@ fn lower_handles_lenient_lua_wire_shapes_and_aliases() {
     assert!(matches!(
         assert_valid_plan(&plain_btn),
         PlanNode::Styled {
-            style: Style { variant: Some(ButtonVariant::Ghost), .. },
+            style: Style { variant: Some(ButtonVariant::Secondary), .. },
             content,
         } if matches!(content.as_ref(), PlanNode::Button { label, .. } if label == "Action")
     ));
@@ -730,4 +731,93 @@ fn lower_tier_1_2_3_components_to_valid_plans() {
             ..
         } if trigger == "Inspect" && title == "Deal details" && children.len() == 1
     ));
+}
+
+/// Every word the plan shows: its text, its badges and its buttons.
+fn words(node: &PlanNode, out: &mut Vec<String>) {
+    match node {
+        PlanNode::Styled { content, .. } => words(content, out),
+        PlanNode::Stack { children, .. } | PlanNode::Row { children, .. } => {
+            for child in children {
+                words(child, out);
+            }
+        }
+        PlanNode::Text { text, .. } | PlanNode::Badge { text, .. } => {
+            out.push(text.clone());
+        }
+        PlanNode::Button { label, .. } => out.push(label.clone()),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+/// A note showed its title twice, as text and as its link, and left out
+/// its kind, its links and its age.
+#[test]
+fn a_note_says_each_part_once() {
+    let note = json!({
+        "piece": "note", "title": "#7 · Retry on 503", "pill": "stale",
+        "links": "1 file", "age": "2 days ago", "text": "Honors the hint",
+        "to": {"page": "notes", "params": {"note": "7"}}
+    });
+    let node = Node::lower(&note, None);
+    let mut said = Vec::new();
+    words(assert_valid_plan(&node), &mut said);
+    assert_eq!(
+        said,
+        [
+            "#7 · Retry on 503",
+            "stale",
+            "1 file",
+            "2 days ago",
+            "Honors the hint"
+        ]
+    );
+}
+
+#[hegel::test(test_cases = 300)]
+fn a_step_says_every_part_once_wherever_it_leads(tc: hegel::TestCase) {
+    const PARTS: [&str; 14] = [
+        "tool", "title", "label", "name", "verb", "subject", "text", "receipt",
+        "detail", "sub", "summary", "pill", "links", "age",
+    ];
+    let mut piece = json!({"piece": "step"});
+    let mut want = Vec::new();
+    for part in PARTS {
+        match tc.draw(gs::integers::<u8>().max_value(2)) {
+            0 => {}
+            1 => piece[part] = json!(""),
+            _ => {
+                piece[part] = json!(format!("the {part}"));
+                want.push(format!("the {part}"));
+            }
+        }
+    }
+    let leads = tc.draw(gs::integers::<u8>().max_value(2));
+    match leads {
+        0 => {}
+        1 => piece["to"] = json!({"page": "notes", "params": {}}),
+        _ => piece["action"] = json!("open"),
+    }
+    if leads > 0
+        && !want
+            .iter()
+            .any(|w| ["the title", "the label", "the name"].contains(&&**w))
+    {
+        want.push("Open".into());
+    }
+    let opts = PieceSource {
+        plugin: "demo",
+        action_prefix: "luau/",
+        map_link: None,
+        app_credentials: false,
+        submit_action: None,
+    };
+    let node = Node::lower(&piece, Some(&opts));
+    let mut said = Vec::new();
+    words(assert_valid_plan(&node), &mut said);
+    said.sort();
+    want.sort();
+    assert_eq!(said, want);
+    let (_, bindings) = node.plan_parts().unwrap();
+    assert_eq!(bindings.len(), usize::from(leads > 0));
 }

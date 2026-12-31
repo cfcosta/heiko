@@ -137,17 +137,6 @@ end
 
 local function render_actions(row: Row): { heiko.Piece }
 	local actions: { heiko.Piece } = {}
-	if row.allowance.extend then
-		table.insert(
-			actions,
-			kit.button(
-				"Allow as much again today",
-				kit.dispatch({ kind = "agents_allow_more", agent = row.id, expected = row.allowance.extend }),
-				"agent-allow-" .. row.id,
-				"primary"
-			)
-		)
-	end
 	table.insert(
 		actions,
 		kit.button(
@@ -170,10 +159,25 @@ end
 
 local function render_allowance(row: Row): heiko.Piece
 	local fraction = if row.allowance.total > 0 then row.allowance.lit / row.allowance.total else 0
-	return kit.bars(row.allowance.percent, fraction, {
+	local today = kit.bars(row.allowance.percent, fraction, {
 		tone = if row.status == "at_cap" then "bad" else "neutral",
 		grow = true,
 	})
+	if not row.allowance.extend then
+		return today
+	end
+	return ui.style(
+		ui.stack({
+			kit.row({ today }, "none"),
+			kit.button(
+				"Allow as much again today",
+				kit.dispatch({ kind = "agents_allow_more", agent = row.id, expected = row.allowance.extend }),
+				"agent-allow-" .. row.id,
+				"primary"
+			),
+		}),
+		{ spacing = "small", grow = true }
+	)
 end
 
 local function build_agent_lines(row: Row): { heiko.Piece }
@@ -215,18 +219,27 @@ local function render_compact_row(row: Row): heiko.Piece
 	return ui.style(ui.stack(items), { surface = "inset", spacing = "small" })
 end
 
+-- The heading and every row give the buttons the same width, so the other
+-- columns stand under their headings.
+local function actions_cell(actions: { heiko.Piece }): heiko.Piece
+	return ui.style(ui.row(actions), { spacing = "small", align = "center", justify = "end", grow = true })
+end
+
 local function render_desktop_row(row: Row): heiko.Piece
 	local agent_lines = build_agent_lines(row)
 	local purpose_text = if row.purpose ~= "" then row.purpose else "—"
 	local last_text = kit.non_empty(row.last_line) or "Nothing yet"
-	return kit.row({
-		kit.grow(kit.stack(agent_lines, "none")),
-		kit.grow(kit.caption(purpose_text)),
-		render_wakes(row.wakes),
-		kit.grow(kit.caption(last_text)),
-		render_allowance(row),
-		kit.action_row(render_actions(row)),
-	}, "normal", "center")
+	return kit.surface(
+		kit.row({
+			kit.grow(kit.stack(agent_lines, "none")),
+			kit.grow(kit.caption(purpose_text)),
+			render_wakes(row.wakes),
+			kit.grow(kit.caption(last_text)),
+			render_allowance(row),
+			actions_cell(render_actions(row)),
+		}, "large", "center"),
+		"table_row"
+	)
 end
 
 local function table_head(): heiko.Piece
@@ -237,8 +250,8 @@ local function table_head(): heiko.Piece
 			kit.grow(kit.caption("Triggers")),
 			kit.grow(kit.caption("Last")),
 			kit.grow(kit.caption("Today")),
-			kit.caption(""),
-		}, "normal", "center"),
+			actions_cell({}),
+		}, "large", "center"),
 		"table_head"
 	)
 end
@@ -293,7 +306,7 @@ local function render(
 		for _, row in data.rows do
 			table.insert(table_rows, render_desktop_row(row))
 		end
-		table.insert(sections, kit.stack(table_rows, "small"))
+		table.insert(sections, kit.stack(table_rows, "none"))
 	end
 
 	return ui.with_header(header, kit.stack(sections, "normal"))

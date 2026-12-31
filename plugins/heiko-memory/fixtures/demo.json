@@ -35,21 +35,6 @@
     "agent-0199b283-f06a-722b-8c75-476700ee1001": {
       "children": [
         {
-          "children": [
-            {
-              "label": "Memories",
-              "piece": "metric",
-              "value": "3"
-            },
-            {
-              "label": "Wake lines",
-              "piece": "metric",
-              "value": "3"
-            }
-          ],
-          "piece": "row"
-        },
-        {
           "before": [
             {
               "focus": null,
@@ -122,105 +107,49 @@
               "badge": "3",
               "children": [
                 {
-                  "items": [
-                    {
-                      "badge": "1 file",
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#2 · BM25 tokenizer indexes snake_case and CamelCase both whole and split into sub-tokens",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "2"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "at": 1789827200000,
-                              "id": "timeline-entry-2",
-                              "piece": "ago"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "date": "2026-09-19",
-                      "detail": "docbert · src/search/bm25.rs",
-                      "title": "#2 · BM25 tokenizer indexes snake_case and CamelCase both whole and split into sub-tokens"
+                  "age": "2 days ago",
+                  "links": "1 file",
+                  "piece": "note",
+                  "pill": null,
+                  "text": "docbert · src/search/bm25.rs",
+                  "title": "#2 · BM25 tokenizer indexes snake_case and CamelCase both whole and split into sub-tokens",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "2"
                     },
-                    {
-                      "badge": "1 file",
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#1 · Run OCR only on PDF pages lacking an embedded text layer so born-digital PDFs stay fast",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "1"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "at": 1789740800000,
-                              "id": "timeline-entry-1",
-                              "piece": "ago"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "date": "2026-09-18",
-                      "detail": "docbert · src/ingest/pdf.rs",
-                      "title": "#1 · Run OCR only on PDF pages lacking an embedded text layer so born-digital PDFs stay fast"
+                    "plugin": null
+                  }
+                },
+                {
+                  "age": "3 days ago",
+                  "links": "1 file",
+                  "piece": "note",
+                  "pill": null,
+                  "text": "docbert · src/ingest/pdf.rs",
+                  "title": "#1 · Run OCR only on PDF pages lacking an embedded text layer so born-digital PDFs stay fast",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "1"
                     },
-                    {
-                      "badge": "1 file",
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#0 · BM25 recalls top 200 candidates and ColBERT reranks only the top 50",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "0"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "at": 1789654400000,
-                              "id": "timeline-entry-0",
-                              "piece": "ago"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "date": "2026-09-17",
-                      "detail": "ColBERT late-interaction scoring scales linearly with candidate count; capping at 50 keeps p99 latency under 25 ms.",
-                      "title": "#0 · BM25 recalls top 200 candidates and ColBERT reranks only the top 50"
-                    }
-                  ],
-                  "piece": "timeline"
+                    "plugin": null
+                  }
+                },
+                {
+                  "age": "4 days ago",
+                  "links": "1 file",
+                  "piece": "note",
+                  "pill": null,
+                  "text": "ColBERT late-interaction scoring scales linearly with candidate count; capping at 50 keeps p99 latency under 25 ms.",
+                  "title": "#0 · BM25 recalls top 200 candidates and ColBERT reranks only the top 50",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "0"
+                    },
+                    "plugin": null
+                  }
                 }
               ],
               "label": "All memories"
@@ -232,21 +161,6 @@
     },
     "agent-0199b283-f06a-722b-8c75-476700ee1002": {
       "children": [
-        {
-          "children": [
-            {
-              "label": "Memories",
-              "piece": "metric",
-              "value": "1"
-            },
-            {
-              "label": "Wake lines",
-              "piece": "metric",
-              "value": "1"
-            }
-          ],
-          "piece": "row"
-        },
         {
           "before": [
             {
@@ -290,41 +204,19 @@
               "badge": "1",
               "children": [
                 {
-                  "items": [
-                    {
-                      "badge": "1 file",
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "0"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "at": 1789913600000,
-                              "id": "timeline-entry-0",
-                              "piece": "ago"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "date": "2026-09-20",
-                      "detail": "homelab · hosts/nas/backup.nix",
-                      "title": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up"
-                    }
-                  ],
-                  "piece": "timeline"
+                  "age": "1 day ago",
+                  "links": "1 file",
+                  "piece": "note",
+                  "pill": null,
+                  "text": "homelab · hosts/nas/backup.nix",
+                  "title": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "0"
+                    },
+                    "plugin": null
+                  }
                 }
               ],
               "label": "All memories"
@@ -336,21 +228,6 @@
     },
     "personal": {
       "children": [
-        {
-          "children": [
-            {
-              "label": "Memories",
-              "piece": "metric",
-              "value": "8"
-            },
-            {
-              "label": "Wake lines",
-              "piece": "metric",
-              "value": "5"
-            }
-          ],
-          "piece": "row"
-        },
         {
           "before": [
             {
@@ -454,265 +331,124 @@
               "badge": "8",
               "children": [
                 {
-                  "items": [
-                    {
-                      "badge": "1 file",
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#7 · Both 429 rate-limit and 503 overload responses retry and honor retry-after hints",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "7"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "at": 1789827200000,
-                              "id": "timeline-entry-7",
-                              "piece": "ago"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "date": "2026-09-19",
-                      "detail": "429 indicates caller quota pressure while 503 indicates upstream load; retry policy handles both uniformly.",
-                      "title": "#7 · Both 429 rate-limit and 503 overload responses retry and honor retry-after hints"
+                  "age": "2 days ago",
+                  "links": "1 file",
+                  "piece": "note",
+                  "pill": null,
+                  "text": "429 indicates caller quota pressure while 503 indicates upstream load; retry policy handles both uniformly.",
+                  "title": "#7 · Both 429 rate-limit and 503 overload responses retry and honor retry-after hints",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "7"
                     },
-                    {
-                      "badge": "1 file",
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#6 · Server retry-after headers override local backoff up to max_delay (seconds or HTTP-date)",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "6"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "at": 1789654400000,
-                              "id": "timeline-entry-6",
-                              "piece": "ago"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "date": "2026-09-17",
-                      "detail": "Honors RFC 9110 §10.2.3 delays and HTTP-dates; unparseable headers fall back to exponential backoff.",
-                      "title": "#6 · Server retry-after headers override local backoff up to max_delay (seconds or HTTP-date)"
+                    "plugin": null
+                  }
+                },
+                {
+                  "age": "4 days ago",
+                  "links": "1 file",
+                  "piece": "note",
+                  "pill": null,
+                  "text": "Honors RFC 9110 §10.2.3 delays and HTTP-dates; unparseable headers fall back to exponential backoff.",
+                  "title": "#6 · Server retry-after headers override local backoff up to max_delay (seconds or HTTP-date)",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "6"
                     },
-                    {
-                      "badge": "1 file",
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#5 · Each WebSocket connection caps concurrency at 16 in-flight lanes including draining sockets",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "5"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "at": 1789568000000,
-                              "id": "timeline-entry-5",
-                              "piece": "ago"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "date": "2026-09-16",
-                      "detail": "Pool backpressure counts per socket so draining sockets never exceed upstream stream limits.",
-                      "title": "#5 · Each WebSocket connection caps concurrency at 16 in-flight lanes including draining sockets"
+                    "plugin": null
+                  }
+                },
+                {
+                  "age": "5 days ago",
+                  "links": "1 file",
+                  "piece": "note",
+                  "pill": null,
+                  "text": "Pool backpressure counts per socket so draining sockets never exceed upstream stream limits.",
+                  "title": "#5 · Each WebSocket connection caps concurrency at 16 in-flight lanes including draining sockets",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "5"
                     },
-                    {
-                      "badge": "1 file",
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#4 · Transcript rewrites break the delta chain once and force a single full resend",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "4"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "at": 1789395200000,
-                              "id": "timeline-entry-4",
-                              "piece": "ago"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "date": "2026-09-14",
-                      "detail": "Compaction or pruning edits the message prefix; the next request sends the full transcript and resumes deltas afterward.",
-                      "title": "#4 · Transcript rewrites break the delta chain once and force a single full resend"
+                    "plugin": null
+                  }
+                },
+                {
+                  "age": "7 days ago",
+                  "links": "1 file",
+                  "piece": "note",
+                  "pill": null,
+                  "text": "Compaction or pruning edits the message prefix; the next request sends the full transcript and resumes deltas afterward.",
+                  "title": "#4 · Transcript rewrites break the delta chain once and force a single full resend",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "4"
                     },
-                    {
-                      "badge": "1 file",
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#3 · Open-time jitter spreads WebSocket rotation deadlines across concurrent lanes",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "3"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "at": 1789222400000,
-                              "id": "timeline-entry-3",
-                              "piece": "ago"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "date": "2026-09-12",
-                      "detail": "Connections opened in a burst expire staggered rather than draining simultaneously.",
-                      "title": "#3 · Open-time jitter spreads WebSocket rotation deadlines across concurrent lanes"
+                    "plugin": null
+                  }
+                },
+                {
+                  "age": "9 days ago",
+                  "links": "1 file",
+                  "piece": "note",
+                  "pill": null,
+                  "text": "Connections opened in a burst expire staggered rather than draining simultaneously.",
+                  "title": "#3 · Open-time jitter spreads WebSocket rotation deadlines across concurrent lanes",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "3"
                     },
-                    {
-                      "badge": "1 file",
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#2 · Responses API continuation ids join call_id|item_id so tool results resume both halves",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "2"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "at": 1789136000000,
-                              "id": "timeline-entry-2",
-                              "piece": "ago"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "date": "2026-09-11",
-                      "detail": "heiko-ai encodes both identifiers separated by | inside the tool call id.",
-                      "title": "#2 · Responses API continuation ids join call_id|item_id so tool results resume both halves"
+                    "plugin": null
+                  }
+                },
+                {
+                  "age": "10 days ago",
+                  "links": "1 file",
+                  "piece": "note",
+                  "pill": null,
+                  "text": "heiko-ai encodes both identifiers separated by | inside the tool call id.",
+                  "title": "#2 · Responses API continuation ids join call_id|item_id so tool results resume both halves",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "2"
                     },
-                    {
-                      "badge": "1 file",
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#1 · Tests use heiko-testing's local fake OpenAI WebSocket server and never hit the network",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "1"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "at": 1788963200000,
-                              "id": "timeline-entry-1",
-                              "piece": "ago"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "date": "2026-09-09",
-                      "detail": "heiko-testing binds port 0 on localhost and speaks the Responses WebSocket protocol deterministically.",
-                      "title": "#1 · Tests use heiko-testing's local fake OpenAI WebSocket server and never hit the network"
+                    "plugin": null
+                  }
+                },
+                {
+                  "age": "12 days ago",
+                  "links": "1 file",
+                  "piece": "note",
+                  "pill": null,
+                  "text": "heiko-testing binds port 0 on localhost and speaks the Responses WebSocket protocol deterministically.",
+                  "title": "#1 · Tests use heiko-testing's local fake OpenAI WebSocket server and never hit the network",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "1"
                     },
-                    {
-                      "badge": "2 files",
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#0 · Rotation must drain in-flight lanes before closing expired WebSocket connections",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "0"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "at": 1788790400000,
-                              "id": "timeline-entry-0",
-                              "piece": "ago"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "date": "2026-09-07",
-                      "detail": "A connection past its deadline can still carry lanes with an active response stream.",
-                      "title": "#0 · Rotation must drain in-flight lanes before closing expired WebSocket connections"
-                    }
-                  ],
-                  "piece": "timeline"
+                    "plugin": null
+                  }
+                },
+                {
+                  "age": "14 days ago",
+                  "links": "2 files",
+                  "piece": "note",
+                  "pill": null,
+                  "text": "A connection past its deadline can still carry lanes with an active response stream.",
+                  "title": "#0 · Rotation must drain in-flight lanes before closing expired WebSocket connections",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "0"
+                    },
+                    "plugin": null
+                  }
                 }
               ],
               "label": "All memories"
@@ -733,7 +469,7 @@
                 "page": "notes"
               },
               "icon": "back",
-              "kind": "plain",
+              "kind": "ghost",
               "label": "All memories",
               "piece": "button",
               "size": "small"
@@ -823,7 +559,7 @@
                 "page": "notes"
               },
               "icon": "back",
-              "kind": "plain",
+              "kind": "ghost",
               "label": "Wake view",
               "piece": "button",
               "size": "small"
@@ -924,137 +660,64 @@
         {
           "children": [
             {
-              "items": [
-                {
-                  "badge": "1 file",
-                  "children": [
-                    {
-                      "children": [
-                        {
-                          "label": "#3 · Open-time jitter spreads WebSocket rotation deadlines across concurrent lanes",
-                          "piece": "link",
-                          "to": {
-                            "page": "notes",
-                            "params": {
-                              "note": "3"
-                            },
-                            "plugin": null
-                          }
-                        },
-                        {
-                          "piece": "spacer"
-                        },
-                        {
-                          "at": 1789222400000,
-                          "id": "timeline-entry-3",
-                          "piece": "ago"
-                        }
-                      ],
-                      "piece": "row"
-                    }
-                  ],
-                  "date": "2026-09-12",
-                  "detail": "Connections opened in a burst expire staggered rather than draining simultaneously.",
-                  "title": "#3 · Open-time jitter spreads WebSocket rotation deadlines across concurrent lanes"
+              "age": "9 days ago",
+              "links": "1 file",
+              "piece": "note",
+              "pill": null,
+              "text": "Connections opened in a burst expire staggered rather than draining simultaneously.",
+              "title": "#3 · Open-time jitter spreads WebSocket rotation deadlines across concurrent lanes",
+              "to": {
+                "page": "notes",
+                "params": {
+                  "note": "3"
                 },
-                {
-                  "badge": "1 file",
-                  "children": [
-                    {
-                      "children": [
-                        {
-                          "label": "#2 · Responses API continuation ids join call_id|item_id so tool results resume both halves",
-                          "piece": "link",
-                          "to": {
-                            "page": "notes",
-                            "params": {
-                              "note": "2"
-                            },
-                            "plugin": null
-                          }
-                        },
-                        {
-                          "piece": "spacer"
-                        },
-                        {
-                          "at": 1789136000000,
-                          "id": "timeline-entry-2",
-                          "piece": "ago"
-                        }
-                      ],
-                      "piece": "row"
-                    }
-                  ],
-                  "date": "2026-09-11",
-                  "detail": "heiko-ai encodes both identifiers separated by | inside the tool call id.",
-                  "title": "#2 · Responses API continuation ids join call_id|item_id so tool results resume both halves"
+                "plugin": null
+              }
+            },
+            {
+              "age": "10 days ago",
+              "links": "1 file",
+              "piece": "note",
+              "pill": null,
+              "text": "heiko-ai encodes both identifiers separated by | inside the tool call id.",
+              "title": "#2 · Responses API continuation ids join call_id|item_id so tool results resume both halves",
+              "to": {
+                "page": "notes",
+                "params": {
+                  "note": "2"
                 },
-                {
-                  "badge": "1 file",
-                  "children": [
-                    {
-                      "children": [
-                        {
-                          "label": "#1 · Tests use heiko-testing's local fake OpenAI WebSocket server and never hit the network",
-                          "piece": "link",
-                          "to": {
-                            "page": "notes",
-                            "params": {
-                              "note": "1"
-                            },
-                            "plugin": null
-                          }
-                        },
-                        {
-                          "piece": "spacer"
-                        },
-                        {
-                          "at": 1788963200000,
-                          "id": "timeline-entry-1",
-                          "piece": "ago"
-                        }
-                      ],
-                      "piece": "row"
-                    }
-                  ],
-                  "date": "2026-09-09",
-                  "detail": "heiko-testing binds port 0 on localhost and speaks the Responses WebSocket protocol deterministically.",
-                  "title": "#1 · Tests use heiko-testing's local fake OpenAI WebSocket server and never hit the network"
+                "plugin": null
+              }
+            },
+            {
+              "age": "12 days ago",
+              "links": "1 file",
+              "piece": "note",
+              "pill": null,
+              "text": "heiko-testing binds port 0 on localhost and speaks the Responses WebSocket protocol deterministically.",
+              "title": "#1 · Tests use heiko-testing's local fake OpenAI WebSocket server and never hit the network",
+              "to": {
+                "page": "notes",
+                "params": {
+                  "note": "1"
                 },
-                {
-                  "badge": "2 files",
-                  "children": [
-                    {
-                      "children": [
-                        {
-                          "label": "#0 · Rotation must drain in-flight lanes before closing expired WebSocket connections",
-                          "piece": "link",
-                          "to": {
-                            "page": "notes",
-                            "params": {
-                              "note": "0"
-                            },
-                            "plugin": null
-                          }
-                        },
-                        {
-                          "piece": "spacer"
-                        },
-                        {
-                          "at": 1788790400000,
-                          "id": "timeline-entry-0",
-                          "piece": "ago"
-                        }
-                      ],
-                      "piece": "row"
-                    }
-                  ],
-                  "date": "2026-09-07",
-                  "detail": "A connection past its deadline can still carry lanes with an active response stream.",
-                  "title": "#0 · Rotation must drain in-flight lanes before closing expired WebSocket connections"
-                }
-              ],
-              "piece": "timeline"
+                "plugin": null
+              }
+            },
+            {
+              "age": "14 days ago",
+              "links": "2 files",
+              "piece": "note",
+              "pill": null,
+              "text": "A connection past its deadline can still carry lanes with an active response stream.",
+              "title": "#0 · Rotation must drain in-flight lanes before closing expired WebSocket connections",
+              "to": {
+                "page": "notes",
+                "params": {
+                  "note": "0"
+                },
+                "plugin": null
+              }
             }
           ],
           "open": true,
@@ -1066,21 +729,6 @@
     },
     "you": {
       "children": [
-        {
-          "children": [
-            {
-              "label": "Memories",
-              "piece": "metric",
-              "value": "2"
-            },
-            {
-              "label": "Wake lines",
-              "piece": "metric",
-              "value": "2"
-            }
-          ],
-          "piece": "row"
-        },
         {
           "before": [
             {
@@ -1139,69 +787,34 @@
               "badge": "2",
               "children": [
                 {
-                  "items": [
-                    {
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#1 · Keep commits small, logical, and verified green before landing",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "1"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "at": 1789740800000,
-                              "id": "timeline-entry-1",
-                              "piece": "ago"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "date": "2026-09-18",
-                      "title": "#1 · Keep commits small, logical, and verified green before landing"
+                  "age": "3 days ago",
+                  "links": null,
+                  "piece": "note",
+                  "pill": null,
+                  "text": "",
+                  "title": "#1 · Keep commits small, logical, and verified green before landing",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "1"
                     },
-                    {
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#0 · Lead with the result before backing detail; skip filler and prompt restatements",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "0"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "at": 1789481600000,
-                              "id": "timeline-entry-0",
-                              "piece": "ago"
-                            }
-                          ],
-                          "piece": "row"
-                        }
-                      ],
-                      "date": "2026-09-15",
-                      "title": "#0 · Lead with the result before backing detail; skip filler and prompt restatements"
-                    }
-                  ],
-                  "piece": "timeline"
+                    "plugin": null
+                  }
+                },
+                {
+                  "age": "6 days ago",
+                  "links": null,
+                  "piece": "note",
+                  "pill": null,
+                  "text": "",
+                  "title": "#0 · Lead with the result before backing detail; skip filler and prompt restatements",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "0"
+                    },
+                    "plugin": null
+                  }
                 }
               ],
               "label": "All memories"
@@ -1221,7 +834,7 @@
                 "page": "notes"
               },
               "icon": "back",
-              "kind": "plain",
+              "kind": "ghost",
               "label": "All memories",
               "piece": "button",
               "size": "small"

@@ -47,7 +47,7 @@ local function render_allow(view: PhonesManagementView, compact: boolean): heiko
 			control = toggle,
 			compact = compact,
 			heading = true,
-			surface = "inset",
+			surface = "table_row",
 		}),
 	}
 
@@ -88,9 +88,9 @@ local function render_addresses(view: PhonesManagementView, compact: boolean): h
 			)
 		local ip_piece = kit.mono(addr.ip)
 		if compact then
-			table.insert(rows, kit.surface(kit.stack({ label_piece, ip_piece }, "none"), "inset"))
+			table.insert(rows, kit.surface(kit.stack({ label_piece, ip_piece }, "none"), "table_row"))
 		else
-			table.insert(rows, kit.surface(kit.between({ label_piece, ip_piece }, "small", "center"), "inset"))
+			table.insert(rows, kit.surface(kit.between({ label_piece, ip_piece }, "small", "center"), "table_row"))
 		end
 	end
 
@@ -126,7 +126,7 @@ local function render_paired(view: PhonesManagementView, compact: boolean): heik
 		)
 		local detail_piece = kit.caption(detail, "neutral")
 		if compact then
-			table.insert(items, kit.surface(kit.stack({ name_piece, detail_piece, revoke_btn }, "none"), "inset"))
+			table.insert(items, kit.surface(kit.stack({ name_piece, detail_piece, revoke_btn }, "none"), "table_row"))
 		else
 			table.insert(
 				items,
@@ -135,7 +135,7 @@ local function render_paired(view: PhonesManagementView, compact: boolean): heik
 						kit.between({ name_piece, revoke_btn }, "small", "center"),
 						detail_piece,
 					}, "none"),
-					"inset"
+					"table_row"
 				)
 			)
 		end

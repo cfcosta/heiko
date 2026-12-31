@@ -120,7 +120,11 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             .w_full()
             .min_w(0.0)
             .gap(sp(1.5))
-            .child(header);
+            .child(if chrome == Chrome::Rail {
+                header
+            } else {
+                header.self_start()
+            });
         if is_open && !children.is_empty() {
             let body = self.layout_stack(
                 &Style {
@@ -727,7 +731,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         to_rune_color(if selected {
                             palette.accent_border
                         } else {
-                            palette.border
+                            palette.border_strong
                         }),
                     ),
             };

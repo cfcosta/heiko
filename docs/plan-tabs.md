@@ -70,7 +70,7 @@ change. No step keeps a shim for what it replaces.
   app, the page, the record and its name. The conversation shows the
   names, and a press on one leads to the record.
 
-## 7. The look
+## 7. The look (built 2026-12-31)
 
 - The sizes of the boards: 27 px sidebar rows, 13 px text, hairlines
   between panels, one accent for each app, a face for each agent.

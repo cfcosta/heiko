@@ -129,7 +129,8 @@ local function find_selected_package(directory: Directory): (string?, Package?)
 			if entry.item.selected then
 				return entry.id, entry.item
 			end
-			if fallback_pkg == nil then
+			-- Without a choice, the first plugin that has something to set.
+			if fallback_pkg == nil or (entry.item.can_open and not fallback_pkg.can_open) then
 				fallback_id = entry.id
 				fallback_pkg = entry.item
 			end
@@ -139,16 +140,7 @@ local function find_selected_package(directory: Directory): (string?, Package?)
 end
 
 local function rail_header(directory: Directory): heiko.Piece
-	local built_in_group = kit.action_row({
-		kit.body("Built in"),
-		kit.caption(tostring(directory.built_in_count)),
-	})
-	local own_items: {heiko.Piece} = {kit.body("Your own")}
-	if directory.user_count > 0 then
-		table.insert(own_items, kit.caption(tostring(directory.user_count)))
-	end
-	local own_group = kit.action_row(own_items)
-	return kit.between({built_in_group, own_group}, "small", "center")
+	return kit.caption(string.format("%d built in · %d your own", directory.built_in_count, directory.user_count))
 end
 
 local function right_pane_summary(directory: Directory): heiko.Piece
@@ -169,15 +161,8 @@ local function right_pane_summary(directory: Directory): heiko.Piece
 	end
 
 	local card_lines: {heiko.Piece} = {}
-	local meta_parts: {string} = {}
-	if type(selected.group) == "string" and #selected.group > 0 then
-		table.insert(meta_parts, selected.group)
-	end
 	if not selected.enabled then
-		table.insert(meta_parts, "Disabled")
-	end
-	if #meta_parts > 0 then
-		table.insert(card_lines, kit.caption(table.concat(meta_parts, " · ")))
+		table.insert(card_lines, kit.caption("Disabled"))
 	end
 
 	local actions: {heiko.Piece} = {}

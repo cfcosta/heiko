@@ -124,36 +124,6 @@ local function block_matches(item: entries.WakeBlock, q: string): boolean
 	return string.find(unicode.lowercase(item.text), q, 1, true) ~= nil
 end
 
-local function entries_timeline(list: { MemoryEntry }, now: number): any
-	local items: { { [string]: any } } = {}
-	for _, entry in list do
-		local files_count = if entry.tracked then #entry.tracked.paths else 0
-		local badge: string? = if entry.stale ~= nil
-			then "stale"
-			elseif entry.superseded_by ~= nil then "superseded"
-			elseif files_count > 0 then heiko.count.plural(files_count, "file")
-			else nil
-		local item_tone: string? = if entry.stale ~= nil then "warn" else nil
-		table.insert(items, {
-			date = entry.date,
-			title = `#{entry.id} · {entry.text}`,
-			detail = entry_subtext(entry),
-			badge = badge,
-			tone = item_tone,
-			children = {
-				ui.row({
-					ui.link(`#{entry.id} · {entry.text}`, "notes", {
-						params = { note = tostring(entry.id) },
-					}),
-					ui.spacer(),
-					ui.ago(`timeline-entry-{entry.id}`, entry.at),
-				}),
-			},
-		})
-	end
-	return ui.timeline(items)
-end
-
 local function entry_row(entry: MemoryEntry, now: number): any
 	local pill: string? = if entry.stale ~= nil
 		then "stale"
@@ -197,7 +167,7 @@ function M.entry_tree(entry: MemoryEntry, now: number, owner: string?): any
 		then { page = "notes", owner = owner }
 		else { page = "notes" }
 	local top_bar: { any } = {
-		ui.button("All memories", "heiko.open", back_args, "plain", "back", "small"),
+		ui.button("All memories", "heiko.open", back_args, "ghost", "back", "small"),
 		ui.spacer(),
 	}
 	if entry.stale ~= nil then
@@ -265,7 +235,7 @@ function M.block_tree(block: entries.BlockDetail, now: number, owner: string?): 
 		else { page = "notes" }
 	local span = block.hi - block.lo
 	local top_bar: { any } = {
-		ui.button("Wake view", "heiko.open", back_args, "plain", "back", "small"),
+		ui.button("Wake view", "heiko.open", back_args, "ghost", "back", "small"),
 		ui.spacer(),
 		ui.toned(heiko.count.plural(span, "memory", "memories"), "neutral"),
 	}
@@ -313,12 +283,12 @@ function M.block_tree(block: entries.BlockDetail, now: number, owner: string?): 
 
 	local block_entries = block.entries
 	if #block_entries > 0 then
-		local ordered: { MemoryEntry } = {}
+		local rows: { any } = {}
 		for i = #block_entries, 1, -1 do
-			table.insert(ordered, block_entries[i])
+			table.insert(rows, entry_row(block_entries[i], now))
 		end
 		table.insert(children, ui.gap("small") :: any)
-		table.insert(children, ui.disclosure(`Memories in #{block.id}`, { entries_timeline(ordered, now) }, true) :: any)
+		table.insert(children, ui.disclosure(`Memories in #{block.id}`, rows, true) :: any)
 	end
 
 	return ui.stack(children)
@@ -355,15 +325,6 @@ local function list_tree(wake: entries.Wake, notes: { MemoryEntry }, now: number
 		end
 	end
 	local total_count = wake.count
-	if total_count > 0 then
-		table.insert(
-			items,
-			ui.row({
-				ui.metric("Memories", total_count),
-				ui.metric("Wake lines", #wake_items),
-			})
-		)
-	end
 	if #wake_rows == 0 then
 		table.insert(
 			wake_rows,
@@ -379,7 +340,10 @@ local function list_tree(wake: entries.Wake, notes: { MemoryEntry }, now: number
 	end
 	local all_children: { any } = if #matched_notes == 0
 		then { ui.empty(if total_count == 0 then empty else "No memories match.") :: any }
-		else { entries_timeline(matched_notes, now) :: any }
+		else {}
+	for _, entry in matched_notes do
+		table.insert(all_children, entry_row(entry, now))
+	end
 
 	local tabs: { { [number]: any, badge: string } } = {
 		{ "Wake view", { ui.stack(wake_rows) }, badge = tostring(#wake_items) },

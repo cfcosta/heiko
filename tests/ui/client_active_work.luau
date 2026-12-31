@@ -99,9 +99,9 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(has_text(app, TRANSCRIPT_SECRET, nil), false, "transcript omitted from Active work")
 
 			-- Lane order: Needs you -> Working -> Idle, with workspace and issue context.
-			local pos_wait = text_index(app, "Needs you (1)", min_x)
-			local pos_work = text_index(app, "Working (2)", min_x)
-			local pos_idle = text_index(app, "Idle (2)", min_x)
+			local pos_wait = text_index(app, "Needs you 1", min_x)
+			local pos_work = text_index(app, "Working 2", min_x)
+			local pos_idle = text_index(app, "Idle 2", min_x)
 			assert(pos_wait ~= nil and pos_work ~= nil and pos_idle ~= nil, "expected all three lanes")
 			assert(pos_wait < pos_work, "Needs you must appear before Working")
 			assert(pos_work < pos_idle, "Working must appear before Idle")
@@ -113,8 +113,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				Run = make_run("alpha-work", "Shared run title", "personal", "#10", "Interrupted", false),
 			})
 			app:assert_layout_clean()
-			local moved_wait = text_index(app, "Needs you (2)", min_x)
-			local moved_work = text_index(app, "Working (1)", min_x)
+			local moved_wait = text_index(app, "Needs you 2", min_x)
+			local moved_work = text_index(app, "Working 1", min_x)
 			assert(moved_wait ~= nil and moved_work ~= nil and moved_wait < moved_work, "moved run entered Needs you")
 
 			-- Open beta-idle (despite identical titles across owners).

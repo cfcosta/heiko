@@ -79,7 +79,7 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 	app:assert_layout_clean()
 	t.equal(has_text(app, "Outputs", 244), true, "Outputs heading renders")
 	t.equal(has_text(app, "Foreign secret report", 244), false, "foreign owner outputs are excluded")
-	t.equal(has_text(app, "Saved to ~/Downloads/summary.md", 244), true, "safe display-only saved label renders")
+	t.equal(has_text(app, "Saved to ~/Downloads/summary.md on this computer (v1)", 244), true, "safe display-only saved label renders")
 	t.equal(has_text(app, BLOB_CANARY, nil), false, "blob ID never leaks to UI")
 	t.equal(has_text(app, HOST_PATH_CANARY, nil), false, "host filesystem path never leaks to UI")
 

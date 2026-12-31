@@ -97,8 +97,8 @@ local function own_only(w, owner)
 	local tabs = t.ui.find(page_tree, "tabs")[1]
 	local all_tab = tabs.tabs[2]
 	local listed = {}
-	for _, link in ipairs(t.ui.find(all_tab, "link")) do
-		listed["#" .. link.to.params.note] = string.gsub(link.label, "^#%d+ · ", "")
+	for _, note in ipairs(t.ui.find(all_tab, "note")) do
+		listed["#" .. note.to.params.note] = string.gsub(note.title, "^#%d+ · ", "")
 	end
 	t.equal(listed, expected(w, owner, false), "page isolation in " .. owner)
 end

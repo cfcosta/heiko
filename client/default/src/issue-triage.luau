@@ -103,17 +103,15 @@ local function render(triage: View, children: heiko.RootChildren): heiko.Piece
 	end
 
 	if #priority_items > 0 then
-		table.insert(sections, ui.style(ui.row(priority_items), { spacing = "small", align = "center" }))
+		table.insert(sections, kit.stack({ kit.caption("Priority"), kit.action_row(priority_items) }, "small"))
 	end
 	if #move_items > 0 then
-		table.insert(sections, ui.style(ui.row(move_items), { spacing = "small", align = "center" }))
-	end
-
-	if triage.reason_input ~= nil then
-		local reason_slot = children["native/issue-triage-reason"]
+		local move: { heiko.Piece } = { kit.caption("Move"), kit.action_row(move_items) }
+		local reason_slot = if triage.reason_input ~= nil then children["native/issue-triage-reason"] else nil
 		if reason_slot ~= nil then
-			table.insert(sections, reason_slot)
+			table.insert(move, reason_slot)
 		end
+		table.insert(sections, kit.stack(move, "small"))
 	end
 
 	if triage.feedback and kit.non_empty(triage.feedback.message) then
@@ -124,7 +122,7 @@ local function render(triage: View, children: heiko.RootChildren): heiko.Piece
 		table.insert(sections, proposal_card(proposal))
 	end
 
-	return kit.stack(sections, "small")
+	return kit.stack(sections, "large")
 end
 
 return table.freeze({ render = render, proposal_card = proposal_card })

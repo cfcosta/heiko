@@ -127,11 +127,12 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 && chrome == Chrome::Main
                 && *side == SplitSide::Left;
             let rail_structural = is_structural_pane(rail);
-            // The left side navigates. The right one holds a page of its
-            // own: a session beside its thing, or details.
-            let rail_chrome = match side {
-                SplitSide::Left => Chrome::Rail,
-                SplitSide::Right => Chrome::Main,
+            // Only the window's own left side navigates. Any other narrow
+            // side holds a page of its own: a list, a session or details.
+            let rail_chrome = if outer_desktop {
+                Chrome::Rail
+            } else {
+                Chrome::Main
             };
             let rail_el =
                 self.node(rail, rail_chrome, controls, input, shortcuts)?;
@@ -279,10 +280,14 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     .w_full()
                     .clip_rounded(0.0);
                 if row_chrome == Chrome::ListRow {
-                    item = item.px(sp(4.0)).py(sp(1.5)).border_sides(
-                        [0.0, 0.0, size::LINE, 0.0],
-                        to_rune_color(self.palette.hairline),
-                    );
+                    item = item
+                        .px(sp(4.0))
+                        .py(sp(1.0))
+                        .justify_center()
+                        .border_sides(
+                            [0.0, 0.0, size::LINE, 0.0],
+                            to_rune_color(self.palette.hairline),
+                        );
                 } else if row_chrome == Chrome::Rail {
                     item = item.justify_center();
                 }
@@ -439,6 +444,22 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 && matches!(node, Node::Mount { .. });
             if rail_nav_index == Some(index) || flexible(node) || fills {
                 item = item.grow(1.0).w(0.0).min_w(0.0);
+            }
+            // The words of a button without a frame line up with what is
+            // above and below the row, not with the button's padding.
+            if style.surface != Some(Surface::Segmented)
+                && matches!(
+                    chrome,
+                    Chrome::Main | Chrome::MainAligned | Chrome::Header
+                )
+                && is_plain_button(node)
+            {
+                if index == 0 {
+                    item = item.ml(-sp(2.0));
+                }
+                if split_between && index + 1 == children.len() {
+                    item = item.mr(-sp(2.0));
+                }
             }
             rendered.push(item);
             if split_between && index == 0 {
@@ -629,9 +650,8 @@ fn apply_layout_style(mut el: El, style: &Style, palette: &Palette) -> El {
 fn on_the_line(el: El, surface: Surface, palette: &Palette) -> El {
     let el = el.w_full().min_w(0.0).pl(size::FEED_INDENT).child(
         rune::el()
-            .absolute(size::FEED_LINE, 0.0)
+            .pin(Some(size::FEED_LINE), Some(0.0), None, Some(0.0))
             .w(size::LINE)
-            .h_full()
             .fill(to_rune_color(palette.border_strong)),
     );
     let (state, color) = match surface {
@@ -655,10 +675,25 @@ fn is_tab_strip(node: &Node) -> bool {
     matches!(node, Node::Styled { style, .. } if style.surface == Some(Surface::Tabs))
 }
 
-/// A button in a column is as wide as its words. Says whether it is one
-/// without a frame.
+/// A button that shows words alone: no frame, no fill and no width of its
+/// own beyond them.
+fn is_plain_button(node: &Node) -> bool {
+    matches!(node, Node::Styled { style, content }
+        if matches!(content.as_ref(), Node::Button { .. })
+            && style.variant == Some(ButtonVariant::Ghost)
+            && style.grow != Some(true)
+            && style.selected != Some(true)
+            && style.tone != Some(GraphTone::Info))
+}
+
+/// A button or a badge in a column is as wide as its words. Says whether
+/// it is a button without a frame.
 fn own_width(node: &Node, chrome: Chrome, compact: bool) -> Option<bool> {
+    if is_badge(node) {
+        return Some(false);
+    }
     let default = Style::default();
+    let outer = node;
     let (style, node) = match node {
         Node::Styled { style, content } => (style, content.as_ref()),
         node => (&default, node),
@@ -671,10 +706,18 @@ fn own_width(node: &Node, chrome: Chrome, compact: bool) -> Option<bool> {
     }
     match style.variant {
         Some(ButtonVariant::Ghost) if style.selected != Some(true) => {
-            Some(style.tone != Some(GraphTone::Info))
+            Some(is_plain_button(outer))
         }
         _ if compact => None,
         _ => Some(false),
+    }
+}
+
+fn is_badge(node: &Node) -> bool {
+    match node {
+        Node::Styled { content, .. } => is_badge(content),
+        Node::Badge { .. } => true,
+        _ => false,
     }
 }
 

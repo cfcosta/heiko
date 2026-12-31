@@ -32,6 +32,104 @@ use super::{
 };
 
 impl<'a> PieceLowerer<'a> {
+    /// A step, a note, a rule, a server or a change: one line with its name
+    /// at the left and what qualifies it at the right, then what it says.
+    /// A name that leads somewhere is the way there.
+    fn lower_step(&mut self, step: StepWire, next: usize) -> PlanNode {
+        let some = |text: Option<String>| text.filter(|s| !s.is_empty());
+        let caption =
+            |text| styled_text(text, Some(TextHierarchy::Caption), None);
+        let act = if let Some(link) = self.qualify_link(step.to) {
+            Some(("link", Act::Navigate(link)))
+        } else {
+            step.action.map(|action| {
+                let action = self.qualify_action(&action);
+                let args = step.args;
+                ("act", Act::Plugin { action, args })
+            })
+        };
+        let mut line = Vec::new();
+        if let Some(tool) = some(step.tool) {
+            line.push(styled_text(tool, Some(TextHierarchy::Tool), None));
+        }
+        let mut names = [step.title, step.label, step.name]
+            .into_iter()
+            .filter_map(some);
+        let name = names.next();
+        match act {
+            Some((kind, act)) => {
+                let key = self.alloc_key(kind);
+                let binding = self.bind(act);
+                line.push(PlanNode::Styled {
+                    style: Style {
+                        variant: Some(ButtonVariant::Ghost),
+                        grow: Some(true),
+                        ..Default::default()
+                    },
+                    content: Box::new(PlanNode::Button {
+                        key,
+                        label: name.unwrap_or_else(|| "Open".to_owned()),
+                        binding,
+                    }),
+                });
+            }
+            None => line.extend(name.map(text_node)),
+        }
+        line.extend(names.map(text_node));
+        line.extend(
+            [step.verb, step.subject]
+                .into_iter()
+                .filter_map(some)
+                .map(text_node),
+        );
+        line.extend(some(step.pill).map(|text| PlanNode::Badge {
+            key: None,
+            text,
+            hot: false,
+        }));
+        line.extend(
+            [step.receipt, step.links, step.age]
+                .into_iter()
+                .filter_map(some)
+                .map(caption),
+        );
+        let mut children = Vec::new();
+        if !line.is_empty() {
+            children.push(PlanNode::Styled {
+                style: Style {
+                    align: Some(Alignment::Center),
+                    spacing: Some(Spacing::Normal),
+                    ..Default::default()
+                },
+                content: Box::new(PlanNode::Row {
+                    key: None,
+                    children: line,
+                }),
+            });
+        }
+        children.extend(
+            [step.text, step.detail, step.sub, step.summary]
+                .into_iter()
+                .filter_map(some)
+                .map(caption),
+        );
+        children.extend(self.lower_list(&step.children, next));
+        if let Some(body) = step.body {
+            children.push(self.lower(&body, next));
+        }
+        PlanNode::Styled {
+            style: Style {
+                surface: Some(Surface::TableRow),
+                spacing: Some(Spacing::None),
+                ..Default::default()
+            },
+            content: Box::new(PlanNode::Stack {
+                key: None,
+                children,
+            }),
+        }
+    }
+
     pub(super) fn lower_component(
         &mut self,
         piece: PieceWire,
@@ -114,87 +212,7 @@ impl<'a> PieceLowerer<'a> {
                     content: Box::new(text_node(text)),
                 }
             }
-            PieceWire::Step(step) => {
-                let StepWire {
-                    tool,
-                    title,
-                    label,
-                    name,
-                    verb,
-                    subject,
-                    text,
-                    receipt,
-                    detail,
-                    sub,
-                    summary,
-                    to,
-                    action,
-                    args,
-                    children: raw_children,
-                    body,
-                } = *step;
-                let mut children = Vec::new();
-                for field in [
-                    &tool, &title, &label, &name, &verb, &subject, &text,
-                    &receipt, &detail, &sub, &summary,
-                ] {
-                    if let Some(s) = field
-                        && !s.is_empty()
-                    {
-                        children.push(text_node(s.clone()));
-                    }
-                }
-                if let Some(link) = self.qualify_link(to) {
-                    let key = self.alloc_key("link");
-                    let binding = self.bind(Act::Navigate(link));
-                    let label = title
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("Open")
-                        .to_owned();
-                    children.push(PlanNode::Styled {
-                        style: Style {
-                            variant: Some(ButtonVariant::Ghost),
-                            ..Default::default()
-                        },
-                        content: Box::new(PlanNode::Button {
-                            key,
-                            label,
-                            binding,
-                        }),
-                    });
-                } else if let Some(action) = action {
-                    let key = self.alloc_key("act");
-                    let binding = self.bind(Act::Plugin {
-                        action: self.qualify_action(&action),
-                        args,
-                    });
-                    let label = title
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("Open")
-                        .to_owned();
-                    children.push(PlanNode::Styled {
-                        style: Style {
-                            variant: Some(ButtonVariant::Ghost),
-                            ..Default::default()
-                        },
-                        content: Box::new(PlanNode::Button {
-                            key,
-                            label,
-                            binding,
-                        }),
-                    });
-                }
-                children.extend(self.lower_list(&raw_children, next));
-                if let Some(body) = body {
-                    children.push(self.lower(&body, next));
-                }
-                PlanNode::Stack {
-                    key: None,
-                    children,
-                }
-            }
+            PieceWire::Step(step) => self.lower_step(*step, next),
             PieceWire::Tabs {
                 before,
                 id,
@@ -448,7 +466,7 @@ impl<'a> PieceLowerer<'a> {
                 }
                 children.push(styled_text(
                     value,
-                    Some(TextHierarchy::Title),
+                    Some(TextHierarchy::Figure),
                     None,
                 ));
                 if let Some(delta) = delta.filter(|s| !s.is_empty()) {
