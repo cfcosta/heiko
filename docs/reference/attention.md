@@ -1,42 +1,50 @@
 # What needs your attention
 
-Open **Inbox → Waiting** in your personal workspace to see your unread
-sessions, plugin requests and notices from the whole team. Select an agent
-to see that agent’s sessions, requests and notices. A notice in both
-Inboxes is the same request. Answer it once from either place.
+Heiko has no single inbox. Notices from agents wait in **Needs you**, at
+the top of the agent’s pages. Sessions wait in **Active work**, and
+proposed issue moves wait on the **Issues** board.
+
+## Where things wait
+
+- **Agent notices.** A note, reminder, question or repository request
+  appears under [**Needs you**](../../client/default/src/agents-notices.luau)
+  at the top of the agent’s Home, Issues and plugin pages. In one of the
+  agent’s sessions it is in the details instead. **Manage team** lists
+  the notices of the whole team. It is the same notice in each place, so
+  answer it once.
+- **Sessions.** [**Active work**](../../client/default/src/active-work.luau)
+  lists the open sessions of every workspace. The ones that failed, were
+  interrupted or have unread replies come first, under **Needs you**. Open
+  a session to mark its replies read on that device.
+- **Proposed issue moves.** An agent can propose moving an issue to
+  another column. The proposal waits above the
+  [Issues board](../../client/default/src/issues-board.luau) and on the
+  issue’s own page. Nothing moves until you confirm it.
+- **`.envrc` files.** A repository that asks to load its `.envrc` waits
+  [at the top of every page](../../client/default/src/layout.luau) until
+  you [review it](environment.md).
 
 ## What the badges count
 
-The desktop Inbox and the phone’s Inbox tab use the same
-[Waiting count](../../crates/heiko-ui-rune/src/state.rs). Three kinds of items contribute.
+- **An agent in the sidebar** shows how many
+  [notices it has left](../../crates/heiko-ui-rune/src/shell/luau_root/ui_state/nav.rs).
+- **Active work in the sidebar** counts the sessions that need you, in all
+  workspaces. If none do, it counts the sessions that are working.
+- **The phone’s Active tab** counts the
+  [open sessions with unread replies](../../crates/heiko-ui-rune/src/state.rs)
+  in the selected workspace, plus that workspace’s agent notices.
+  A session counts once, even with several unread replies. Running or
+  failing alone adds nothing.
+- **Manage team** says how many things
+  [need you](../../crates/heiko-ui-plugin/src/agents/overview.rs): all agent
+  notices, plus one for each agent that reached its daily allowance or has
+  a broken program. It excludes unread sessions and issue proposals.
 
-- **Unread sessions.** Each open session in the selected workspace counts
-  once, even with several unread replies. Running or failing alone adds
-  nothing. Open the run to mark its replies read on that device.
-- **Plugin items.** These include proposed issue moves for the selected
-  workspace. A proposal and an unread reply from the same run count
-  separately.
-- **Agent notices.** Each note, reminder, question or repository request
-  counts once within the [scope of the Inbox](../../crates/heiko-ui-plugin/src/agents/management.rs).
-
-The [Manage team badge](../../crates/heiko-ui-plugin/src/agents/overview.rs)
-counts all agent notices plus one for each agent that reached its daily
-allowance or has a broken program. It excludes unread sessions and issue
-proposals.
-
-On a wide screen, the [Inbox](../../client/default/src/inbox-list.luau)
-can show a preview beside the list. On a small screen, use **Back** to
-return from a preview. **Done** shows sessions that have stopped or ended
-and are no longer waiting, plus plugin answers recorded in this client
-once the corresponding items leave Waiting. Dismissing a reminder removes
-it from Waiting.
-
-## Answering a request
+## Answering a notice
 
 Dismiss a note or reminder, choose an offered answer, or type a reply to
-a question. When the agent’s checkout run stops, its **Ready for review**
-proposal can offer **Review**. This opens the review screen and leaves
-the proposal in place.
+a question. The notice goes away once the agent has your answer. If the
+answer cannot be delivered, the notice stays and says why.
 
 For a repository request, check the agent and GitHub repository on the
 [request card](../../client/default/src/agents-notices.luau). Choose
@@ -62,8 +70,8 @@ and later returns can alert again.
 - **[Desktop](../../crates/heiko-ui/src/notify.rs).** While the window is
   unfocused, Heiko sends alerts through the configured notification
   plugin. It also reports a live session ending in error if the session
-  is still open. Click to open the agent or session. Leaving the window
-  does not replay alerts seen while focused. The bundled
+  is still open. Click to open the agent’s notices or the session. Leaving
+  the window does not replay alerts seen while focused. The bundled
   [notification plugin](../../plugins/heiko-notify/src/plugin.luau)
   can be switched off.
 - **[Paired Android phone](../../crates/heiko-phone/src/notices.rs).**
