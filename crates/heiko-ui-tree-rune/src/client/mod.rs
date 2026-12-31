@@ -8,6 +8,8 @@ mod marks;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_compact;
+#[cfg(test)]
 mod tests_layout;
 
 use std::{
@@ -20,7 +22,17 @@ use std::{
 
 use heiko_ui_client::{
     binding::{ControlKey, Handle, LocalControl, MountId, Owner, Registry},
-    plan::{BindingRef, MountToken, Node, NodeKey, Plan, Style, VirtualList},
+    plan::{
+        BindingRef,
+        MountToken,
+        Node,
+        NodeKey,
+        Plan,
+        Spacing,
+        Style,
+        Surface,
+        VirtualList,
+    },
 };
 use heiko_ui_data::{
     identity,
@@ -163,22 +175,45 @@ impl<S: 'static, T: Clone + Eq + 'static> PluginView<'_, S, T> {
     }
 }
 
+/// A phone has no room for columns: their cells stand under each other,
+/// without the line that names the columns. A row of anything else stays
+/// one, and wraps where it is too long.
 fn collapse_rows_for_compact(node: &mut Node) {
     match node {
-        Node::Styled { content, .. } | Node::Press { content, .. } => {
+        Node::Styled { style, content } => {
+            if is_columns(content) {
+                style.align = None;
+                style.justify = None;
+                style.spacing = Some(Spacing::Small);
+                style.surface.get_or_insert(Surface::TableRow);
+            }
             collapse_rows_for_compact(content);
         }
-        Node::Row { key, children } => {
+        Node::Press { content, .. } => collapse_rows_for_compact(content),
+        Node::Row { .. } if is_columns(node) => {
+            let Node::Row { key, children } = node else {
+                return;
+            };
             for child in children.iter_mut() {
+                if let Node::Styled { style, .. } = child {
+                    style.grow = None;
+                    style.max_width = None;
+                }
                 collapse_rows_for_compact(child);
             }
             let key = key.take();
             let children = std::mem::take(children);
             *node = Node::Stack { key, children };
         }
-        Node::Stack { children, .. }
+        Node::Row { children, .. }
+        | Node::Stack { children, .. }
         | Node::Disclosure { children, .. }
         | Node::Drawer { children, .. } => {
+            children.retain(|child| {
+                !matches!(child, Node::Styled { style, content }
+                    if style.surface == Some(Surface::TableHead)
+                        && is_columns(content))
+            });
             for child in children.iter_mut() {
                 collapse_rows_for_compact(child);
             }
@@ -201,6 +236,25 @@ fn collapse_rows_for_compact(node: &mut Node) {
         }
         _ => {}
     }
+}
+
+/// Empty text that takes the free space of a row.
+pub(super) fn is_spacer(node: &Node) -> bool {
+    matches!(node, Node::Styled { style, content }
+        if style.grow == Some(true)
+            && style.meter.is_none()
+            && matches!(content.as_ref(), Node::Text { text, .. }
+                if text.is_empty()))
+}
+
+fn is_columns(node: &Node) -> bool {
+    let grows = |child: &&Node| {
+        !is_spacer(child)
+            && matches!(child, Node::Styled { style, .. }
+                if style.grow == Some(true))
+    };
+    matches!(node, Node::Row { children, .. }
+        if children.iter().filter(grows).count() > 1)
 }
 
 pub struct Frame {

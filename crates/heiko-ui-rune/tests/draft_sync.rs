@@ -961,6 +961,7 @@ impl LiveDraftSyncModel {
 
         let mut desktop = new_workspace_state(1440.0, 71);
         let mut phone = new_workspace_state(390.0, 72);
+        phone.use_remote_shell();
         for peer in [&mut desktop, &mut phone] {
             peer.apply_host_update(
                 &HostUpdate::Catalog(Box::new(catalog.clone())),

@@ -15,8 +15,10 @@ use crate::route::Route;
 
 /// Where the open tabs are kept in the interface's saved state.
 pub const TABS: &str = "heiko-tabs";
-/// The computer's own tabs. A phone keeps none.
+/// The computer's own tabs.
 pub const DESKTOP: &str = "desktop";
+/// The tabs of a paired phone. It never writes the computer's.
+pub const PHONE: &str = "phone";
 /// Opening one more closes the first one that is not on show.
 pub const MAX_TABS: usize = 32;
 

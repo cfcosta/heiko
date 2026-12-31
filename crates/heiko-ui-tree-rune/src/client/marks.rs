@@ -54,7 +54,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             (TextHierarchy::Mono, _) => {
                 let quiet = to_rune_color(palette.text_soft);
                 let color = tint(quiet).unwrap_or(quiet);
-                if style.grow == Some(true) {
+                if style.grow == Some(true) || self.compact {
                     text_truncated(label.to_owned(), Type::CODE, color)
                 } else {
                     text_styled(label.to_owned(), Type::CODE, color)
@@ -72,7 +72,12 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             }
             (TextHierarchy::Figure, _) => text_styled(
                 label.to_owned(),
-                Type::FIGURE,
+                // Two numbers stand beside each other on a phone.
+                if self.compact {
+                    Type::FIGURE.sized(18.0)
+                } else {
+                    Type::FIGURE
+                },
                 tint(to_rune_color(palette.bright))
                     .unwrap_or_else(|| to_rune_color(palette.bright)),
             )
@@ -107,6 +112,14 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             )
             .role("heading")
             .level(2),
+            (TextHierarchy::Caption, Chrome::Header) if self.compact => {
+                let quiet = to_rune_color(palette.muted);
+                text_wrapped(
+                    label.to_owned(),
+                    self.sized(Type::SMALL),
+                    tint(quiet).unwrap_or(quiet),
+                )
+            }
             (TextHierarchy::Caption, Chrome::Header) => {
                 let quiet = to_rune_color(palette.muted);
                 text_styled(
@@ -361,7 +374,19 @@ pub(super) fn named_mark(name: &str, side: f32, t: &Theme) -> Option<El> {
         "goal" => State::Goal,
         _ => return None,
     };
-    Some(match state {
+    // The look alone says nothing to a screen reader.
+    let word = match state {
+        State::Working => "Working",
+        State::Met => "Done",
+        State::Idle => "Stopped",
+        State::Review => "In review",
+        State::Asks => "Waiting for you",
+        State::Failing | State::Limit => "Failed",
+        State::Held | State::Cap => "Paused",
+        State::Flagged => "Flagged",
+        State::Goal => "Goal",
+    };
+    let mark = match state {
         State::Working => row()
             .center()
             .size(MARK_BADGE_SIZE, MARK_BADGE_SIZE)
@@ -382,7 +407,8 @@ pub(super) fn named_mark(name: &str, side: f32, t: &Theme) -> Option<El> {
         }
         State::Flagged => filled_status_mark(t.text_soft, &MARK_FLAGGED, t),
         State::Goal => filled_status_mark(t.dim, &MARK_GOAL, t),
-    })
+    };
+    Some(mark.role("mark").label(word))
 }
 
 pub(super) fn draw_badge_with_ink(

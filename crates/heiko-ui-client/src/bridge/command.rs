@@ -320,7 +320,6 @@ pub enum RunCommand {
     NewRunOpenRecentRun {
         run: String,
     },
-    RunHeaderOpenReview,
     RunHeaderCancel {
         run: String,
     },

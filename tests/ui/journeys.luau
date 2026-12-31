@@ -348,7 +348,7 @@ t.screen("phone chat journey creates, switches, steers, and cancels runs", funct
 	app:assert_text("Mobile steer: Check notch padding")
 	app:assert_layout_clean()
 
-	ui.click_button(app, "Cancel")
+	ui.click_button(app, "Stop")
 	local cancelled = assert(ui.first_event(host:step(), "Cancel"), "missing cancel event")
 	t.equal(cancelled.run, "mrun-1")
 	app:assert_layout_clean()

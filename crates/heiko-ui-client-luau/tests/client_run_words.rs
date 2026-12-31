@@ -38,18 +38,17 @@ fn run_luau_test(script: &str) {
 }
 
 #[test]
-fn every_session_mark_has_a_label_and_tone() {
+fn every_session_mark_has_a_label() {
     run_luau_test(
         r#"
         local expected = {
-            { "working", "Working", "info" },
-            { "failed", "Failed", "bad" },
-            { "stopped", "Stopped", "neutral" },
-            { "done", "Done", "good" },
+            { "working", "Working" },
+            { "failed", "Failed" },
+            { "stopped", "Stopped" },
+            { "done", "Done" },
         }
         for _, row in expected do
             assert(kit.run_label(row[1]) == row[2])
-            assert(kit.run_tone(row[1]) == row[3])
         end
         "#,
     );

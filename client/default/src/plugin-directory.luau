@@ -54,15 +54,9 @@ local function compact_card(id: string, entry: Package): heiko.Piece
 			}
 		)
 		else kit.caption(status)
-	local pieces: {heiko.Piece} = {kit.between({open, toggle}, "small", "center")}
-	local description = entry.description
-	if type(entry.status) == "string" and #entry.status > 0 then
-		description = if #description > 0 then description .. " · " .. entry.status else entry.status
-	end
-	if #description > 0 then
-		table.insert(pieces, kit.caption(description))
-	end
-	return kit.stack(pieces, "none")
+	local line = kit.between({ open, toggle }, "small", "center")
+	local note = kit.non_empty(entry.status)
+	return if note then kit.stack({ line, kit.caption(note) }, "none") else line
 end
 
 local function rail_package(id: string, entry: Package): heiko.Piece

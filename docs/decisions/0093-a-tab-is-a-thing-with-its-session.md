@@ -85,8 +85,10 @@ interface's saved state and survive a restart. They hold ids and never
 contents. The tab on show is the one of the open screen, so it is not
 kept twice. A tab whose app or run is gone does not show. It stays saved,
 because the catalog arrives after the tabs do, and a removed app can come
-back. Closing a tab does not end or hide its session. A phone has no tabs
-and never writes the computer's.
+back. Closing a tab does not end or hide its session.
+
+A paired phone keeps its own tabs in the same state and never writes the
+computer's. Its menu lists them first.
 
 ## Alternatives considered
 

@@ -86,10 +86,10 @@ local function pair_step(app, name)
 	end
 end
 
-local function exercise(app, name, family, phone)
+local function exercise(app, name, family)
 	local route = app:route()
-	-- A computer shows a change in the tab of its session.
-	if family == "PullRequest" and not phone then family = "Run" end
+	-- A change shows in the tab of its session.
+	if family == "PullRequest" then family = "Run" end
 	t.equal(string.match(route, "^%a+"), family, name)
 	app:take_events()
 	if family == "Setup" then
@@ -144,7 +144,7 @@ for family, names in pairs(families) do
 				app:reset()
 				app[mode](app)
 				app:open(name)
-				exercise(app, name, family, mode == "phone")
+				exercise(app, name, family)
 				app:assert_layout_clean()
 			end
 		end)

@@ -6,7 +6,6 @@ use heiko_ui_client::bridge::state::review::{
     ChangeCard,
     ForgeChecks,
     ReviewAction,
-    ReviewChromeBadge,
     ReviewStatusState,
 };
 use heiko_ui_state::{
@@ -84,40 +83,6 @@ fn review_label(review: Review) -> &'static str {
         Review::Approved => "Review: approved",
         Review::ChangesRequested => "Review: changes requested",
     }
-}
-
-pub(crate) fn can_start_review(run: &RunView) -> bool {
-    run.checkout.is_some() && !run.status.is_live() && run.ending.is_none()
-}
-
-pub(in crate::shell::luau_root) fn offers_review(
-    run: &RunView,
-    review: Option<&ChangeReview>,
-) -> bool {
-    review.is_some() || can_start_review(run)
-}
-
-pub(in crate::shell::luau_root) fn review_chrome(
-    run: &RunView,
-    review: Option<&ChangeReview>,
-    request: Option<&ShipRequest>,
-) -> Option<ReviewChromeBadge> {
-    offers_review(run, review).then(|| {
-        let stage = stage(run, review, request);
-        let unpushed = match review {
-            Some(ChangeReview::Draft(p) | ChangeReview::Publishing(p)) => {
-                p.commits.len().try_into().unwrap_or(u32::MAX)
-            }
-            Some(ChangeReview::Pull(p)) => u32::from(
-                run.revision.as_deref().is_some_and(|rev| rev != p.revision),
-            ),
-            _ => 0,
-        };
-        ReviewChromeBadge {
-            stage: stage.meta().0,
-            unpushed,
-        }
-    })
 }
 
 fn stage(

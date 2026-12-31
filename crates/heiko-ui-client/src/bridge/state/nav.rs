@@ -123,6 +123,8 @@ pub struct TabSizes {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TabState {
     pub id: String,
+    /// The row of the sidebar that leads to the same thing.
+    pub row: String,
     pub title: String,
     pub selected: bool,
     pub kind: SidebarRowKind,

@@ -114,12 +114,6 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState<'_>> {
             .owner(run.owner)
             .map(|o| o.name.clone())
             .unwrap_or_default();
-        let pr = workspace.synced.reviews.get(&run.id);
-        let review = crate::shell::luau_root::ui_state::review::review_chrome(
-            run,
-            pr,
-            state.ship_requests.get(&run.id),
-        );
         let alert = state
             .run_alert
             .as_ref()
@@ -162,7 +156,6 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState<'_>> {
             title: capped(&run.title, MAX_TITLE_BYTES),
             control: state.run_controls(run),
             pending,
-            review,
             alert,
         })))
     })

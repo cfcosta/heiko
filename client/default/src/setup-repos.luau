@@ -35,7 +35,7 @@ local function render(repos: View, viewport: heiko.VirtualViewport?, compact: bo
 		key = KEY,
 		count = repos.count,
 		revision = repos.revision,
-		row_height = if compact then 56 else 40,
+		row_height = if compact then 72 else 40,
 		start = repos.start,
 		rows = repos.rows,
 		id = kit.row_id,

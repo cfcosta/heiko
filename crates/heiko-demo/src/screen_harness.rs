@@ -515,21 +515,22 @@ impl RuneSession {
     }
 
     fn find_element(&self, selector: &str) -> Result<ProbedBox, String> {
-        let elements = self.probed_boxes();
         let (from_end, query) = match selector.strip_prefix("last:") {
             Some(rest) => (true, rest),
             None => (false, selector),
         };
-        let pick = |pred: &dyn Fn(&ProbedBox) -> bool| -> Option<ProbedBox> {
-            if from_end {
-                elements.iter().rfind(|el| pred(el)).cloned()
-            } else {
-                elements.iter().find(|el| pred(el)).cloned()
-            }
-        };
-        if let Some(found) = pick(&|el| el.id == query) {
-            return Ok(found);
+        let mut elements = self.probed_boxes();
+        if from_end {
+            elements.reverse();
         }
+        if let Some(found) = elements.iter().find(|el| el.id == query) {
+            return Ok(found.clone());
+        }
+        // The word of a status mark is not what a person points at.
+        elements.retain(|el| el.kind != "mark");
+        let pick = |pred: &dyn Fn(&ProbedBox) -> bool| {
+            elements.iter().find(|el| pred(el)).cloned()
+        };
         if let Some(found) = pick(&|el| el.text == query) {
             return Ok(found);
         }

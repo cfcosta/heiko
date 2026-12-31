@@ -40,22 +40,6 @@ pub(super) fn apply(
             }
         }
 
-        RunAction::RunHeaderOpenReview => {
-            let review_run = state.with_workspace(|ws| {
-                let Route::Run(_) = ws.route() else {
-                    return None;
-                };
-                let run = ws.selected_client_run()?;
-                let pr = ws.synced.reviews.get(&run.id);
-                crate::shell::luau_root::ui_state::review::offers_review(
-                    run, pr,
-                )
-                .then(|| run.id.clone())
-            });
-            if let Some(run_id) = review_run {
-                state.navigate_workspace(Route::PullRequest(run_id));
-            }
-        }
         RunAction::RunHeaderCancel { run } => {
             if let Some(id) = active_run_id(state)
                 && id.0.as_ref() == run

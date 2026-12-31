@@ -199,7 +199,7 @@ fn full_chat_shows_and_sends_the_agents_current_model() {
     )
     .unwrap();
     runner.settle();
-    assert!(has_text(&runner, "with gpt-6-sol · high"));
+    assert!(has_text(&runner, "gpt-6-sol · high"));
     runner.click("composer-input").unwrap();
     runner.ime(Ime::Commit("Add a page".into()));
     runner.click("composer-submit").unwrap();

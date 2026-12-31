@@ -173,7 +173,7 @@ fn client_virtual_rows_bounds_reads_and_keeps_the_scrolled_semantic_anchor() {
         runner.scroll_to_y(SCROLLER, (size * 48) as f32);
         bounded(&runner);
         assert!(named(&runner, size - 1).unwrap().visible[3] > 0.0);
-        runner.scroll_to_y(SCROLLER, ((size - 20) * 48 + 13) as f32);
+        runner.scroll_to_y(SCROLLER, ((size - 20) * 48 + 20) as f32);
         bounded(&runner);
 
         let focus_id = size - 18;

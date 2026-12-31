@@ -67,7 +67,7 @@ t.screen("client_run_header keeps the session title while review state changes",
 	app:assert_layout_clean()
 
 	app:phone()
-	ui.assert_button_hittable(app, "Changes")
+	ui.assert_button_absent(app, "Changes only")
 	app:assert_layout_clean()
 	app:desktop()
 
@@ -97,13 +97,15 @@ t.screen("client_run_header keeps the session title while review state changes",
 	t.equal(has_text(app, "Draft", 244), true, "new review stage is shown")
 	app:assert_layout_clean()
 
-	-- A phone opens the change on a screen of its own, with no stray events.
+	-- A phone shows one half at a time, with no stray events.
 	app:phone()
 	app:take_events()
-	click_button(app, "Changes")
-	app:assert_route('PullRequest(RunId("run-a"))')
+	click_button(app, "Session only")
+	t.equal(has_text(app, "Review of the alpha change"), false)
+	click_button(app, "Changes only")
+	app:assert_route('Run(RunId("run-a"))')
 	app:assert_text("Review of the alpha change")
-	t.equal(#app:take_events(), 0, "opening the change emits no stray workspace events")
+	t.equal(#ui.asked(app), 0, "opening the change emits no stray workspace events")
 end)
 
 t.screen("client_run_header clears review on replacement or unavailability, supports Back, alerts, and opt-in boundary", function(app)

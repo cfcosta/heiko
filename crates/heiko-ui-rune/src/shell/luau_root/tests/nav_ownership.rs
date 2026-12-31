@@ -534,7 +534,9 @@ fn conversations_rows_show_timestamp_model_and_status() {
 
     assert!(has_text(&runner, "Draft release notes"));
     assert!(has_text(&runner, "2026-03-14 09:42"));
-    assert!(has_text(&runner, "gpt-5.4"));
-    assert!(has_text(&runner, "Personal"));
-    assert!(has_text(&runner, "Done"));
+    assert!(has_text(&runner, "Personal · gpt-5.4"));
+    let marks = |el: &rune::ElementInfo| {
+        el.role == "mark" && el.label.as_deref() == Some("Done")
+    };
+    assert!(runner.elements().iter().any(marks));
 }

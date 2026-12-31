@@ -8,7 +8,7 @@ local mcp_contributions = require("./mcp-contributions")
 
 export type Chrome = { kind: "unavailable" } | {
 	kind: "ready", run: string, owner: string, title: string, control: heiko.RunControls,
-	review: { stage: string, unpushed: number }?, alert: { title: string, message: string }?,
+	alert: { title: string, message: string }?,
 }
 
 local function render(

@@ -272,19 +272,12 @@ local function empty_state(message: string): heiko.Piece
 	return caption(message)
 end
 
-local RUN_WORDS: { [RunWord]: { label: string, tone: Tone } } = {
-	working = { label = "Working", tone = "info" },
-	done = { label = "Done", tone = "good" },
-	failed = { label = "Failed", tone = "bad" },
-	stopped = { label = "Stopped", tone = "neutral" },
+local RUN_WORDS: { [RunWord]: string } = {
+	working = "Working", done = "Done", failed = "Failed", stopped = "Stopped",
 }
 
 local function run_label(word: RunWord): string
-	return RUN_WORDS[word].label
-end
-
-local function run_tone(word: RunWord): Tone
-	return RUN_WORDS[word].tone
+	return RUN_WORDS[word]
 end
 
 local STATUS_TONES: { [string]: Tone } = {
@@ -372,16 +365,6 @@ local function card(items: { heiko.Piece }, opts: (Spacing | CardOptions)?): hei
 		style.reveal = card_opts.reveal
 	end
 	return ui.style(ui.stack(items), style)
-end
-
--- The letter on an agent's face.
-local function initial(name: string): string
-	if #name == 0 then
-		return "P"
-	end
-	local first = utf8.offset(name, 2)
-	local letter = if first then string.sub(name, 1, first - 1) else name
-	return string.upper(letter)
 end
 
 -- What a tool did, on one line. A press on the line opens the rest.
@@ -473,7 +456,7 @@ local function page_header(opts: PageHeaderOptions): heiko.Piece
 		local actions_piece = if #opts.actions == 1
 			then opts.actions[1]
 			else action_row(opts.actions)
-		if opts.compact then
+		if opts.compact and #opts.actions > 1 then
 			top = stack({ title_group, actions_piece }, "small")
 		else
 			top = between({ title_group, actions_piece }, "normal", "center")
@@ -979,7 +962,6 @@ end
 return table.freeze({
 	INSPECTOR_DRAWER = "inspector-drawer",
 	enabled = enabled,
-	initial = initial,
 	style = style,
 	map = map,
 	grow = grow,
@@ -1000,7 +982,6 @@ return table.freeze({
 	error_banner = error_banner,
 	empty_state = empty_state,
 	run_label = run_label,
-	run_tone = run_tone,
 	status_tone = status_tone,
 	row = row,
 	with_trailing = with_trailing,

@@ -37,7 +37,7 @@ use crate::{
     phones::PhoneUp,
     route::{Route, Tab},
     setup::{Setup, SetupPage, SetupStep, SetupUpdate},
-    tabs::{DESKTOP, TABS, TabSize, Tabs, Thing},
+    tabs::{DESKTOP, PHONE, TABS, TabSize, Tabs, Thing},
     update::HostUpdate,
     view::RunView,
 };
@@ -269,6 +269,8 @@ pub struct HeadlessWorkspace {
     hlc: HlcClock,
     route: Route,
     back_stack: Vec<NavigationEntry>,
+    /// Which device's tabs these are: [`DESKTOP`] or [`PHONE`].
+    tabs_of: &'static str,
     /// What onboarding knows: the forge's repositories and the clones.
     pub setup: Setup,
     /// True when the active setup flow was opened for repository import
@@ -318,6 +320,7 @@ impl HeadlessWorkspace {
             hlc: HlcClock::new(replica),
             route,
             back_stack: Vec::new(),
+            tabs_of: DESKTOP,
             setup: Setup::default(),
             setup_import: false,
             pairing: Pairing::default(),
@@ -1000,9 +1003,15 @@ impl HeadlessWorkspace {
 
     // Tabs (ADR 0093).
 
+    /// A paired phone works on the computer's state and has tabs of its
+    /// own in it.
+    pub fn use_phone_tabs(&mut self) {
+        self.tabs_of = PHONE;
+    }
+
     /// The open tabs, kept with the interface's saved state.
     pub fn tabs(&self) -> Tabs {
-        Tabs::read(self.synced.ui_state.get(TABS, DESKTOP))
+        Tabs::read(self.synced.ui_state.get(TABS, self.tabs_of))
     }
 
     /// Gives the open screen its tab, beside the one the person came from.
@@ -1112,7 +1121,7 @@ impl HeadlessWorkspace {
 
     fn save_tabs(&mut self, tabs: &Tabs, now: u64) -> WorkspaceEvent {
         let value = serde_json::json!(tabs);
-        self.set_plugin_ui(TABS, DESKTOP, Some(value), now)
+        self.set_plugin_ui(TABS, self.tabs_of, Some(value), now)
     }
 
     /// What arriving on the route changes: the screen's owner is
@@ -2282,6 +2291,22 @@ mod tab_tests {
         next.apply(&HostUpdate::ClassADelta(Box::new(saved)), 6);
         assert_eq!(next.tabs(), ws.tabs());
         assert_eq!(next.tabs().size(&crm), Some(TabSize::Session));
+    }
+
+    #[test]
+    fn a_paired_phone_has_tabs_of_its_own() {
+        let mut computer = workspace();
+        go(&mut computer, app("crm"), 2);
+        let mut phone = workspace();
+        phone.use_phone_tabs();
+        let shared = computer.synced.crdt.clone();
+        phone.apply(&HostUpdate::ClassADelta(Box::new(shared)), 3);
+        assert_eq!(open(&phone), []);
+        go(&mut phone, Route::run_id("a"), 4);
+        assert_eq!(open(&phone), [Route::run_id("a")]);
+        let shared = phone.synced.crdt.clone();
+        computer.apply(&HostUpdate::ClassADelta(Box::new(shared)), 5);
+        assert_eq!(open(&computer), [app("crm")]);
     }
 
     #[test]

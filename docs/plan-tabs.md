@@ -76,6 +76,9 @@ change. No step keeps a shim for what it replaces.
   between panels, one accent for each app, a face for each agent.
 - The built-in screens in the sidebar on every workspace.
 
-## 8. The phone
+## 8. The phone (built 2026-12-31)
 
-- One half at a time, with a switch. Tabs in the drawer.
+- One half at a time, with a switch under the title. A step or a record
+  that leads to the other half shows it.
+- The menu lists the phone's own tabs first, each with its way to close.
+- Columns stand under each other, and a row that is too long wraps.

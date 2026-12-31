@@ -49,7 +49,7 @@ t.screen("client_search keeps a result by identity when paging, resizing and edi
 	app:assert_hittable(visible_button(app, "Palette match 27"))
 	app:key("enter")
 	t.equal(app:route(), 'Run(RunId("palette-27"))')
-	t.equal(#app:take_events(), 0)
+	t.equal(#require("ui").asked(app), 0)
 end)
 
 t.screen("client_search opens the exact repository action and excludes first-run setup", function(app)

@@ -461,12 +461,17 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             if label.is_empty() {
                 track
             } else {
-                row()
+                let line = row()
                     .center_y()
                     .gap(sp(2.0))
                     .min_w(0.0)
-                    .child(track)
-                    .child(label_text)
+                    .child(track.shrink_by(0.0));
+                if self.compact {
+                    let label = text_wrapped(label.clone(), label_ty, ink);
+                    line.w_full().child(label.grow(1.0).w(0.0))
+                } else {
+                    line.child(label_text)
+                }
             }
         } else if chrome == Chrome::Footer
             && self.compact

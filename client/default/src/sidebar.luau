@@ -45,8 +45,8 @@ local function count(detail: string?): string?
 	return if detail then string.match(detail, "^%d+") or kit.non_empty(detail) else nil
 end
 
-local function row_piece(entry: Row, list: string?): heiko.Piece
-	local style: heiko.Style = marked({ grow = true, badge = count(entry.detail) }, entry.label, entry.kind)
+local function row_piece(entry: Row, list: string?, variant: "ghost"?): heiko.Piece
+	local style: heiko.Style = marked({ grow = true, variant = variant, badge = count(entry.detail) }, entry.label, entry.kind)
 	local pieces = { open(entry, style, list) }
 	if entry.proposed then
 		table.insert(pieces, ui.style(ui.text(""), { mark = "proposed" }))
@@ -57,12 +57,12 @@ local function row_piece(entry: Row, list: string?): heiko.Piece
 	return kit.row(pieces, "small", "center")
 end
 
-local function rows(sidebar: View, list: string?): heiko.Piece
+local function rows(sidebar: View, list: string?, variant: "ghost"?): heiko.Piece
 	local groups: { heiko.Piece } = {}
 	for _, group in sidebar.groups do
 		local entries: { heiko.Piece } = {}
 		for _, entry in group do
-			table.insert(entries, row_piece(entry, list))
+			table.insert(entries, row_piece(entry, list, variant))
 		end
 		table.insert(groups, kit.stack(entries, "none"))
 	end

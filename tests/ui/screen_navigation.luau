@@ -333,7 +333,7 @@ t.screen("client_phone_navigation keeps cached owners, tabs and nested Back on t
 	t.equal(#sidebar_buttons(app, "Close menu"), 0)
 	app:open("client-phone-navigation-back")
 	t.equal(app:route(), "Conversations")
-	t.equal(#app:take_events(), 0)
+	t.equal(#ui.asked(app), 0)
 end)
 
 t.screen("client_phone_navigation composes compact preview and switches cleanly at 720 pixels", function(app)
@@ -383,7 +383,7 @@ t.screen("client_phone_lists restores the last run and exact scroll position aft
 	t.equal(restored.id, last.id)
 	assert(math.abs(restored.y - last.y) <= 1)
 	t.equal(list_row(app, "Other owner only"), nil)
-	t.equal(#app:take_events(), 0)
+	t.equal(#ui.asked(app), 0)
 end)
 
 t.screen("client_phone_lists opens the exact More destinations and updates owner scope", function(app)

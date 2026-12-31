@@ -59,7 +59,7 @@ local rules = {
 		m.phone = not m.phone
 		if m.phone then
 			m.app:phone()
-			ui.click_button(m.app, "Changes")
+			ui.click_button(m.app, "Changes only")
 		else
 			m.app:desktop()
 		end

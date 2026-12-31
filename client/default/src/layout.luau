@@ -156,7 +156,11 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 	end
 	if state.tabs then
 		local tabs = require("./tabs")
-		content = heiko.ui.with_header(tabs.render(state.tabs), tabs.tinted(state.tabs, content))
+		content = tabs.tinted(state.tabs, content)
+		-- A phone has them in its menu.
+		if not state.phone_navigation then
+			content = heiko.ui.with_header(tabs.render(state.tabs), content)
+		end
 	end
 	local insp = state.inspector
 	local inspector_drawer_id: string? = nil

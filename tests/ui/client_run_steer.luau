@@ -94,8 +94,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 
 			-- Cancel active turn once; Cancelling state disables repeat cancel.
 			app:take_events()
-			local cancel = if mode == "phone" then "Cancel" else "Stop"
-			click_button(app, cancel, min_x)
+			click_button(app, "Stop", min_x)
 			local cancel_events = app:take_events()
 			t.equal(#cancel_events, 1, "cancel emits one Cancel event")
 			assert(cancel_events[1].Cancel ~= nil, "expected Cancel event")

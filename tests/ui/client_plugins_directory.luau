@@ -40,7 +40,7 @@ t.screen("client_plugins_directory separates opening a package and changing its 
 		open(app)
 		if width < 900 then
 			app:assert_text("does not load")
-			app:assert_text("Workspace engine")
+			app:assert_text("workspace")
 		else
 			app:assert_text("broken-layout")
 			app:assert_text("workspace")

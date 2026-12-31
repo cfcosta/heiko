@@ -19,7 +19,14 @@ use heiko_ui_client::{
 use heiko_ui_data::theme::{Palette, radius, size};
 use rune::{El, col, el, row, spacer};
 
-use super::{Chrome, Draw, InputView, ShortcutHint, is_structural_pane};
+use super::{
+    Chrome,
+    Draw,
+    InputView,
+    ShortcutHint,
+    is_spacer,
+    is_structural_pane,
+};
 use crate::style::{sp, to_rune_color};
 
 impl<S: 'static, T: Eq> Draw<'_, S, T> {
@@ -392,6 +399,19 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         {
             base = base.w_full();
         }
+        // A phone breaks a row that is too long for it.
+        let wraps = self.compact
+            && matches!(chrome, Chrome::Main | Chrome::MainAligned)
+            && !matches!(
+                style.surface,
+                Some(Surface::Segmented | Surface::Tab | Surface::Tabs)
+            )
+            && !split_between
+            && !children.iter().any(flexible)
+            && !children.iter().any(|node| grows(node) && !is_spacer(node));
+        if wraps {
+            base = base.flex_wrap();
+        }
         base = match style.justify {
             Some(Justify::End) => base.justify_end(),
             Some(Justify::Spread) => base.w_full().justify_between(),
@@ -444,6 +464,10 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 && matches!(node, Node::Mount { .. });
             if rail_nav_index == Some(index) || flexible(node) || fills {
                 item = item.grow(1.0).w(0.0).min_w(0.0);
+            }
+            // On a line of its own it is no wider than the phone.
+            if wraps && !is_spacer(node) {
+                item = item.shrink().min_w(0.0);
             }
             // The words of a button without a frame line up with what is
             // above and below the row, not with the button's padding.

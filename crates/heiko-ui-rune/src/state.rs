@@ -896,16 +896,12 @@ impl RuneShellState {
     }
 
     /// Every way of opening an app or a run leads to its tab (ADR 0093).
-    /// A phone has no tabs, and its workspace is the computer's: it must
-    /// not write that computer's tabs.
     fn settle_tab(&mut self) {
-        if self.is_remote() || self.is_compact() {
-            return;
-        }
         let now = heiko_ui_state::class_a::now_nanos();
         // A change shows in its session's tab, and not on a screen of its
-        // own as on a phone.
-        let beside = self.window_size.0 >= crate::shell::TWO_HALVES;
+        // own.
+        let beside = !self.is_compact()
+            && self.window_size.0 >= crate::shell::TWO_HALVES;
         let opened = self.lock_workspace().open_change_tab(beside, now);
         self.pending_workspace_events.extend(opened);
         let page = self.with_workspace(|ws| {
@@ -923,11 +919,9 @@ impl RuneShellState {
 
     /// Shows one half of the tab on show, beside the other when both fit.
     pub(crate) fn show_half(&mut self, half: TabSize) {
-        if self.is_remote() || self.is_compact() {
-            return;
-        }
         let now = heiko_ui_state::class_a::now_nanos();
-        let beside = self.window_size.0 >= crate::shell::TWO_HALVES;
+        let beside = !self.is_compact()
+            && self.window_size.0 >= crate::shell::TWO_HALVES;
         let event = self.lock_workspace().show_half(half, beside, now);
         self.pending_workspace_events.extend(event);
     }
@@ -939,8 +933,8 @@ impl RuneShellState {
         run: &heiko_agent::tool::RunId,
         call: &str,
     ) {
-        let is_chat = !self.is_compact()
-            && crate::shell::active_agent_chat(self).as_ref() == Some(run)
+        let is_chat = crate::shell::active_agent_chat(self).as_ref()
+            == Some(run)
             && matches!(self.route(), Route::Plugin { .. } | Route::Home);
         if is_chat {
             self.show_half(TabSize::Session);
@@ -1017,6 +1011,7 @@ impl RuneShellState {
     /// Marks this shell as a remote phone shell, starting offline until connected.
     pub fn use_remote_shell(&mut self) {
         if !self.mode.is_remote() {
+            self.lock_workspace().use_phone_tabs();
             self.mode = ShellMode::Remote {
                 connected: false,
                 phone_preview: false,

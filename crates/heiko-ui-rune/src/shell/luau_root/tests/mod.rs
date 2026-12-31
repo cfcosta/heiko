@@ -308,8 +308,14 @@ end }
         Route::Run(RunId("run-alternate".into()))
     );
     let mut asked = runner.state_mut().take_workspace_events();
+    // The run's tab, and what the run changed.
     asked.retain(|event| {
-        !matches!(event, WorkspaceEvent::Command(HostCommand::Change { .. }))
+        !matches!(
+            event,
+            WorkspaceEvent::Command(
+                HostCommand::Change { .. } | HostCommand::Ui { .. }
+            )
+        )
     });
     assert!(asked.is_empty(), "{asked:?}");
     assert_eq!(runner.state_mut().take_events().iter().filter(|event| matches!(

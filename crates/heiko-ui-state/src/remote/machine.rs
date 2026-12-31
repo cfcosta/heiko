@@ -1626,21 +1626,22 @@ impl RemoteMachine {
     pub fn waiting(&self) -> Vec<Waiting> {
         self.outbox
             .entries()
-            .map(|(id, body)| {
-                let (what, run) =
-                    heiko_remote::wire::decode::<PhoneUp>(body.as_slice())
-                        .map_or_else(
-                            |_| {
-                                ("A request heiko cannot read".to_owned(), None)
-                            },
-                            |up| up.what(),
-                        );
-                Waiting {
+            .filter_map(|(id, body)| {
+                let up = heiko_remote::wire::decode::<PhoneUp>(body.as_slice());
+                let (what, run) = match up {
+                    // A tab or a draft is not a request the person made.
+                    Ok(PhoneUp::Command(crate::HostCommand::Ui { .. })) => {
+                        return None;
+                    }
+                    Ok(up) => up.what(),
+                    Err(_) => ("A request heiko cannot read".to_owned(), None),
+                };
+                Some(Waiting {
                     id,
                     what,
                     run,
                     sends: self.sends.get(&id).copied().unwrap_or(0),
-                }
+                })
             })
             .collect()
     }
@@ -2045,5 +2046,38 @@ impl RemoteMachine {
         if emit_unsent {
             step.outs.push(unsent_changed());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ui_plugin::ui_state::UiEvent;
+
+    use super::*;
+    use crate::HostCommand;
+
+    #[test]
+    fn a_saved_tab_is_not_an_unsent_request() {
+        let mut machine = RemoteMachine::new("phone", Outbox::new(0));
+        let send = |machine: &mut RemoteMachine, command| {
+            machine.handle(MachineEvent::Workspace(WorkspaceEvent::Command(
+                command,
+            )));
+        };
+        let event = UiEvent {
+            plugin: crate::tabs::TABS.into(),
+            key: crate::tabs::PHONE.into(),
+            value: Some(serde_json::json!([])),
+        };
+        let tabs = HostCommand::Ui {
+            event,
+            class_a: None,
+        };
+        send(&mut machine, tabs);
+        assert_eq!(machine.outbox().len(), 1);
+        assert!(machine.waiting().is_empty());
+        let run = heiko_agent::tool::RunId("a".into());
+        send(&mut machine, HostCommand::Cancel { run });
+        assert_eq!(machine.waiting().len(), 1);
     }
 }

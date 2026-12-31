@@ -274,10 +274,12 @@ local function wrap(
             { spacing = "none", stick_bottom = true, max_width = measure }
         )
     end
+    -- A phone has the name, the settings and the halves in its own bar.
+    local phone = window.state.phone_navigation ~= nil
     if proposer then return beside(ui.with_header(header, body)) end
     local message = composer(view, children)
     if measure then message = ui.style(ui.stack({ message }), { max_width = measure }) end
-    local panel = ui.with_footer(ui.with_header(header, body), message)
+    local panel = ui.with_footer(if phone then body else ui.with_header(header, body), message)
     return beside(panel)
 end
 

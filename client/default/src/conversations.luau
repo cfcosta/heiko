@@ -20,7 +20,7 @@ local function render(page: Conversations, window: heiko.Window, _nav: heiko.Nav
 		key = "conversations",
 		count = #page.rows,
 		revision = page.revision,
-		row_height = if compact then 56 else 40,
+		row_height = if compact then 72 else 40,
 		start = 0,
 		rows = page.rows,
 		anchor_index = page.anchor_index,

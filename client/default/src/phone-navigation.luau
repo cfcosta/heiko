@@ -3,6 +3,7 @@
 local heiko = require("@heiko")
 local kit = require("./ui-kit")
 local sidebar = require("./sidebar")
+local tabs = require("./tabs")
 local ui = heiko.ui
 local DRAWER = "phone-drawer"
 
@@ -11,6 +12,23 @@ type Phone = {
 	title: string, tab: Tab, owner: string?, back: boolean, drawer_open: boolean,
 	attention: number, unsent: number, details: boolean,
 }
+
+-- The bar at the top names the screen. A header that says only the same
+-- name again goes away.
+local function without_title(body: heiko.Piece, title: string): heiko.Piece
+	if body.piece ~= "header" then return body end
+	local header = body.header
+	while true do
+		if header.piece == "styled" then
+			header = header.content
+		elseif (header.piece == "row" or header.piece == "stack") and #header.children == 1 then
+			header = header.children[1]
+		else
+			break
+		end
+	end
+	return if header.piece == "text" and header.text == title then body.content else body
+end
 
 local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.Piece, inspector_drawer: string?): (heiko.Piece, heiko.Overlay)
 	local state = window.state
@@ -43,6 +61,12 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 	}, "small")
 	local primary_row = ui.style(ui.row({leading, actions}), {justify = "between"})
 	local secondary: {heiko.Piece} = {}
+	local halves = tabs.sizes(window)
+	local team = state.agent_team
+	if team and halves then
+		table.insert(secondary, ui.style(ui.button("", { kind = "agent_workspace_settings", token = team.token }, "team-settings"),
+			{ variant = "icon", icon = "settings", accessible_name = "Agent settings" }))
+	end
 	if phone.details then
 		local details_action = if inspector_drawer ~= nil
 			then kit.dispatch({ kind = "open_overlay", id = inspector_drawer })
@@ -51,24 +75,8 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 	end
 	local run_chrome = if state ~= nil then state.run_chrome else nil
 	if run_chrome ~= nil and run_chrome.kind == "ready" then
-		local review = run_chrome.review
-		if review ~= nil then
-			local review_style: heiko.Style = { variant = "secondary" }
-			if review.unpushed ~= nil and review.unpushed > 0 then
-				review_style.badge = tostring(review.unpushed)
-			elseif type(review.stage) == "string" and #review.stage > 0 then
-				review_style.badge = review.stage
-			end
-			table.insert(
-				secondary,
-				ui.style(
-					ui.button("Changes", { kind = "run_header_open_review" }, "run-review-ship"),
-					review_style
-				)
-			)
-		end
 		if run_chrome.control.kind == "live" then
-			table.insert(secondary, ui.style(ui.button("Cancel", { kind = "run_header_cancel", run = run_chrome.run }, "phone-cancel-run"), {variant = "danger"}))
+			table.insert(secondary, ui.style(ui.button("Stop", { kind = "run_header_cancel", run = run_chrome.run }, "phone-cancel-run"), {variant = "ghost"}))
 		elseif run_chrome.control.kind == "cancelling" then
 			table.insert(secondary, ui.text("Cancelling…"))
 		end
@@ -76,11 +84,14 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 	if phone.unsent > 0 then
 		table.insert(secondary, ui.button(tostring(phone.unsent) .. " unsent", kit.dispatch({ kind = "phone_nav", action = "outbox" }), "phone-outbox"))
 	end
-	local header_bar = if #secondary > 0
-		then kit.stack({primary_row, ui.row(secondary)}, "small")
+	local second_row = if halves
+		then kit.between({ halves, kit.row(secondary, "small", "center") }, "small", "center")
+		else ui.row(secondary)
+	local header_bar = if halves or #secondary > 0
+		then kit.stack({primary_row, second_row}, "small")
 		else primary_row
 
-	local tabs: {heiko.Piece} = {}
+	local places: {heiko.Piece} = {}
 	local labels: {Tab} = {"issues", "active", "chats", "more"}
 	for _, tab in labels do
 		local name = string.upper(string.sub(tab, 1, 1)) .. string.sub(tab, 2)
@@ -96,16 +107,19 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		if tab == "active" and phone.attention > 0 then
 			tab_style.badge = tostring(phone.attention)
 		end
-		table.insert(tabs, ui.style(ui.button(name, action, "phone-tab-" .. tab), tab_style))
+		table.insert(places, ui.style(ui.button(name, action, "phone-tab-" .. tab), tab_style))
 	end
 
 	local tools: {heiko.Piece} = {
 		ui.button("Close menu", kit.dispatch({ kind = "dismiss_overlay", id = DRAWER }), "phone-menu-close"),
 		ui.button("More options", kit.dispatch({ kind = "phone_tab", tab = "more" }), "phone-menu-options"),
 	}
-	local drawer_data: sidebar.View = state.phone_drawer
+	local open: { tabs.Tab } = state.tabs or {}
+	local drawer_data = tabs.without_tabs(state.phone_drawer, open)
 	local footer: sidebar.View = { revision = drawer_data.revision, groups = { drawer_data.footer }, footer = {} }
-	local rows = kit.stack({ sidebar.rows(drawer_data), sidebar.rows(footer) }, "large")
+	local groups = { sidebar.rows(drawer_data, nil, "ghost"), sidebar.rows(footer, nil, "ghost") }
+	if #open > 0 then table.insert(groups, 1, tabs.rows(open)) end
+	local rows = kit.stack(groups, "large")
 	local menu = ui.with_header(kit.row(tools, "small"), rows)
 	local drawer = ui.overlay({
 		id = DRAWER,
@@ -115,7 +129,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		kind = "drawer",
 		content = menu,
 	})
-	return ui.with_header(header_bar, ui.with_footer(body, ui.row(tabs))), drawer
+	return ui.with_header(header_bar, ui.with_footer(if phone.back then without_title(body, phone.title) else body, ui.row(places))), drawer
 end
 
 return table.freeze({render = render})

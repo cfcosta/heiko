@@ -2,12 +2,6 @@
 
 use serde::Serialize;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ReviewChromeBadge {
-    pub stage: &'static str,
-    pub unpushed: u32,
-}
-
 /// What the forge's own checks say, and on which commit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ForgeChecks {

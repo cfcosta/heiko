@@ -4,7 +4,7 @@ use heiko_ui_plugin::{OwnerId, agents::NAME};
 use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
     route::Route,
-    tabs::TABS,
+    tabs::{DESKTOP as DESKTOP_TABS, PHONE as PHONE_TABS, TABS},
     update::HostUpdate,
     view::RunStatus,
     workspace::{HostCommand, WorkspaceEvent},
@@ -221,17 +221,50 @@ fn a_narrow_window_shows_one_half_of_a_tab() {
     }));
 }
 
+/// Which device's tabs were saved.
+fn saved_for(runner: &mut RuneScreenRunner) -> Vec<String> {
+    let events = runner.state_mut().take_workspace_events();
+    events
+        .into_iter()
+        .filter_map(|event| match event {
+            WorkspaceEvent::Command(HostCommand::Ui { event, .. })
+                if event.plugin == TABS =>
+            {
+                Some(event.key)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
-fn a_phone_never_writes_the_computers_tabs() {
+fn a_paired_phone_never_writes_the_computers_tabs() {
     let mut narrow = runner(PHONE, 1);
     go(&mut narrow, Route::run_id("run-0"));
-    assert_eq!(saved_tabs(&mut narrow), 0);
-    let mut wide = runner(DESKTOP, 1);
-    wide.state_mut().use_remote_shell();
-    go(&mut wide, Route::run_id("run-0"));
-    assert_eq!(saved_tabs(&mut wide), 0);
-    for runner in [&narrow, &wide] {
-        let close = "Close A run with a long title 0";
-        assert!(button_by_label(runner, close).is_none());
-    }
+    assert_eq!(saved_for(&mut narrow), [DESKTOP_TABS]);
+    let mut paired = runner(PHONE, 1);
+    paired.state_mut().use_remote_shell();
+    go(&mut paired, Route::run_id("run-0"));
+    assert_eq!(saved_for(&mut paired), [PHONE_TABS]);
+}
+
+#[test]
+fn a_phone_shows_an_app_or_its_chat() {
+    let mut runner = runner(PHONE, 1);
+    click_label(&mut runner, "More");
+    click_label(&mut runner, "customers");
+    let shown = route(&runner);
+    assert!(matches!(&shown, Route::Plugin { page, .. } if page == "app"));
+    assert!(button_by_label(&runner, "App and chat").is_none());
+    let composer = |runner: &RuneScreenRunner| {
+        runner.elements().iter().any(|el| {
+            !el.exiting && el.label.as_deref() == Some("Message sales")
+        })
+    };
+    assert!(!composer(&runner));
+    click_label(&mut runner, "Chat only");
+    assert!(composer(&runner));
+    assert_eq!(route(&runner), shown);
+    click_label(&mut runner, "App only");
+    assert!(!composer(&runner));
 }

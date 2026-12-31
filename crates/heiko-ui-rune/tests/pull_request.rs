@@ -182,7 +182,7 @@ fn push_update_requires_the_reviewed_head_and_local_revision() {
         });
     let mut runner = screen(proposal.clone());
     runner.resize(390., 844.);
-    click_label(&mut runner, "Changes");
+    click_label(&mut runner, "Changes only");
     let mut pull = PullRequest {
         revision: proposal.revision.clone(),
         proposal,

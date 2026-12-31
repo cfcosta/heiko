@@ -1000,6 +1000,12 @@ local function render(
 				return if compact then kit.stack({ title, actions }, "small")
 					else kit.between({ title, actions }, "normal", "center")
 			end
+			local is_metric = true
+			for _, child in node.children do is_metric = is_metric and child.piece == "metric" end
+			if not horizontal and is_metric then
+				for index, item in pieces do pieces[index] = ui.style(ui.stack({ item }), { grow = true }) end
+				return kit.stack(kit.chunk_rows(pieces, 2, "small"), "small")
+			end
 			if horizontal then
 				return kit.row(pieces, if compact then "small" else "normal", if first and first.piece == "stack" then "start" else "center")
 			end

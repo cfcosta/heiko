@@ -78,6 +78,14 @@ pub(super) fn populate(
     let nav = menu(state, owner, compact);
     insert_opt(map, "more", nav.more(route));
     let sidebar = nav.sidebar();
+    let sizes = tab_sizes(state, width);
+    let tabs: Vec<TabState> = open_tabs(state)
+        .into_iter()
+        .map(|(_, tab)| TabState {
+            size: sizes.filter(|_| tab.selected),
+            ..tab
+        })
+        .collect();
     if compact {
         insert_view(map, "phone_drawer", sidebar);
         insert_view(
@@ -87,16 +95,8 @@ pub(super) fn populate(
         );
     } else {
         insert_view(map, "sidebar", sidebar);
-        let sizes = tab_sizes(state, width);
-        let tabs: Vec<TabState> = open_tabs(state)
-            .into_iter()
-            .map(|(_, tab)| TabState {
-                size: sizes.filter(|_| tab.selected),
-                ..tab
-            })
-            .collect();
-        insert_opt(map, "tabs", (!tabs.is_empty()).then_some(tabs));
     }
+    insert_opt(map, "tabs", (!tabs.is_empty()).then_some(tabs));
     insert_opt(map, "plugin_directory", plugin_directory);
 }
 
@@ -339,7 +339,7 @@ pub(in crate::shell::luau_root) fn open_tabs(
 ) -> Vec<(Thing, TabState)> {
     let (tabs, shown) =
         state.with_workspace(|ws| (ws.tabs(), Thing::of(ws.route())));
-    if tabs.iter().len() == 0 || state.is_remote() {
+    if tabs.iter().len() == 0 {
         return Vec::new();
     }
     let apps = apps(state);
@@ -364,6 +364,7 @@ pub(in crate::shell::luau_root) fn open_tabs(
             };
             let tab = TabState {
                 id: address_id("tab", thing),
+                row: row_of(&route),
                 title,
                 selected: shown.as_ref() == Some(thing),
                 kind,
@@ -382,9 +383,6 @@ pub(in crate::shell::luau_root) fn tab_sizes(
     state: &RuneShellState,
     width: f32,
 ) -> Option<TabSizes> {
-    if state.is_remote() || phone_layout(state) {
-        return None;
-    }
     let (saved, one_half) = state.with_workspace(|ws| {
         let thing = Thing::of(ws.route())?;
         let one_half = match &thing {
@@ -401,7 +399,7 @@ pub(in crate::shell::luau_root) fn tab_sizes(
         };
         Some((ws.tabs().size(&thing)?, one_half))
     })?;
-    Some(if width >= TWO_HALVES {
+    Some(if width >= TWO_HALVES && !phone_layout(state) {
         TabSizes {
             now: saved,
             all: &TabSize::ALL,
@@ -590,6 +588,14 @@ fn page_id(page: &Route) -> String {
     address_id("nav-page", heiko_ui_client::route::Route::from(page))
 }
 
+/// The id of the row that leads to an app or a run.
+fn row_of(route: &Route) -> String {
+    match route.run() {
+        Some(run) => address_id("nav-run", run.0.as_ref()),
+        None => page_id(route),
+    }
+}
+
 fn menu(state: &RuneShellState, owner: OwnerId, compact: bool) -> Menu<'_> {
     use Section::*;
     use SidebarTarget::Route as Go;
@@ -635,7 +641,7 @@ fn menu(state: &RuneShellState, owner: OwnerId, compact: bool) -> Menu<'_> {
         {
             m.row(
                 Runs,
-                address_id("nav-run", run.id.0.as_ref()),
+                row_of(&Route::Run(run.id.clone())),
                 &run.title,
                 SidebarRowKind::Run {
                     status: RunDisplay::of(run).word(),

@@ -2,8 +2,6 @@
 
 use serde::Serialize;
 
-use super::review::ReviewChromeBadge;
-
 // ---------------------------------------------------------------------------
 // Run chrome / new_run / steer
 // ---------------------------------------------------------------------------
@@ -68,8 +66,6 @@ pub struct RunChromeReady<'a> {
     pub title: String,
     pub control: RunControls,
     pub pending: Vec<PendingSteerRow>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub review: Option<ReviewChromeBadge>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alert: Option<RunAlertView<'a>>,
 }
@@ -285,7 +281,6 @@ mod tests {
             title: "Fix lints".into(),
             control: RunControls::Idle,
             pending: Vec::new(),
-            review: None,
             alert: None,
         }));
         let value = serde_json::to_value(&state).unwrap();
