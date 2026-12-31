@@ -10,6 +10,8 @@ local CONTEXT_WINDOW_TOKENS = 272000
 local METER_TICKS = 24
 local LABEL_COL_WIDTH = 88
 
+type Limit = { label: string, value: string, meter: string }
+
 local function parse_tokens(raw: string): number
 	local trimmed = string.match(raw, "^%s*(.-)%s*$") or ""
 	local num_m = string.match(trimmed, "^([%d%.]+)[Mm]$")
@@ -120,11 +122,12 @@ local function detail_body(
 			}, "small")
 		)
 
-		if details.limits ~= nil and #details.limits > 0 then
+		local limits: { Limit }? = details.limits
+		if limits ~= nil and #limits > 0 then
 			local limit_items: { heiko.Piece } = {
 				kit.caption("Limits"),
 			}
-			for _, limit in details.limits do
+			for _, limit in limits do
 				local filled, total = parse_meter(limit.meter)
 				if filled ~= nil and total ~= nil then
 					table.insert(

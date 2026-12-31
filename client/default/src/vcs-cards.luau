@@ -1,7 +1,6 @@
 --!strict
 
 local heiko = require("@heiko")
-local ui = heiko.ui
 local kit = require("./ui-kit")
 
 type VcsChangeKind = "added" | "removed" | "modified"

@@ -546,7 +546,7 @@ local function alert(text: string, opts: AlertOptions?): heiko.Piece
 	local tone: Tone = if opts ~= nil and opts.tone ~= nil then opts.tone else "neutral"
 	local accent: Tone? = if tone == "neutral" then nil else tone
 	local items: { heiko.Piece } = {}
-	local heading_text = if opts ~= nil then non_empty(opts.title) else nil
+	local heading_text: string? = if opts ~= nil then non_empty(opts.title) else nil
 	if heading_text ~= nil then
 		table.insert(items, heading(heading_text, accent))
 	end
@@ -563,7 +563,7 @@ local function metric(label: string, value: string, opts: MetricOptions?): heiko
 		caption(label, "neutral"),
 		title(value),
 	}
-	local delta_text = if opts ~= nil then non_empty(opts.delta) else nil
+	local delta_text: string? = if opts ~= nil then non_empty(opts.delta) else nil
 	if delta_text ~= nil then
 		table.insert(items, caption(delta_text, tone))
 	end

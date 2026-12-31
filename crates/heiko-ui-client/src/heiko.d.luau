@@ -116,7 +116,7 @@ export type VirtualViewport = {
 
 export type RootChildren = { [string]: Piece }
 
-export type Tab = "inbox" | "issues" | "chats" | "more"
+export type Tab = "issues" | "active" | "chats" | "more"
 
 export type Navigation = {
 	tab: (tab: Tab) -> Action,

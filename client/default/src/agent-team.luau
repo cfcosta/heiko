@@ -128,7 +128,8 @@ end
 local function apps(window: heiko.Window, _children: heiko.RootChildren, slot: "inline" | "picker"): heiko.Piece?
     local state = window.state
     local view: View? = state.agent_team
-    if not view or not view.apps or state.route == nil or state.route.route ~= "home" or slot ~= "inline" then return nil end
+    local route: { route: string }? = state.route
+    if not view or not view.apps or route == nil or route.route ~= "home" or slot ~= "inline" then return nil end
     local compact = window.viewport.width < 1280
     local cards = { kit.heading(view.name .. "’s apps") }
     for _, app in view.apps do
