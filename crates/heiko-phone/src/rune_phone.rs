@@ -423,6 +423,7 @@ impl PhoneRuneState {
     /// Creates a sample phone state at [`PHONE_VIEWPORT`] for previews and tests.
     pub fn sample() -> Self {
         let mut shell = RuneShellState::sample();
+        shell.use_remote_shell();
         shell.set_local_repo_folders_available(false);
         shell.apply(ShellAction::Resize(PHONE_VIEWPORT.0));
         shell.take_workspace_events();
@@ -837,14 +838,21 @@ mod tests {
             .navigate_workspace(Route::Run(AgentRunId("run-2".into())));
         let mut sent = Vec::new();
         assert!(phone.forward_events(|_, event| sent.push(event)));
-        // Opening the second run asks what it changed.
-        let asked = sent.pop();
-        assert!(matches!(
-            asked,
-            Some(WorkspaceEvent::Command(HostCommand::Change { run }))
-                if run.0.as_ref() == "run-2"
-        ));
+        // Opening the second run saves its tab and asks what it changed.
+        let opened = sent.split_off(pending.len());
         assert_eq!(sent, pending);
+        assert_eq!(opened.len(), 2, "{opened:?}");
+        assert!(opened.iter().any(|event| matches!(
+            event,
+            WorkspaceEvent::Command(HostCommand::Change { run })
+                if run.0.as_ref() == "run-2"
+        )));
+        assert!(opened.iter().any(|event| matches!(
+            event,
+            WorkspaceEvent::Command(HostCommand::Ui { event, .. })
+                if event.plugin == heiko_ui_state::tabs::TABS
+                    && event.key == heiko_ui_state::tabs::PHONE
+        )));
         assert!(
             !phone
                 .forward_events(|_, _| panic!("second poll emitted a command"))

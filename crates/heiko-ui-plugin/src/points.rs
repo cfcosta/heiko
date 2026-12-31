@@ -170,6 +170,16 @@ pub struct AtCard {
     pub cut: Option<crate::OutputCut>,
 }
 
+/// What a plugin shows in a run's inspector ([`INSPECTOR`]), in a tab of
+/// its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InspectorPanel {
+    /// Who draws it: the same panel keeps its tab when others come or go.
+    pub by: String,
+    pub title: String,
+    pub body: Node,
+}
+
 /// What a plugin shows in a run's pane ([`PANE`]).
 #[derive(
     Debug,
@@ -864,8 +874,9 @@ pub const CARD_STAT: Point<AtCard, PluginStatus> =
 pub const WAITING: Point<AtApp, Waiting> = Point::new("heiko.app.waiting");
 /// Above a run's transcript.
 pub const RUN_BANNER: Point<AtRun> = Point::new("heiko.run.banner");
-/// A section of the run inspector.
-pub const INSPECTOR: Point<AtRun> = Point::new("heiko.run.inspector");
+/// A tab of the run inspector.
+pub const INSPECTOR: Point<AtRun, InspectorPanel> =
+    Point::new("heiko.run.inspector");
 /// The plugin's line in the run's plugin list.
 pub const STATUS: Point<AtRun, PluginStatus> = Point::new("heiko.run.status");
 /// A message the person sent, or heiko did, drawn by the plugin that reads

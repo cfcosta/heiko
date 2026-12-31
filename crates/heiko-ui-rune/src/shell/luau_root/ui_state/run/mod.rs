@@ -91,39 +91,16 @@ pub(crate) fn inspector_tabs(
         run: live_run.info(),
     };
     let mut tabs = Vec::new();
-    let mut counts: std::collections::BTreeMap<
-        (&'static str, &'static str),
-        usize,
-    > = std::collections::BTreeMap::new();
-    let mut push = |point: &'static str,
-                    owner: &'static str,
-                    title: String,
-                    body: Node| {
-        if tabs.len() >= MAX_INSPECTOR_PANELS {
-            return;
-        }
-        let occ = counts.entry((point, owner)).or_insert(0);
-        let id = if *occ == 0 {
-            format!("{point}:{owner}")
-        } else {
-            format!("{point}:{owner}:{}", *occ)
-        };
-        *occ += 1;
-        tabs.push((
-            InspectorTabView {
-                id,
-                title,
-                owner,
-                point,
-            },
-            body,
-        ));
-    };
-    for (owner, node) in
+    for (owner, panel) in
         crate::plugins::contributions_by(state, points::INSPECTOR, &at_run)
     {
-        let title = inspector_node_title(&node, owner);
-        push("inspector", owner, title, node);
+        let tab = InspectorTabView {
+            id: format!("inspector:{}", panel.by),
+            title: capped(panel.title.trim(), 64),
+            owner,
+            point: "inspector",
+        };
+        tabs.push((tab, panel.body));
     }
     for (owner, pane) in
         crate::plugins::contributions_by(state, points::PANE, &at_run)
@@ -133,42 +110,16 @@ pub(crate) fn inspector_tabs(
         } else {
             capped(pane.title.trim(), 64)
         };
-        push("pane", owner, title, pane.body);
+        let tab = InspectorTabView {
+            id: format!("pane:{owner}"),
+            title,
+            owner,
+            point: "pane",
+        };
+        tabs.push((tab, pane.body));
     }
+    tabs.truncate(MAX_INSPECTOR_PANELS);
     tabs
-}
-
-fn inspector_node_title(node: &Node, owner: &str) -> String {
-    if let Some(title) = extract_node_title(node)
-        && !title.trim().is_empty()
-    {
-        return capped(title.trim(), 64);
-    }
-    display_owner(owner, "Panel", 64)
-}
-
-fn extract_node_title(node: &Node) -> Option<&str> {
-    let (root, _) = node.plan_parts()?;
-    extract_plan_title(root)
-}
-
-fn extract_plan_title(node: &heiko_ui_client::plan::Node) -> Option<&str> {
-    use heiko_ui_client::plan::{Node as PlanNode, TextHierarchy};
-    match node {
-        PlanNode::Styled { style, content } => {
-            // A smaller heading names a part of the panel, not the panel.
-            if style.text == Some(TextHierarchy::Title)
-                && let PlanNode::Text { text, .. } = content.as_ref()
-            {
-                return Some(text.as_str());
-            }
-            extract_plan_title(content)
-        }
-        PlanNode::Stack { children, .. } | PlanNode::Row { children, .. } => {
-            children.iter().find_map(extract_plan_title)
-        }
-        _ => None,
-    }
 }
 
 pub(super) fn display_owner(raw: &str, fallback: &str, limit: usize) -> String {

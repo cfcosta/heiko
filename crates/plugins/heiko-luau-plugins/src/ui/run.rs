@@ -139,6 +139,51 @@ pub(super) fn drawn(state: &State, key: &str) -> Option<Node> {
     }
 }
 
+/// What every plugin on in the run drew for its inspector, each in a tab of
+/// its own.
+pub(super) fn panels(
+    state: &State,
+    overview: &Overview,
+) -> Vec<heiko_ui_plugin::points::InspectorPanel> {
+    let on = state
+        .plugins
+        .iter()
+        .filter(|(_, plugin)| plugin.off.is_none());
+    on.filter_map(|(name, plugin)| {
+        let piece = plugin
+            .view
+            .get("inspector")
+            .filter(|piece| !piece.is_null())?;
+        Some(heiko_ui_plugin::points::InspectorPanel {
+            by: name.clone(),
+            title: called(overview, name),
+            body: embed(piece, name),
+        })
+    })
+    .collect()
+}
+
+/// What a person calls the plugin: its row of the sidebar, or its
+/// package's name in words, "Ship gate" for `ship-gate`.
+fn called(overview: &Overview, name: &str) -> String {
+    let declared = overview.package(name).map(|package| package.declaration);
+    let row = declared.and_then(|declared| {
+        let own = declared.owner_nav.as_ref().map(|row| &row.label);
+        own.or(declared.nav.as_ref().map(|row| &row.label))
+    });
+    if let Some(label) = row {
+        return label.clone();
+    }
+    let words = name
+        .strip_prefix("heiko-")
+        .unwrap_or(name)
+        .replace('-', " ");
+    let mut letters = words.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
 /// What the composer answers, from the first plugin by name whose view
 /// gives `composer_answer = { placeholder, action, args }`, neither word
 /// empty: its action marked as the plugin's, carried out in the run.
@@ -185,7 +230,10 @@ pub(super) fn first_drawn(state: &State, key: &str) -> Option<Node> {
 /// The run's pane, from the first plugin by name whose view has one:
 /// `pane = { title, fresh, body }`, `fresh` growing with each new thing
 /// it shows.
-pub(super) fn pane(state: &State) -> Option<heiko_ui_plugin::points::PaneView> {
+pub(super) fn pane(
+    state: &State,
+    overview: &Overview,
+) -> Option<heiko_ui_plugin::points::PaneView> {
     state
         .plugins
         .iter()
@@ -195,7 +243,7 @@ pub(super) fn pane(state: &State) -> Option<heiko_ui_plugin::points::PaneView> {
                 plugin.view.get("pane").filter(|pane| !pane.is_null())?;
             let raw: RawPaneView = serde_json::from_value(pane.clone()).ok()?;
             Some(heiko_ui_plugin::points::PaneView {
-                title: raw.title.unwrap_or_else(|| name.clone()),
+                title: raw.title.unwrap_or_else(|| called(overview, name)),
                 fresh: raw.fresh.unwrap_or_default(),
                 body: embed(&raw.body, name),
             })

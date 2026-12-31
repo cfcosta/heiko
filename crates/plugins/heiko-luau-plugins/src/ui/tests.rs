@@ -1826,3 +1826,92 @@ fn only_the_active_package_can_dispatch_an_action_or_submit_a_form() {
         "{sent:?}"
     );
 }
+
+/// Each plugin's panel is a tab of its own in the run's inspector, called
+/// as the plugin is in the sidebar, or by its package's name in words.
+#[test]
+fn a_plugins_panel_is_a_tab_with_the_plugins_name() {
+    let entry = |name: &str, label: Option<&str>| Entry {
+        name: name.into(),
+        description: String::new(),
+        version: String::new(),
+        state: EntryState::Active {
+            declaration: std::sync::Arc::new(Declaration {
+                owner_nav: label.map(|label| crate::Nav {
+                    label: label.into(),
+                    icon: "file".into(),
+                    page: "outputs".into(),
+                }),
+                ..Declaration::named(name)
+            }),
+            app: None,
+            origin: PluginOrigin::User {},
+        },
+        tests: Vec::new(),
+    };
+    let overview = Overview {
+        plugins: vec![
+            entry("heiko-outputs", Some("Outputs")),
+            entry("ship-gate", None),
+        ],
+        ..Overview::default()
+    };
+    let drew = |view: Value| PluginState {
+        view,
+        ..PluginState::default()
+    };
+    let panel = json!({"inspector": {"piece": "text", "text": "One"}});
+    let mut state = State::default();
+    state
+        .plugins
+        .insert("heiko-outputs".into(), drew(panel.clone()));
+    state.plugins.insert("quiet".into(), drew(json!({})));
+    state.plugins.insert("ship-gate".into(), drew(panel));
+    let shown = |state: &State| -> Vec<(String, String)> {
+        let tabs = panels(state, &overview).into_iter();
+        tabs.map(|tab| (tab.by, tab.title)).collect()
+    };
+    let gate = ("ship-gate".to_owned(), "Ship gate".to_owned());
+    assert_eq!(
+        shown(&state),
+        [("heiko-outputs".into(), "Outputs".into()), gate.clone()]
+    );
+    // The other's tab stays the same tab.
+    state.plugins.remove("heiko-outputs");
+    assert_eq!(shown(&state), [gate]);
+}
+
+/// However many plugins draw, every one that is on has one tab with a name,
+/// and no other has any.
+#[hegel::test]
+fn every_plugin_that_draws_has_one_named_tab(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+    let mut state = State::default();
+    let mut expected = Vec::new();
+    for name in ["heiko-a", "heiko-long-name", "b", "c-d"] {
+        let (draws, on) = (tc.draw(gs::booleans()), tc.draw(gs::booleans()));
+        let view = if draws {
+            json!({"inspector": {"piece": "text", "text": "One"}})
+        } else {
+            json!({"inspector": null})
+        };
+        let off = (!on).then(|| "Stopped".to_owned());
+        let plugin = PluginState {
+            view,
+            off,
+            ..PluginState::default()
+        };
+        state.plugins.insert(name.into(), plugin);
+        if draws && on {
+            expected.push(name);
+        }
+    }
+    expected.sort_unstable();
+    let tabs = panels(&state, &Overview::default());
+    let by: Vec<&str> = tabs.iter().map(|tab| tab.by.as_str()).collect();
+    assert_eq!(by, expected);
+    for tab in &tabs {
+        assert!(tab.title.chars().next().is_some_and(char::is_uppercase));
+        assert!(!tab.title.starts_with("Heiko"), "{}", tab.title);
+    }
+}

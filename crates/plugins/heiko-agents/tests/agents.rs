@@ -1580,7 +1580,7 @@ fn a_learned_skill_survives_sessions_and_is_private_to_its_owner() {
         ))
         .value()
         .to_string();
-        assert!(page.contains("Skills"), "{page}");
+        assert!(page.contains("What it is for"), "{page}");
         assert_eq!(page.contains("check-invoices"), visible, "{page}");
     }
 }

@@ -62,6 +62,7 @@ use run::{
     over_step,
     own_step,
     pane,
+    panels,
     user_message,
 };
 pub use state::{PluginState, RewriteEntry, State};
@@ -176,12 +177,16 @@ impl UiPlugin for LuauPluginsUi {
             .listed_popover(command_popover)
             .status(State::status)
             // What each plugin's `view` draws at the run's places.
-            .contribute(points::PANE, |_: &AtRun, view| pane(view.state?))
+            .contribute(points::PANE, |_: &AtRun, view| {
+                pane(view.state?, view.data)
+            })
             .contribute(points::RUN_BANNER, |_: &AtRun, view| {
                 drawn(view.state?, "banner")
             })
-            .contribute(points::INSPECTOR, |_: &AtRun, view| {
-                drawn(view.state?, "inspector")
+            .contribute_many(points::INSPECTOR, |_: &AtRun, view| {
+                let data = view.data;
+                view.state
+                    .map_or_else(Vec::new, |state| panels(state, data))
             })
             .contribute(points::COMPOSER_BAND, |_: &AtRun, view| {
                 drawn(view.state?, "band")
