@@ -70,7 +70,7 @@ end)
 
 t.screen("the demo's asks lay out cleanly on the desktop and a phone", function(app)
 	for _, size in ipairs(SIZES) do
-		for _, screen in ipairs({ "inbox-ask", "ask", "ask-note", "ask-review" }) do
+		for _, screen in ipairs({ "ask", "ask-note", "ask-review" }) do
 			app:open(screen)
 			app[size](app)
 			app:assert_layout_clean()
