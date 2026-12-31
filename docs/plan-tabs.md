@@ -1,0 +1,63 @@
+# Plan: build ADR 0093
+
+The order of work for
+[ADR 0093](decisions/0093-a-tab-is-a-thing-with-its-session.md). The
+boards are in `docs/design/0093/`.
+
+Each step can ship alone. It ends with a look at the real app on the
+desktop, the tests it touches, workspace-wide clippy and one commit per
+change. No step keeps a shim for what it replaces.
+
+## 1. Tabs
+
+- `heiko-ui-state`: the workspace holds the open tabs. A tab names an
+  app (its owner and id) or a run. Opening a thing that has a tab shows
+  that tab. Opening another adds one after it. Closing the one on show
+  shows its neighbour, or the default screen when none is left.
+- The tabs are saved on the device and read at launch.
+- `window.state.tabs` and a tab strip in `client/default/src/tabs.luau`.
+- The sidebar lists every agent's apps, not only the selected agent's.
+- Laws in the headless model: at most one tab per thing, at most one tab
+  on show, no tab for a thing that the catalog does not have, and a save
+  followed by a load gives the same tabs.
+
+## 2. Three sizes
+
+- Each tab keeps its size: thing, both or session.
+- The agent's chat rail and the run's transcript become the same half.
+  A run and an app get the same frame.
+
+## 3. A repository change is a thing
+
+- The host gives a run's changed files and its last test runs as data.
+- Pages Changes and Checks beside the session.
+- The actions of Review & ship move there, and that screen is deleted.
+
+## 4. Steps lead to the thing
+
+- `app_press` says which record it changed. Cards and rows can carry a
+  `record`.
+- A step opens the page and marks the record. The agent's face on the
+  record leads back to the step.
+
+## 5. A change to an app
+
+- The host gives clients an open proposal: its view on a copy of the
+  current records, its files against the published ones, and its tests.
+- Views Now, New, Code and Tests. Publish by hand, bound to the
+  revision on show. Undo.
+
+## 6. Point at a record
+
+- A card or a row can be attached to a message. The agent gets the app,
+  the page and the record.
+
+## 7. The look
+
+- The sizes of the boards: 27 px sidebar rows, 13 px text, hairlines
+  between panels, one accent for each app, a face for each agent.
+- The built-in screens in the sidebar on every workspace.
+
+## 8. The phone
+
+- One half at a time, with a switch. Tabs in the drawer.
