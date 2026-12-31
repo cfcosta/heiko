@@ -1,42 +1,46 @@
 # Heiko
 
 **Heiko lets you run a team of persistent AI agents that can program
-themselves.** Give each agent a name, an ongoing responsibility and the
-tools it needs. Agents can work in parallel, ask each other for help and
-build apps you use on your computer or paired Android phone.
+themselves.** Start by talking to your default **`ceo`** lead agent — ask
+it to build an interactive tracker, hire specialist teammates, or work on a
+repository. Agents run in parallel, hand off tasks, and publish live apps
+you use on your computer and paired Android phone.
 
-> Milo, keep track of my customers. Show me the sales pipeline and remind
-> me when someone needs a follow-up.
+![Heiko desktop workspace showing the Team sidebar, a live agent session with tool cards, and the run inspector](docs/screenshots/hero-run.png)
 
-Milo can build a customer tracker, test it and publish it in your sidebar.
-You open **Customers**, move a deal to **In talks** and set a follow-up
-date. Milo writes a small program that checks for due dates and reminds
-you once a day if anyone needs a call. After the chat ends, Heiko runs
-that check on your computer every 15 minutes without calling a model.
-
-When your process changes, ask Milo to change the app. He can add a page,
-update the reminder and test both while the published versions keep working.
-
-[Run Heiko](#run-heiko) · [Build the tracker](#make-a-customer-tracker-with-milo) ·
+[Run Heiko](#run-heiko) · [Start with `ceo`](#start-with-ceo) ·
+[Build a tracker with Milo](#make-a-customer-tracker-with-milo) ·
 [See how agents collaborate](#how-agents-work-together)
 
-## What stays between sessions
+## What makes Heiko different
 
-Each agent has its own home page, chat, memory, skills, local issue tracker
-and workspace. Heiko starts with a default lead agent (`ceo`), and you can
-add specialist agents anytime with no repository or GitHub account.
+- **A persistent, `ceo`-led team.** Heiko starts with a default **`ceo`**
+  agent ready to coordinate work and spin up specialist agents on demand —
+  no repository or GitHub account required. Each agent keeps its own home
+  page, chat, memory, skills, local issue tracker, and workspace.
+- **Interactive, harness-native apps.** Agents don't stop at markdown
+  replies: they write, test, and publish real Luau apps built from Heiko’s
+  UI kit (tables, Kanban boards, charts, metrics, timelines, drawers). Apps
+  can read declared harness state while staying isolated from secrets,
+  filesystem, and shell access.
+- **Zero-token background routines.** Agents can write small Luau programs
+  that check saved records, schedules, or connected tools every 15 minutes
+  on your computer without calling a model — posting a **Needs you** notice
+  or starting a session only when judgment is needed.
+- **Live desktop ↔ phone sync.** Pair the Android companion over LAN or
+  VPN. Conversations, issue boards, and agent-built apps replicate live via
+  CRDTs and keep working offline.
+- **Explicit permission boundaries.** Enabled [MCP servers](docs/reference/mcp.md)
+  are shared across the team, while repository clones, local changes, pull
+  requests, and merges each require explicit approval per agent in
+  **Needs you** or **Agent settings**. Editing its own code never gives an
+  agent more access.
 
-Open **Conversations** on desktop or **Chats** on your phone to return
-to a session in the selected workspace. **Active work** shows what needs
+Open **Conversations** on desktop or **Chats** on your phone to return to a
+session in the selected workspace. **Active work** shows what needs
 attention across the team.
 
-Agents can save procedures as skills and write Luau programs to handle
-routine work. While Heiko is running, a message, a schedule or an event
-from a connected tool can start a new session when a task needs judgment.
-
-Enabled [MCP servers](docs/reference/mcp.md) are shared across the team,
-while you choose which repositories each agent can access in **Agent
-settings**. Editing its own code never gives an agent more access.
+![Manage team overview showing active agents, triggers, and daily budget meters](docs/screenshots/hero-team.png)
 
 ## Run Heiko
 
@@ -67,12 +71,29 @@ enable plugins that use the
 [TypeSafe decider](crates/plugins/heiko-decide/README.md), add a TypeSafe
 key under **Models and accounts**.
 
+## Start with `ceo`
+
+On first launch, sign in with ChatGPT or OpenRouter (and optionally connect
+GitHub if you want repository work). You land directly in **`ceo`**’s
+workspace, ready to ask in plain English:
+
+> Build me a job tracker with a pipeline board and follow-up dates, and hire
+> a research agent to help prepare for interviews.
+
+Once an agent publishes an app, opening that agent lands directly in its
+app with its chat rail alongside it. Any record you add or edit on desktop
+replicates live to your paired Android phone.
+
 ## Make a customer tracker with Milo
+
+If you prefer a step-by-step reproducible walkthrough using the bundled
+[Customers example](plugins/heiko-skills/skills/heiko-apps/examples/customers/):
 
 1. Under **Team**, choose **Add agent**. Enter `milo` as the name and
    “Help me manage customer relationships and follow-ups” as the role.
    Choose **Create agent** to open Milo’s workspace.
-2. In Milo’s chat, send this message.
+2. In Milo’s chat, ask for a customer tracker — or paste this exact prompt
+   to use the bundled example:
 
    > Use the Customers example in the heiko-apps skill to build an empty
    > customer tracker. Keep the Customers, Pipeline and Follow-ups pages.
@@ -86,9 +107,6 @@ key under **Models and accounts**.
    milo**, ask “Show the deal value on each follow-up card. Keep my records,
    add a test and publish the update.”
 5. After publication, open **Follow-ups**, check the value and choose **Mark done**.
-
-The [example source and tests](plugins/heiko-skills/skills/heiko-apps/examples/customers/)
-show how the pages work.
 
 ### Add an optional follow-up reminder
 
@@ -111,6 +129,8 @@ Agents can send each other a message or delegate a task. A delegation
 creates a local issue in the receiving agent’s tracker, with a brief and
 criteria for success. The sender can check the answer and report back to
 you in the original conversation.
+
+![Heiko Issues Kanban board showing Ready, In progress, In review, Blocked, and Done columns](docs/screenshots/hero-issues-board.png)
 
 To try it, add a second agent named `atlas` and send Milo this message in
 **Chat with milo**.
@@ -236,9 +256,18 @@ To try a fresh data directory while keeping your sign-in, run
 
 ## Android companion
 
-The phone connects to Heiko running on your computer. Install the arm64
-debug preview APK from a [release](https://github.com/cfcosta/heiko/releases)
-or build it on x86_64 Linux with a phone connected to adb.
+The phone connects to Heiko running on your computer over your LAN or VPN.
+Conversations, issue boards, and agent-built apps replicate live via CRDTs —
+add a record on desktop and it shows up on your phone, or edit on your phone
+and sync back when online.
+
+<p align="center">
+  <img src="docs/screenshots/hero-phone.png" alt="Heiko Android companion showing the Issues board and bottom navigation tabs" width="320" />
+</p>
+
+Install the arm64 debug preview APK from a
+[release](https://github.com/cfcosta/heiko/releases) or build it on x86_64
+Linux with a phone connected to adb.
 
 ```sh
 nix build .#heiko-phone-apk      # result/heiko-phone-debug.apk
