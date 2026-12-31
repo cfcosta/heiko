@@ -91,7 +91,8 @@ fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
             }
             sources(&path, found);
         } else if path.extension().is_some_and(|ext| ext == "rs") {
-            if name.ends_with("_tests.rs") || name == "client_tests.rs" {
+            // A `mod tests;` in a file of its own, beside or under its module.
+            if name == "tests.rs" || name.ends_with("_tests.rs") {
                 continue;
             }
             found.push(path);
