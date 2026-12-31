@@ -491,7 +491,8 @@ pub struct Request {
 }
 
 /// A handoff can carry one result. Only the sender keeps the actual
-/// proposal. The shared tracker and client receive its short summary.
+/// proposal. The shared tracker and client receive its summary, which has
+/// the same room as a reply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -499,7 +500,7 @@ pub struct Request {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-pub enum Answer<Code = super::apps::Label> {
+pub enum Answer<Code = MessageText> {
     Reply(MessageText),
     Proposal(Code),
 }

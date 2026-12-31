@@ -2731,6 +2731,10 @@ fn an_assignee_returns_work_to_the_original_sender_after_a_rename() {
     assert_eq!(result["key"], "order");
 }
 
+/// A teammate's own words from 2026-12-31, split into two paragraphs. The
+/// host refused them as an app label: one line of at most 120 bytes.
+const PROPOSED: &str = "Added Ready and Done issue counts from live statuses; added searchable purpose/responsibility team column with ‘Purpose not provided’ fallback.\n\nKept four pages, existing data, and coverage caveats. Updated focused status-count test; existing preservation and bounded-render tests remain.";
+
 #[test]
 fn a_teammate_can_propose_an_export_but_only_the_owner_can_apply_it() {
     let mut f = Fixture::with(QUIET);
@@ -2765,8 +2769,9 @@ return next.target
     assert!(call_as(&f, "fern", "app_checkout", guessed.clone()).is_err());
     assert!(call_as(&f, "atlas", "app_read", json!({"app":"notes"})).is_err());
     let propose = format!(
-        "local request = json.decode({})\n",
-        json!(offer["request"].to_string())
+        "local request = json.decode({})\nlocal summary = json.decode({})\n",
+        json!(offer["request"].to_string()),
+        json!(json!(PROPOSED).to_string())
     ) + r#"
 local shared = tools.app_checkout({request=request})
 assert(shared.data == nil and shared.view == nil and shared.app == "notes")
@@ -2797,7 +2802,7 @@ t.case("each note is a row",function()
     t.equal(#sheet.rows,2)
 end)
 ]==]
-local args = {request=request,files=files,summary="Save all notes as CSV"}
+local args = {request=request,files=files,summary=summary}
 assert(tools.app_propose(args).submitted)
 assert(tools.app_propose(args).submitted)
 return {installed=#tools.app_list({})}
@@ -2813,7 +2818,7 @@ return {installed=#tools.app_list({})}
             "title": "Export notes as CSV",
             "delivery": {
                 "kind": "assigned", "issue": offer["issue"],
-                "answer": {"kind": "proposal", "summary": "Save all notes as CSV"},
+                "answer": {"kind": "proposal", "summary": PROPOSED},
             },
         }])
     );
@@ -2827,7 +2832,8 @@ return {installed=#tools.app_list({})}
     let review = r#"
 local receipt = tools.agent_receipt({key="export"})
 assert(receipt.status.kind == "filed" and receipt.answer.kind == "proposal")
-assert(receipt.answer.summary == "Save all notes as CSV")
+assert(receipt.answer.summary:find("^Added Ready and Done"))
+assert(tools.app_review({key="export"}).summary == receipt.answer.summary)
 local review = tools.app_review({key="export"})
 assert(not review.outdated)
 local draft = tools.workspace_read({app=review.app})

@@ -9,6 +9,7 @@ use heiko_ui_plugin::{
     agents::{
         AgentId,
         Directory,
+        MessageText,
         apps::{
             App,
             AppEffect,
@@ -17,7 +18,6 @@ use heiko_ui_plugin::{
             AppValue,
             Edition,
             Export,
-            Label,
             MAX_EFFECTS,
             Sheet,
             Submit,
@@ -252,7 +252,7 @@ pub(crate) struct SharedApp {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Proposal {
     code: Revision,
-    pub(crate) summary: Label,
+    pub(crate) summary: MessageText,
 }
 
 /// A trial always runs on a copy and cannot switch the live target.
@@ -475,7 +475,7 @@ impl Registry {
         &self,
         share: &SharedApp,
         files: Files<Application>,
-        summary: Label,
+        summary: MessageText,
     ) -> anyhow::Result<Proposal> {
         let source = Package::new(files)?;
         ensure!(

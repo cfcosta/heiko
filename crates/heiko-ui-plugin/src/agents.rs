@@ -437,6 +437,35 @@ mod tests {
         assert!(NoticeKind::question(vec!["💬".repeat(MAX_TEXT + 1)]).is_err());
     }
 
+    /// A result is a result: a proposal's summary has the same room and
+    /// the same rule as a reply, in the command and in the stored answer.
+    #[hegel::test(test_cases = 200)]
+    fn a_proposal_takes_any_summary_that_a_reply_takes(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+
+        let part = tc.draw(gs::text().max_size(200));
+        let times = tc.draw(gs::integers::<usize>().max_value(60));
+        let summary = part.repeat(times);
+        let request = json!({
+            "sender": super::AgentId::allocate(), "key": "change",
+        });
+        let command = serde_json::from_value::<super::apps::Command>(json!({
+            "op": "propose", "request": request,
+            "files": {"app.luau": "return {}"}, "summary": summary,
+        }));
+        let reply = serde_json::from_value::<Answer>(
+            json!({"kind": "reply", "summary": summary}),
+        );
+        let proposal = serde_json::from_value::<Answer>(
+            json!({"kind": "proposal", "summary": summary}),
+        );
+        let accepted = MessageText::try_from(summary.as_str()).is_ok();
+        tc.note(&format!("{} characters", summary.chars().count()));
+        assert_eq!(command.is_ok(), accepted);
+        assert_eq!(reply.is_ok(), accepted);
+        assert_eq!(proposal.is_ok(), accepted);
+    }
+
     #[test]
     fn message_text_trims_then_counts_characters_and_keeps_the_string_wire_format()
      {

@@ -114,7 +114,7 @@ return {
 		object({ request = request }, { "request" }), files),
 	propose = command("propose",
 		"Test your revised files with fresh data and send one proposal back on an app handoff. Only the owner can publish it.",
-		object({ request = request, files = strings, summary = text }, { "request", "files", "summary" }),
+		object({ request = request, files = strings, summary = author.summary }, { "request", "files", "summary" }),
 		author.submitted),
 	review = command("review",
 		"Read the proposal for an app handoff you sent. Compare review.files with the current workspace draft. Merge approved edits into the current draft, then save, test and publish.",

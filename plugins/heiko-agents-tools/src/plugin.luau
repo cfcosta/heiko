@@ -436,7 +436,7 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 				.. "For a shared app, use app_propose.",
 			parameters = author.object({
 				request = author.request,
-				summary = { type = "string", maxLength = 4000 },
+				summary = author.summary,
 			}, { "request", "summary" }),
 			output_schema = author.submitted,
 			call = forward(cmd.agents.reply),

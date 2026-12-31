@@ -31,7 +31,7 @@ pub enum Command {
     Propose {
         request: super::work::Request,
         files: Files<Application>,
-        summary: Label,
+        summary: super::MessageText,
     },
     Review {
         key: super::work::RequestKey,
@@ -121,7 +121,7 @@ impl TryFrom<String> for Label {
             || text.len() > 120
             || text.contains(char::is_control)
         {
-            return Err("Use a short, nonempty line for an app label");
+            return Err("Use one line of 1 to 120 bytes for an app label");
         }
         Ok(Self(text.into()))
     }
