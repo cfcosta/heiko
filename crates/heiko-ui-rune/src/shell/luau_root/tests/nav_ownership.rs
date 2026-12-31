@@ -233,10 +233,11 @@ fn inbox_badges_follow_live_agent_notices_across_issues_and_owner_changes() {
             let phone = size.0 < 720.;
             let menu = if phone { "phone_drawer" } else { "sidebar" };
             let detail = |label: &str| {
-                view[menu]["rows"]
+                view[menu]["groups"]
                     .as_array()
                     .unwrap()
                     .iter()
+                    .flat_map(|rows| rows.as_array().unwrap())
                     .find(|row| row["label"] == label)
                     .unwrap()["detail"]
                     .as_str()
@@ -316,7 +317,9 @@ fn a_finished_run_is_the_same_word_on_every_list() {
     finished(&mut desktop);
     desktop.navigate_workspace(Route::Conversations);
     let ui = sent(&desktop, (1280.0, 800.0));
-    assert_eq!(row_statuses(&ui["sidebar"]["rows"]), expected);
+    let sidebar = ui["sidebar"]["groups"].as_array().unwrap();
+    let rows: Vec<_> = sidebar.iter().flat_map(row_statuses).collect();
+    assert_eq!(rows, expected);
     assert_eq!(row_statuses(&ui["conversations"]["rows"]), expected);
 
     let mut phone = workspace(390.0);

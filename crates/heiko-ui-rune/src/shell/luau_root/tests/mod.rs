@@ -55,9 +55,10 @@ return ui.root {{ id = "window", render = function(view, nav, body, children)
         end
     end
     local is_phone = view.state.phone_drawer ~= nil
-    if sb and sb.rows then
-        for _, row in ipairs(sb.rows) do
-            if row.kind and (row.kind.kind == "run" or row.id == "nav-conversations") then
+    for _, rows in ipairs(if sb then sb.groups else {{}}) do
+        for _, row in ipairs(rows) do
+            local listed = view.state.conversations ~= nil
+            if (row.kind.kind == "run" and not listed) or row.id == "nav-conversations" then
                 table.insert(controls, ui.button(row.label, {{ kind = "sidebar_open", row = row.id, compact = is_phone }}))
             end
         end

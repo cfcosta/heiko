@@ -166,7 +166,7 @@ impl UiPlugin for AgentsUi {
             .contribute(points::EVERYWHERE, |_: &AtApp, _| {
                 Some(NavEntry::new(
                     "Manage team",
-                    Icon::Agent,
+                    Icon::Team,
                     Link::page(OVERVIEW),
                 ))
             })

@@ -603,7 +603,7 @@ pub(super) fn element_size(
 
 #[test]
 fn client_typography_matches_gpui_display_and_section_weights() {
-    for (width, expected_title_size) in [(1200.0, 24.0), (390.0, 21.0)] {
+    for (width, expected_title_size) in [(1200.0, 18.0), (390.0, 21.0)] {
         let mut registry = Registry::<Target>::default();
         let mount = registry.mount(owner("typography")).unwrap();
         let plan = Plan::new(
@@ -688,7 +688,8 @@ fn client_typography_matches_gpui_display_and_section_weights() {
         assert_eq!(title.size, expected_title_size);
         assert_eq!(title.weight, Weight::SEMIBOLD.0);
         let section = style_of("Section heading");
-        assert_eq!(section.size, Type::HEADING.size);
+        let larger = if width < 720.0 { 1.5 } else { 0.0 };
+        assert_eq!(section.size, Type::BASE.size + larger);
         assert_eq!(section.weight, Weight::SEMIBOLD.0);
         let header_heading = style_of("Issues");
         assert_eq!(header_heading.size, Type::CONTROL.size);
@@ -704,7 +705,7 @@ fn client_status_marks_render_as_16px_rounded_square_badges() {
     fn mark_view(name: &&'static str, _: &mut Cx<&'static str>) -> El {
         let theme = Theme::heiko();
         row().items_start().child(
-            named_mark(name, &theme)
+            named_mark(name, 18.0, &theme)
                 .unwrap_or_else(|| panic!("missing mark {name}"))
                 .key("mark"),
         )

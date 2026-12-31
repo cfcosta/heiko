@@ -100,7 +100,7 @@ fn tabs(runner: &RuneScreenRunner) -> Vec<rune::ElementInfo> {
             !el.exiting
                 && el.role == "button"
                 && x > 244.
-                && y < 48.
+                && y < 40.
                 && !el.label.as_ref().is_some_and(|l| {
                     l.starts_with("Close ") || SIZES.contains(&l.as_str())
                 })
@@ -171,11 +171,12 @@ fn a_crowded_strip_keeps_every_tab_in_the_window_without_overlap() {
         assert_eq!(y, next[1]);
     }
     let [x, _, w, _] = tabs[19].rect;
-    assert!(x + w <= DESKTOP.0);
+    assert!(x + w <= DESKTOP.0, "{x} + {w}");
     assert!(
         button_by_label(&runner, "Close A run with a long title 19").is_some()
     );
-    assert!(runner.overflow_boxes().is_empty());
+    let overflow = runner.overflow_boxes();
+    assert!(overflow.is_empty(), "{overflow:?}");
 }
 
 /// An app's tab shows the app, its owner's chat, or both, and each tab

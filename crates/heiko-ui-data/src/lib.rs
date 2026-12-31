@@ -7,6 +7,7 @@
 pub mod assets;
 pub mod diff;
 pub mod format;
+pub mod identity;
 pub mod markdown;
 pub mod probe;
 pub mod syntax;

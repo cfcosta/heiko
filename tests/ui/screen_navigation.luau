@@ -245,19 +245,9 @@ local function sidebar_buttons(app, label)
 end
 
 local function desktop_sidebar_buttons(app, label)
-	local has_rail = false
-	for _, el in app:elements() do
-		if el.id == "client-list-desktop-sidebar" then
-			has_rail = true
-			break
-		end
-	end
-	if not has_rail then
-		return {}
-	end
 	local result = {}
 	for _, el in app:elements() do
-		if el.kind == "button" and el.text == label and string.sub(el.id, 1, 7) == "client-" and el.x < 244 then
+		if el.kind == "button" and el.text == label and string.sub(el.id, 1, 7) == "client-" and el.x < 236 then
 			table.insert(result, el.id)
 		end
 	end

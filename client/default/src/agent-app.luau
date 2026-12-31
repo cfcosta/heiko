@@ -376,7 +376,7 @@ local function render(
 			return piece
 		end
 		local face = ui.style(
-			ui.button(kit.initial(view.agent), action(view, { op = "show_step" :: "show_step", record = record }), key_for("app-face", record)),
+			ui.button(view.agent, action(view, { op = "show_step" :: "show_step", record = record }), key_for("app-face", record)),
 			{ variant = "chip", accessible_name = view.agent .. " changed " .. name .. ". Show the step" }
 		)
 		return kit.row({ piece, face }, "small", "center")

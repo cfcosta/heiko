@@ -22,7 +22,10 @@ use heiko_ui_client::{
     binding::{ControlKey, Handle, LocalControl, MountId, Owner, Registry},
     plan::{BindingRef, MountToken, Node, NodeKey, Plan, Style, VirtualList},
 };
-use heiko_ui_data::theme::{Palette, size};
+use heiko_ui_data::{
+    identity,
+    theme::{Palette, size},
+};
 use rune::{El, ScrollSpec, Tx, col};
 
 use self::{graph::graph_tone, marks::draw_badge_with_ink};
@@ -205,6 +208,18 @@ pub struct Frame {
     pub controls: BTreeMap<String, Handle>,
 }
 
+/// The same look with the color of `name` as its accent.
+fn with_accent(palette: &Palette, name: &str) -> Palette {
+    let color = identity::color(name);
+    Palette {
+        accent: color,
+        accent_text: color,
+        blue: color,
+        primary_hover: color,
+        ..palette.clone()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Chrome {
     Main,
@@ -213,6 +228,8 @@ pub(super) enum Chrome {
     Header,
     Footer,
     ListRow,
+    /// The strip of open tabs.
+    Tabs,
 }
 
 pub(super) fn is_structural_pane(node: &Node) -> bool {
@@ -327,6 +344,43 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             Node::Styled { style, content } => (content.as_ref(), style, true),
             node => (node, &defaults, false),
         };
+        let palette = match &style.accent {
+            Some(name) => &with_accent(self.palette, name),
+            None => self.palette,
+        };
+        let own = self.with_palette(palette);
+        let this = if style.accent.is_some() { &own } else { self };
+        this.styled(node, style, chrome, at_root, controls, input, shortcuts)
+    }
+
+    fn with_palette<'b>(&'b self, palette: &'b Palette) -> Draw<'b, S, T> {
+        Draw {
+            palette,
+            registry: self.registry,
+            mount: self.mount,
+            bindings: self.bindings,
+            on_press: Rc::clone(&self.on_press),
+            preserve_focus: self.preserve_focus,
+            child: self.child,
+            is_open: self.is_open,
+            on_virtual_range: self.on_virtual_range.clone(),
+            virtual_scroll: self.virtual_scroll,
+            compact: self.compact,
+            width: self.width,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn styled(
+        &self,
+        node: &Node,
+        style: &Style,
+        chrome: Chrome,
+        at_root: bool,
+        controls: &mut BTreeMap<String, Handle>,
+        input: &InputView<'_>,
+        shortcuts: &ShortcutHint<'_>,
+    ) -> Result<El, String> {
         let palette = self.palette;
         let tint = |quiet| {
             style

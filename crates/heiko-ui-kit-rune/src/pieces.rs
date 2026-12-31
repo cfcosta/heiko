@@ -3,6 +3,7 @@
 //! Each builder takes plain data and a [`Theme`] and returns a Rune [`El`].
 //! Callers attach keys, press handlers, and layout placement.
 
+use heiko_ui_data::identity;
 use rune::{Color, Cursor, Cycle, El, LoopSpec, col, el, row, spacer, text};
 
 use crate::{
@@ -174,6 +175,14 @@ pub fn badge(count: impl Into<String>, hot: bool, t: &Theme) -> El {
         } else {
             t.dim
         }))
+}
+
+/// How many there are, at the end of a row.
+pub fn count(count: impl Into<String>, t: &Theme) -> El {
+    text(count)
+        .font(text_style(Type::BASE.sized(12.5)))
+        .color(t.dim)
+        .shrink_by(0.0)
 }
 
 fn pill_frame(t: &Theme) -> El {
@@ -632,15 +641,41 @@ pub fn brand_mark(t: &Theme) -> El {
 /// Heiko's mark and wordmark at the top of the sidebar.
 pub fn brand(t: &Theme) -> El {
     row()
-        .w_full()
         .center_y()
         .justify_start()
         .gap(sp(2.25))
         .h(size::BRAND_ROW)
-        .px(sp(2.5))
-        .mb(sp(1.5))
+        .px(sp(1.5))
         .child(brand_mark(t))
         .child(text("heiko").font(text_style(Type::BRAND)).color(t.text))
+}
+
+/// An agent's face. Its eyes are open while it works.
+pub fn face(name: &str, working: bool, side: f32) -> El {
+    let faces = if working {
+        &crate::faces::WORKING
+    } else {
+        &crate::faces::CALM
+    };
+    row().center().size(side, side).shrink_by(0.0).child(
+        rune::icon(&faces[identity::face(name)], side)
+            .color(crate::theme::color(identity::color(name))),
+    )
+}
+
+/// The glyph of an app: the first letter of its name on its own color.
+pub fn app_glyph(name: &str, side: f32) -> El {
+    row()
+        .center()
+        .size(side, side)
+        .shrink_by(0.0)
+        .radius(side * 0.28)
+        .fill(crate::theme::color(identity::color(name)))
+        .child(
+            text(identity::letter(name))
+                .font(text_style(Type::SQUARE.sized((side * 0.62).round())))
+                .color(crate::theme::color(identity::INK)),
+        )
 }
 
 /// Visual state of a workspace square in the sidebar.
@@ -741,7 +776,7 @@ pub fn composer_shell(
         .gap(sp(2.5))
         .fill(t.card)
         .border(1.0, t.border_strong)
-        .radius(radius::BUBBLE);
+        .radius(radius::LARGE);
 
     shell = match look {
         ComposerLook::Run => shell

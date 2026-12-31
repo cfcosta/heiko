@@ -5,6 +5,7 @@
 
 pub mod assets;
 pub mod diff;
+mod faces;
 pub mod pieces;
 pub mod qr;
 pub mod theme;

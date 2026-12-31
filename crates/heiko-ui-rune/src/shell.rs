@@ -214,16 +214,14 @@ fn sidebar_brand(titlebar_inset: f32, t: &Theme) -> El {
                     ),
             )
     } else {
-        row()
-            .w_full()
-            .justify_start()
-            .child(pieces::brand(t))
-            .window_drag()
+        pieces::brand(t).window_drag()
     }
 }
 
 #[cfg(test)]
 mod sidebar_parity_tests {
+    use heiko_ui_kit_rune::theme::size;
+
     use crate::RuneScreenRunner;
 
     fn install_default_root(state: &mut crate::RuneShellState) {
@@ -293,35 +291,29 @@ mod sidebar_parity_tests {
                 .unwrap_or_else(|| panic!("missing sidebar button {label:?}"))
         };
 
-        let new_run = button_rect("New run");
-        let search = button_rect("Search");
         let conversations = button_rect("Conversations");
-        for [previous, next] in
-            [[search, conversations], [conversations, new_run]]
-        {
-            let row_step = next[1] - previous[1];
+        for action in ["Search", "New run"] {
+            let [x, y, w, h] = button_rect(action);
             assert!(
-                (row_step - 28.0).abs() < 1.0,
-                "desktop sidebar row spacing should be 28pt, got {row_step}"
+                y + h <= conversations[1] && x + w <= rail_left + rail_width,
+                "{action} should stand above the rows"
             );
         }
+        let repositories = button_rect("Repositories");
+        let row_step = repositories[1] - conversations[1];
+        assert!(
+            (row_step - size::ROW).abs() < 1.0,
+            "desktop sidebar rows should be {}pt apart, got {row_step}",
+            size::ROW
+        );
 
         let plugins = button_rect("Plugins");
+        let phones = button_rect("Phones");
+        assert_eq!(plugins[1], phones[1], "footer buttons share a line");
         assert!(
-            plugins[1] > 600.0,
-            "footer rows should sit at bottom of sidebar, got y={}",
+            plugins[1] > 840.0,
+            "the footer should sit at the bottom of the sidebar, got y={}",
             plugins[1]
-        );
-        assert!(
-            plugins[2] > rail_width * 0.75,
-            "footer row button should be full-width, got w={} in rail_width={rail_width}",
-            plugins[2]
-        );
-        assert!(
-            (plugins[0] - new_run[0]).abs() < 1.0,
-            "footer row should align with nav rows, plugins.x={} vs new_run.x={}",
-            plugins[0],
-            new_run[0]
         );
         let overflows = runner.overflow_boxes();
         assert!(

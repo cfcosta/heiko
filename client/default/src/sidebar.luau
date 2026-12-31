@@ -4,121 +4,88 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
+export type Kind =
+	{ kind: "app", agent: string, working: boolean }
+	| { kind: "agent", working: boolean }
+	| { kind: "link", icon: string }
+	| { kind: "run", status: kit.RunWord }
+
 type Row = {
-	id: string, label: string, selected: boolean, detail: string?, proposed: boolean?,
-	kind: { kind: "heading" } | { kind: "link", icon: string } | { kind: "run", status: kit.RunWord },
+	id: string, label: string, selected: boolean, detail: string?, proposed: boolean?, kind: Kind,
 }
 
-export type View = {
-	revision: string, count: number, start: number, rows: { Row }, footer_rows: { Row },
-}
+export type View = { revision: string, groups: { { Row } }, footer: { Row } }
 
-local function avatar(name:string,selected:boolean):string
-    return (if selected then "owner-filled:" else "owner:") .. kit.initial(name)
+local function face(name: string, working: boolean): string
+	return (if working then "face-working:" else "face:") .. name
 end
 
-local function row_piece(entry: Row, key_prefix: string?, compact: boolean?): heiko.Piece
-	local kind = entry.kind
-	if kind.kind == "heading" then
-		return kit.heading(entry.label)
-	end
-	local style: heiko.Style = {
-		selected = entry.selected,
-		grow = true,
-	}
-	local trailing_detail = kit.non_empty(entry.detail)
-	if kind.kind == "run" then
+-- What stands before the name of an app, an agent, a run or a place.
+local function marked(style: heiko.Style, name: string, kind: Kind): heiko.Style
+	if kind.kind == "app" then
+		style.mark = "app:" .. name
+	elseif kind.kind == "agent" then
+		style.mark = face(name, kind.working)
+	elseif kind.kind == "run" then
 		style.mark = kind.status
-		trailing_detail = nil
 	else
 		style.icon = kind.icon
-		if trailing_detail and (entry.id == "nav-new-run" or entry.id == "btn-search") then
-			if not compact then
-				local keys = string.gsub(trailing_detail, "%+", " ")
-				style.kbd = string.lower(keys)
-			end
-			trailing_detail = nil
-		elseif trailing_detail and string.sub(entry.id, 1, 10) == "nav-owner-" then
-			style.badge = trailing_detail
-			trailing_detail = nil
-		end
 	end
-	local open_key = if key_prefix then key_prefix .. "-" .. entry.id else "open"
-	local open = ui.style(ui.button(entry.label, {kind = "sidebar_open", row = entry.id}, open_key), style)
-	local pieces: {heiko.Piece} = {open}
+	return style
+end
+
+-- The page of places on a phone and the drawer over it list the same rows.
+local function open(entry: Row, style: heiko.Style, list: string?): heiko.Piece
+	style.selected = entry.selected
+	return ui.style(ui.button(entry.label, { kind = "sidebar_open", row = entry.id }, (list or "") .. entry.id), style)
+end
+
+-- "8 memories" beside "Memory" says it twice.
+local function count(detail: string?): string?
+	return if detail then string.match(detail, "^%d+") or kit.non_empty(detail) else nil
+end
+
+local function row_piece(entry: Row, list: string?): heiko.Piece
+	local style: heiko.Style = marked({ grow = true, badge = count(entry.detail) }, entry.label, entry.kind)
+	local pieces = { open(entry, style, list) }
 	if entry.proposed then
-		table.insert(pieces, kit.caption("↑", "info"))
+		table.insert(pieces, ui.style(ui.text(""), { mark = "proposed" }))
 	end
-	-- An app's row ends with the mark of the agent that made it.
-	if trailing_detail then
-		table.insert(pieces, ui.style(ui.text(""), { mark = avatar(trailing_detail, false) }))
+	if entry.kind.kind == "app" then
+		table.insert(pieces, ui.style(ui.text(""), { mark = face(entry.kind.agent, entry.kind.working) }))
 	end
-	return ui.style(ui.row(pieces), {spacing = "small", align = "center"})
+	return kit.row(pieces, "small", "center")
 end
 
-local function footer_piece(sidebar: View, compact: boolean?): heiko.Piece?
-	local footer_rows = sidebar.footer_rows
-	if #footer_rows == 0 then
-		return nil
+local function rows(sidebar: View, list: string?): heiko.Piece
+	local groups: { heiko.Piece } = {}
+	for _, group in sidebar.groups do
+		local entries: { heiko.Piece } = {}
+		for _, entry in group do
+			table.insert(entries, row_piece(entry, list))
+		end
+		table.insert(groups, kit.stack(entries, "none"))
 	end
-	local items: {heiko.Piece} = {}
-	for _, entry in footer_rows do
-		table.insert(items, row_piece(entry, "footer", compact))
-	end
-	return kit.stack(items, "none")
+	return kit.stack(groups, "large")
 end
 
-local function virtual_rows(sidebar: View, viewport: heiko.VirtualViewport?, key: string, row_height: number?, compact: boolean?): heiko.Piece
-	return kit.virtual_list({
-		key = key,
-		count = sidebar.count,
-		revision = sidebar.revision,
-		row_height = row_height or 28,
-		rows = sidebar.rows,
-		start = sidebar.start,
-		viewport = viewport,
-		id = kit.row_id,
-		render_row = function(entry: Row) return row_piece(entry, nil, compact) end,
+local function icon(name: string, glyph: string, row: string): heiko.Piece
+	return ui.style(ui.button("", { kind = "sidebar_open", row = row }, row), {
+		variant = "icon", icon = glyph, accessible_name = name,
 	})
 end
 
-local function rows(sidebar: View, viewport: heiko.VirtualViewport?, key: string, row_height: number?, compact: boolean?): heiko.Piece
-	local list = virtual_rows(sidebar, viewport, key, row_height, compact)
-	local footer = footer_piece(sidebar, compact)
-	if footer then
-		return ui.with_footer(list, footer)
-	end
-	return list
-end
-
-local function has_link(sidebar: View, label: string): boolean
-	for _, entry in sidebar.rows do
-		if entry.kind.kind == "link" and entry.label == label then return true end
-	end
-	for _, entry in sidebar.footer_rows do
-		if entry.kind.kind == "link" and entry.label == label then return true end
-	end
-	return false
-end
-
-local function render(sidebar: View, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, window: heiko.Window): heiko.Piece
-	local pieces: {heiko.Piece} = {}
+local function render(sidebar: View, children: heiko.RootChildren): heiko.Piece
+	local buttons = kit.row({ icon("Search", "search", "btn-search"), icon("New run", "plus", "nav-new-run") }, "none")
 	local brand = children["native/sidebar-brand"]
-	if brand then
-		table.insert(pieces, brand)
+	local footer: { heiko.Piece } = {}
+	for _, entry in sidebar.footer do
+		table.insert(footer, open(entry, marked({ variant = "icon", accessible_name = entry.label }, entry.label, entry.kind)))
 	end
-	table.insert(pieces, virtual_rows(sidebar, viewport, "desktop-sidebar"))
-	local mcp = window.state.mcp_contributions
-	if not window.state.agent_team and mcp and mcp.sidebar and kit.enabled(window, "heiko-mcp")
-		and not has_link(sidebar, mcp.sidebar.label) then
-		local entry = require("./mcp-contributions").render_sidebar(mcp, navigation, window.state.mcp_editor ~= nil)
-		if entry then table.insert(pieces, entry) end
-	end
-	local footer = footer_piece(sidebar)
-	if footer then
-		table.insert(pieces, footer)
-	end
-	return kit.stack(pieces, "none")
+	return ui.with_header(
+		if brand then kit.between({ brand, buttons }) else buttons,
+		ui.with_footer(rows(sidebar), ui.style(ui.row(footer), { justify = "spread", align = "center" }))
+	)
 end
 
-return table.freeze({render = render, rows = rows, avatar=avatar})
+return table.freeze({ render = render, rows = rows, face = face, marked = marked })

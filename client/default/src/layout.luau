@@ -180,7 +180,7 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 	local phone_drawer_data = state.phone_drawer
 	if sidebar_data then
 		content = heiko.ui.split(
-			require("./sidebar").render(sidebar_data, window.virtual_lists["desktop-sidebar"], navigation, children, window),
+			require("./sidebar").render(sidebar_data, children),
 			content
 		)
 	elseif phone_nav_data and phone_drawer_data then

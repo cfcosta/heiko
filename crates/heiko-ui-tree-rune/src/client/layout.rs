@@ -4,6 +4,8 @@ use heiko_ui_client::{
     binding::Handle,
     plan::{
         Alignment,
+        ButtonVariant,
+        GraphTone,
         Justify,
         Node,
         NodeKey,
@@ -41,15 +43,18 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 size::TOP_BAR
             })
             .justify_center()
-            .shrink_by(0.)
-            .fill(to_rune_color(palette.panel))
-            .border_sides(
+            .shrink_by(0.);
+        let bar = if chrome == Chrome::Rail {
+            bar.px(sp(2.0))
+        } else {
+            bar.border_sides(
                 [0.0, 0.0, size::LINE, 0.0],
                 to_rune_color(palette.hairline),
             )
             .px(sp(if self.compact { 3.0 } else { 4.0 }))
             .py(sp(1.5))
-            .child(bar_inner);
+        }
+        .child(bar_inner);
         let body =
             self.pane_body(content, chrome, controls, input, shortcuts)?;
         Ok(fill_pane(col()).children([bar, body]))
@@ -84,7 +89,6 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             col()
                 .w_full()
                 .shrink_by(0.)
-                .fill(to_rune_color(palette.panel))
                 .border_sides(
                     [size::LINE, 0.0, 0.0, 0.0],
                     to_rune_color(palette.hairline),
@@ -131,6 +135,20 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             };
             let rail_el =
                 self.node(rail, rail_chrome, controls, input, shortcuts)?;
+            // The open tabs stand on the window's ground, above the panel.
+            let (strip, content) = match content {
+                Node::Header { header, content }
+                    if outer_desktop && is_tab_strip(header) =>
+                {
+                    (Some(header.as_ref()), content.as_ref())
+                }
+                content => (None, content),
+            };
+            let strip = strip
+                .map(|strip| {
+                    self.node(strip, Chrome::Tabs, controls, input, shortcuts)
+                })
+                .transpose()?;
             let content_structural = is_structural_pane(content);
             let content_el =
                 self.node(content, Chrome::Main, controls, input, shortcuts)?;
@@ -143,9 +161,11 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 .min_h(0.)
                 .shrink_by(0.)
                 .fill(to_rune_color(if outer_desktop {
-                    palette.bg
-                } else {
                     palette.panel
+                } else if *side == SplitSide::Right {
+                    palette.aside
+                } else {
+                    palette.bg
                 }));
             if !outer_desktop {
                 let sides = if *side == SplitSide::Right {
@@ -159,14 +179,11 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             if !rail_structural {
                 rail_box = rail_box.px(sp(3.0)).py(sp(2.5));
             }
-            let mut content_box =
-                col().key("client-split-content").min_w(0.).min_h(0.).fill(
-                    to_rune_color(if outer_desktop {
-                        palette.panel
-                    } else {
-                        palette.bg
-                    }),
-                );
+            let mut content_box = col()
+                .key("client-split-content")
+                .min_w(0.)
+                .min_h(0.)
+                .fill(to_rune_color(palette.bg));
             if !content_structural {
                 content_box = content_box
                     .px(sp(if self.compact { 4.0 } else { 6.0 }))
@@ -176,24 +193,29 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             // of `h_full()`, which would push the bottom footer past the
             // viewport edge.
             let content_slot = if outer_desktop {
-                col()
+                let top = if strip.is_some() { 0.0 } else { radius::LARGE };
+                let corners = [top, top, radius::LARGE, radius::LARGE];
+                let mut slot = col()
                     .w(0.)
                     .h_full()
                     .min_w(0.)
                     .min_h(0.)
                     .grow(1.)
-                    .py(sp(2.0))
-                    .pr(sp(2.0))
-                    .child(
-                        content_box
-                            .w_full()
-                            .h(0.)
-                            .grow(1.)
-                            .radius(radius::LARGE)
-                            .clip_rounded(radius::LARGE)
-                            .border(size::LINE, to_rune_color(palette.border))
-                            .child(fill_pane(content_el)),
-                    )
+                    .pb(sp(2.0))
+                    .pr(sp(2.0));
+                slot = match strip {
+                    Some(strip) => slot.child(strip),
+                    None => slot.pt(sp(2.0)),
+                };
+                slot.child(
+                    content_box
+                        .w_full()
+                        .h(0.)
+                        .grow(1.)
+                        .corners(corners)
+                        .clip_corners(corners)
+                        .child(fill_pane(content_el)),
+                )
             } else {
                 content_box
                     .w(0.)
@@ -203,7 +225,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             };
             let mut split = fill_pane(row());
             if outer_desktop {
-                split = split.fill(to_rune_color(palette.bg));
+                split = split.fill(to_rune_color(palette.panel));
             }
             if *side == SplitSide::Right {
                 split
@@ -365,9 +387,11 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         {
             base = base.w_full();
         }
-        if style.justify == Some(Justify::End) {
-            base = base.justify_end();
-        }
+        base = match style.justify {
+            Some(Justify::End) => base.justify_end(),
+            Some(Justify::Spread) => base.w_full().justify_between(),
+            _ => base,
+        };
         let mut base = match style.align {
             None => base,
             Some(Alignment::Start) => base.items_start(),
@@ -410,7 +434,10 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         for (index, node) in children.iter().enumerate() {
             let mut item =
                 self.node(node, chrome, controls, input, shortcuts)?;
-            if rail_nav_index == Some(index) || flexible(node) {
+            let fills = split_between
+                && index == 0
+                && matches!(node, Node::Mount { .. });
+            if rail_nav_index == Some(index) || flexible(node) || fills {
                 item = item.grow(1.0).w(0.0).min_w(0.0);
             }
             rendered.push(item);
@@ -460,9 +487,16 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         let children = children
             .iter()
             .map(|node| {
-                self.node(node, child_chrome, controls, input, shortcuts)
+                let item =
+                    self.node(node, child_chrome, controls, input, shortcuts)?;
+                Ok(match own_width(node, child_chrome, self.compact) {
+                    // Its words line up with the words above it.
+                    Some(true) => item.self_start().ml(-sp(2.0)),
+                    Some(false) => item.self_start(),
+                    None => item,
+                })
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, String>>()?;
         Ok(self.reveal(
             apply_layout_style(
                 layout.gap(sp(gap)).min_w(0.0).children(children),
@@ -542,15 +576,66 @@ fn apply_layout_style(mut el: El, style: &Style, palette: &Palette) -> El {
                 to_rune_color(palette.border),
             )
         }
+        Some(Surface::Tabs) => {
+            el.h(size::TAB_STRIP).w_full().items_end().shrink_by(0.0)
+        }
+        Some(Surface::Tab) => {
+            let el = el
+                .h(size::TAB_OPEN)
+                .min_w(0.0)
+                .shrink()
+                .pl(sp(2.0))
+                .pr(sp(if style.selected == Some(true) {
+                    1.0
+                } else {
+                    2.5
+                }))
+                .corners([9.0, 9.0, 0.0, 0.0]);
+            if style.selected == Some(true) {
+                el.fill(to_rune_color(palette.bg))
+            } else {
+                el
+            }
+        }
         Some(Surface::None) | None => el,
     };
     if style.grow == Some(true) {
         el = el.grow(1.0).w(0.0).min_w(0.0);
     }
     if let Some(max_w) = style.max_width {
-        el = el.max_w(f32::from(max_w)).w_full().self_center();
+        el = el.max_w(f32::from(max_w));
+        if style.surface != Some(Surface::Tab) {
+            el = el.w_full().self_center();
+        }
     }
     el
+}
+
+fn is_tab_strip(node: &Node) -> bool {
+    matches!(node, Node::Styled { style, .. } if style.surface == Some(Surface::Tabs))
+}
+
+/// A button in a column is as wide as its words. Says whether it is one
+/// without a frame.
+fn own_width(node: &Node, chrome: Chrome, compact: bool) -> Option<bool> {
+    let default = Style::default();
+    let (style, node) = match node {
+        Node::Styled { style, content } => (style, content.as_ref()),
+        node => (&default, node),
+    };
+    if !matches!(node, Node::Button { .. })
+        || style.grow == Some(true)
+        || !matches!(chrome, Chrome::Main | Chrome::ListRow)
+    {
+        return None;
+    }
+    match style.variant {
+        Some(ButtonVariant::Ghost) if style.selected != Some(true) => {
+            Some(style.tone != Some(GraphTone::Info))
+        }
+        _ if compact => None,
+        _ => Some(false),
+    }
 }
 
 fn is_button_node(node: &Node) -> bool {

@@ -280,6 +280,8 @@ pub struct Palette<C = Color> {
     pub bg: C,
     /// The window's own ground: the sidebar, and around the panel.
     pub panel: C,
+    /// A session beside its thing.
+    pub aside: C,
     /// Cards, the composer, a selected row.
     pub card: C,
     /// Behind code inside a card, darker than the card.
@@ -365,6 +367,7 @@ impl<C: Copy> Palette<C> {
         Palette {
             bg: f(self.bg),
             panel: f(self.panel),
+            aside: f(self.aside),
             card: f(self.card),
             well: f(self.well),
             raised: f(self.raised),
@@ -426,7 +429,7 @@ impl<C: Copy> Palette<C> {
         match tone {
             Tone::Info | Tone::Warn => self.accent_text,
             Tone::Danger => self.red,
-            Tone::Good => self.green,
+            Tone::Good => self.added_text,
             Tone::Quiet => self.muted,
         }
     }
@@ -436,51 +439,52 @@ impl Palette {
     /// heiko's own look (ADR 0075): blue-black grounds, violet for
     /// actions, lime for running, pink for refused, cyan for tools.
     pub const HEIKO: Self = Self {
-        bg: Color::rgb(0x0e1118),
-        panel: Color::rgb(0x080a10),
-        card: Color::rgb(0x141823),
-        well: Color::rgb(0x0a0c12),
-        raised: Color::rgb(0x1b2030),
-        selected: Color::rgb(0x141823),
-        border: Color::rgb(0x1d2230),
-        border_strong: Color::rgb(0x2a3145),
-        rule: Color::rgb(0x2a3145),
-        hairline: Color::rgb(0x1d2230),
+        bg: Color::rgb(0x12151e),
+        panel: Color::rgb(0x0b0d13),
+        aside: Color::rgb(0x0f121a),
+        card: Color::rgb(0x1b1f2b),
+        well: Color::rgb(0x0b0d13),
+        raised: Color::rgb(0x232838),
+        selected: Color::rgb(0x1b1f2b),
+        border: Color::rgb(0x222735),
+        border_strong: Color::rgb(0x2b3142),
+        rule: Color::rgb(0x2b3142),
+        hairline: Color::rgb(0x222735),
         offset: Color::rgba(0x00000000),
-        text: Color::rgb(0xf3f5fa),
-        bright: Color::rgb(0xf3f5fa),
-        text_soft: Color::rgb(0xc8cedc),
-        muted: Color::rgb(0xaeb5c8),
-        dim: Color::rgb(0x949cb3),
-        accent: Color::rgb(0x6d5df0),
-        accent_text: Color::rgb(0xaaa0ff),
+        text: Color::rgb(0xf1f3f9),
+        bright: Color::rgb(0xf1f3f9),
+        text_soft: Color::rgb(0xc2c8d6),
+        muted: Color::rgb(0x9aa3b6),
+        dim: Color::rgb(0x8c95a8),
+        accent: Color::rgb(0x6f5ff0),
+        accent_text: Color::rgb(0xa99bff),
         accent_soft: Color::rgba(0x7b6cf23d),
         accent_border: Color::rgba(0x7b6cf280),
-        blue: Color::rgb(0xaaa0ff),
+        blue: Color::rgb(0xa99bff),
         blue_soft: Color::rgba(0x7b6cf214),
-        blue_border: Color::rgb(0x2a3145),
+        blue_border: Color::rgb(0x2b3142),
         green: Color::rgb(0xb7e667),
         green_soft: Color::rgba(0x63d6971c),
-        red: Color::rgb(0xff6f9f),
-        red_soft: Color::rgba(0xff6f9f12),
-        red_border: Color::rgba(0xff6f9f5c),
-        added_text: Color::rgb(0x63d697),
-        removed_text: Color::rgb(0xff6f9f),
+        red: Color::rgb(0xff7f93),
+        red_soft: Color::rgba(0xff7f9312),
+        red_border: Color::rgba(0xff7f935c),
+        added_text: Color::rgb(0x79dca4),
+        removed_text: Color::rgb(0xff7f93),
         scrim: Color::rgba(0x04050899),
         backdrop: Color::rgb(0x05060a),
-        border_soft: Color::rgb(0x1d2230),
+        border_soft: Color::rgb(0x222735),
         slate: Color::rgb(0x5d6580),
-        bar_idle: Color::rgb(0x2a3145),
+        bar_idle: Color::rgb(0x2b3142),
         change: Color::rgb(0xaaa0ff),
-        info_surface: Color::rgb(0x141823),
-        info_panel: Color::rgb(0x141823),
-        danger_surface: Color::rgba(0xff6f9f12),
-        danger_edge: Color::rgba(0xff6f9f5c),
+        info_surface: Color::rgb(0x1b1f2b),
+        info_panel: Color::rgb(0x1b1f2b),
+        danger_surface: Color::rgba(0xff7f9312),
+        danger_edge: Color::rgba(0xff7f935c),
         match_wash: Color::rgba(0x86d5e633),
         added_wash: Color::rgba(0x63d6971c),
-        removed_wash: Color::rgba(0xff6f9f1a),
+        removed_wash: Color::rgba(0xff7f931a),
         key_on_primary: Color::rgba(0xffffff47),
-        primary_hover: Color::rgb(0x5f4ee6),
+        primary_hover: Color::rgb(0x6655e6),
         shadow: Color::rgba(0x0000008c),
         marks: [
             Color::rgb(0x7b6cf2),
@@ -564,7 +568,7 @@ impl RoleColors<Color> {
         meter: Self::VIOLET,
         link: Self::VIOLET,
         code: Self::TOOL,
-        primary: Color::rgb(0x6d5df0),
+        primary: Color::rgb(0x6f5ff0),
         on_primary: Color::rgb(0xffffff),
         // A tool's name is in the one color of what a tool wrote,
         // whatever its kind.
@@ -862,7 +866,7 @@ impl Type {
         }
     }
 
-    const fn weight(mut self, weight: Weight) -> Self {
+    pub const fn weight(mut self, weight: Weight) -> Self {
         self.weight = Some(weight);
         self
     }
@@ -899,7 +903,7 @@ impl Type {
     pub const PAGE_TITLE: Self =
         Self::new(26.).weight(Weight::SEMIBOLD).leading(1.25);
     /// A measured number set large: a probability, a count.
-    pub const FIGURE: Self = Self::new(22.)
+    pub const FIGURE: Self = Self::new(24.)
         .weight(Weight::MEDIUM)
         .monospace()
         .leading(1.);
@@ -981,6 +985,27 @@ impl Type {
     }
 }
 
+/// What apps and agents are told apart by.
+pub mod identity {
+    use super::Color;
+
+    /// Light enough for dark writing on them. None of them is a state's color.
+    pub const COLORS: [Color; 9] = [
+        Color::rgb(0x8edb86),
+        Color::rgb(0xa99bff),
+        Color::rgb(0x74b2ff),
+        Color::rgb(0xff93c4),
+        Color::rgb(0x5fd3c1),
+        Color::rgb(0x9adcf2),
+        Color::rgb(0xe7a6ff),
+        Color::rgb(0xff8d92),
+        Color::rgb(0xb9b3ff),
+    ];
+
+    /// What is written on one of the [`COLORS`].
+    pub const INK: Color = Color::rgb(0x11131c);
+}
+
 /// Corner radii, in px. The content panel and its cards are rounded a
 /// little, controls a little less, and status marks are rounded squares.
 pub mod radius {
@@ -995,13 +1020,11 @@ pub mod radius {
     /// Fields, cards inside the chat, boxes.
     pub const BOX: f32 = 8.;
     /// Cards that stand on their own, and the content panel.
-    pub const LARGE: f32 = 10.;
+    pub const LARGE: f32 = 12.;
     /// Panels on task screens.
     pub const CARD: f32 = 10.;
     /// The phone's run cards.
     pub const TILE: f32 = 10.;
-    /// The composer and a message.
-    pub const BUBBLE: f32 = 12.;
     /// The tops of bottom sheets.
     pub const SHEET: f32 = 14.;
     /// The phone preview's frame.
@@ -1052,11 +1075,11 @@ pub mod size {
     /// A border, a rule, the feed's line.
     pub const LINE: f32 = 1.;
     /// The sidebar's width.
-    pub const SIDEBAR: f32 = 244.;
+    pub const SIDEBAR: f32 = 236.;
     /// The brand's row and the switcher's row.
-    pub const BRAND_ROW: f32 = 30.;
+    pub const BRAND_ROW: f32 = 32.;
     /// The brand's mark.
-    pub const BRAND_MARK: f32 = 22.;
+    pub const BRAND_MARK: f32 = 20.;
     pub const BRAND_BAR_W: f32 = 10.;
     pub const BRAND_BAR_H: f32 = 2.5;
     /// A workspace's square.
@@ -1075,7 +1098,7 @@ pub mod size {
     pub const ICON_BUTTON: f32 = 26.;
     pub const ICON_BUTTON_TOUCH: f32 = 40.;
     /// A sidebar row, and one in a menu.
-    pub const ROW: f32 = 28.;
+    pub const ROW: f32 = 27.;
     /// Buttons: small, base, medium, and a phone's answer.
     pub const BUTTON_SMALL: f32 = 24.;
     pub const BUTTON: f32 = 28.;
@@ -1095,7 +1118,10 @@ pub mod size {
     pub const SEGMENT: f32 = 28.;
     pub const SEGMENT_MIN: f32 = 34.;
     /// The content panel's top bar.
-    pub const TOP_BAR: f32 = 44.;
+    pub const TOP_BAR: f32 = 42.;
+    /// The open tabs above the panel, and one of them.
+    pub const TAB_STRIP: f32 = 40.;
+    pub const TAB_OPEN: f32 = 32.;
     /// The least height of the new-run composer's field.
     pub const COMPOSER_NEW: f32 = 112.;
     /// The chat's column, and a page's.
@@ -1287,11 +1313,10 @@ mod tests {
     #[test]
     fn corners_are_rounded_and_grow_with_what_they_hold() {
         use radius::*;
-        let scale = [BAR, SMALL, CONTROL, BOX, LARGE, BUBBLE, SHEET, DEVICE];
+        let scale = [BAR, SMALL, CONTROL, BOX, CARD, LARGE, SHEET, DEVICE];
         assert!(scale.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(TAG, CONTROL);
         assert_eq!(SELECTED, CONTROL);
-        assert_eq!(CARD, LARGE);
     }
 
     /// WCAG relative luminance of an opaque color.
@@ -1350,7 +1375,7 @@ mod tests {
     #[test]
     fn the_grounds_step_up_from_the_window_to_a_raised_surface() {
         let p = Palette::HEIKO;
-        let steps = [p.panel, p.well, p.bg, p.card, p.raised];
+        let steps = [p.well, p.aside, p.bg, p.card, p.raised];
         assert!(
             steps
                 .windows(2)

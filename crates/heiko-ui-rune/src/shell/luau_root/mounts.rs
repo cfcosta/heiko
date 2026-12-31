@@ -18,15 +18,8 @@ pub(super) struct NavigationList {
 }
 
 pub(super) fn navigation_lists() -> BTreeMap<&'static str, NavigationList> {
-    use native_slots::widgets::{
-        CONVERSATION_LIST_KEY,
-        SIDEBAR_DRAWER_KEY,
-        SIDEBAR_LIST_KEY,
-    };
+    use native_slots::widgets::CONVERSATION_LIST_KEY;
     [
-        (SIDEBAR_LIST_KEY, "sidebar"),
-        (SIDEBAR_DRAWER_KEY, "phone_drawer"),
-        ("phone-more", "more"),
         (ui_state::setup_helpers::REPO_LIST, "repository_rows"),
         (CONVERSATION_LIST_KEY, "conversations"),
     ]

@@ -55,9 +55,20 @@ pub struct ConversationsState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SidebarRowKind {
-    Heading,
-    Link { icon: &'static str },
-    Run { status: &'static str },
+    /// An app, and the agent that made it.
+    App {
+        agent: String,
+        working: bool,
+    },
+    Agent {
+        working: bool,
+    },
+    Link {
+        icon: &'static str,
+    },
+    Run {
+        status: &'static str,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -76,10 +87,10 @@ pub struct SidebarRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SidebarPageState {
     pub revision: String,
-    pub count: usize,
-    pub start: usize,
-    pub rows: Vec<SidebarRow>,
-    pub footer_rows: Vec<SidebarRow>,
+    /// Each group stands apart from the next.
+    pub groups: Vec<Vec<SidebarRow>>,
+    /// Places that are not part of the day's work.
+    pub footer: Vec<SidebarRow>,
 }
 
 /// How much of a tab shows (ADR 0093): the thing it is about, the session

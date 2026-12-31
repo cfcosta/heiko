@@ -26,7 +26,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		})
 		else ui.style(ui.button(owner_name .. " ▾", kit.dispatch({ kind = "open_overlay", id = DRAWER }), "phone-menu"), {
 			accessible_name = "Menu",
-			mark = sidebar.avatar(owner_name,true),
+			mark = sidebar.face(owner_name, false),
 			variant = "ghost",
 		})
 	local actions = kit.row({
@@ -104,7 +104,8 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		ui.button("More options", kit.dispatch({ kind = "phone_tab", tab = "more" }), "phone-menu-options"),
 	}
 	local drawer_data: sidebar.View = state.phone_drawer
-	local rows = sidebar.rows(drawer_data, window.virtual_lists["phone-sidebar"], "phone-sidebar", 48, true)
+	local footer: sidebar.View = { revision = drawer_data.revision, groups = { drawer_data.footer }, footer = {} }
+	local rows = kit.stack({ sidebar.rows(drawer_data), sidebar.rows(footer) }, "large")
 	local menu = ui.with_header(kit.row(tools, "small"), rows)
 	local drawer = ui.overlay({
 		id = DRAWER,

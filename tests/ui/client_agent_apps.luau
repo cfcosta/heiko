@@ -542,9 +542,6 @@ t.screen("client_agent_apps owner changes separate messages and expose the right
     local other=send(app,"Send")
     t.equal(other.action,{ act = "for", agent = f.actor("beta"), operation = { say = "Follow up with Orbit" } })
     finish(app,other)
-    t.equal(ui.has_text(app,"Triggers and timers"),false)
-    app:click("More")
-    ui.assert_default_root(app)
     t.equal(ui.has_text(app,"Triggers and timers"),true)
     app:click("Manage team")
     ui.assert_default_root(app)
@@ -823,10 +820,6 @@ for _, mode in { "desktop", "phone" } do
 		app:assert_text("No apps yet")
 		ui.assert_not_text(app, "All caught up")
 		ui.assert_not_text(app, "Runs waiting for your input and completed updates appear here.")
-		if mode == "desktop" then
-			ui.assert_button_absent(app, "New run")
-		end
-
 		if mode == "desktop" then
 			-- Desktop chat rail is open, so quick suggestions prefill the chat composer.
 			ui.click_button(app, "Build an app")

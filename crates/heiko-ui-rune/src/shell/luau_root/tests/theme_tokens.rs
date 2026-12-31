@@ -195,20 +195,18 @@ fn client_theme_tokens_use_native_geometry_focus_and_accessibility() {
             .iter()
             .find(|el| el.text.as_deref() == Some("Résumé des modifications"))
             .unwrap();
+        // Words are larger on a phone.
         assert_eq!(
             title.text_style.as_ref().unwrap().size,
-            if large {
-                Type::HEADING.size
-            } else {
-                Type::CAPTION.size
-            }
+            if large { Type::BASE.size } else { 12.5 }
+                + if width < 720.0 { 1.5 } else { 0.0 }
         );
         assert_eq!(
             title.text_color,
             Some(heiko_ui_kit_rune::theme::color(if large {
                 palette.bright
             } else {
-                palette.text_soft
+                palette.dim
             }))
         );
         let first = named("Ouvrir l’analyse détaillée");

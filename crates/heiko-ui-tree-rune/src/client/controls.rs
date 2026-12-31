@@ -14,10 +14,13 @@ use heiko_ui_client::{
         Surface,
     },
 };
-use heiko_ui_data::theme::{IconSize, Type, Weight, radius, size};
+use heiko_ui_data::{
+    identity,
+    theme::{IconSize, Type, Weight, radius, size},
+};
 use heiko_ui_kit_rune::{
     assets::{Icon, icon as kit_icon},
-    pieces::{self, SquareLook},
+    pieces,
     theme::Theme,
 };
 use rune::{Cursor, El, col, el, row, spacer};
@@ -309,13 +312,18 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         let is_pill = variant == Some(ButtonVariant::Pill);
         let is_check = variant == Some(ButtonVariant::Check);
         let is_switch = variant == Some(ButtonVariant::Switch);
+        let is_icon = variant == Some(ButtonVariant::Icon);
         let quiet = to_rune_color(if disabled {
             palette.muted
-        } else if is_primary || selected {
+        } else if is_primary {
+            self.primary_ink()
+        } else if selected {
             palette.bright
         } else if is_danger {
             palette.red
         } else if matches!(chrome, Chrome::Header | Chrome::Footer)
+            || chrome == Chrome::Tabs
+            || chrome == Chrome::Rail
             || is_ghost
             || is_tab
         {
@@ -328,10 +336,13 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         } else {
             tint(quiet).unwrap_or(quiet)
         };
-        let leading_mark = style
-            .mark
-            .as_deref()
-            .and_then(|name| named_mark(name, &theme));
+        let leading_mark = style.mark.as_deref().and_then(|name| {
+            named_mark(
+                name,
+                if chrome == Chrome::Tabs { 16.0 } else { 18.0 },
+                &theme,
+            )
+        });
         let leading_icon =
             style.icon.as_deref().and_then(named_icon).map(|glyph| {
                 let icon_ink = if chrome == Chrome::Footer && selected {
@@ -342,7 +353,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     to_rune_color(if selected {
                         palette.bright
                     } else {
-                        palette.text_soft
+                        palette.dim
                     })
                 };
                 let icon_sz = if chrome == Chrome::Footer {
@@ -355,7 +366,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         let trailing_badge = style
             .badge
             .as_deref()
-            .map(|count| pieces::badge(count, true, &theme));
+            .map(|count| pieces::count(count, &theme));
         let trailing_kbd =
             style.kbd.as_deref().map(|keys| pieces::kbd(keys, &theme));
         let label_ty = if is_pill || is_segment || chrome == Chrome::ListRow {
@@ -376,18 +387,15 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             text_styled_weighted(label.clone(), label_ty, Weight::SEMIBOLD, ink)
                 .truncate()
         } else {
-            text_styled(label.clone(), label_ty, ink).truncate()
+            let t = text_styled(label.clone(), label_ty, ink).truncate();
+            if chrome == Chrome::Tabs {
+                t.shrink().min_w(0.0)
+            } else {
+                t
+            }
         };
         let body = if is_chip {
-            pieces::workspace_square(
-                label.clone(),
-                if selected {
-                    SquareLook::Current
-                } else {
-                    SquareLook::Dim
-                },
-                &theme,
-            )
+            pieces::face(label, false, size::SQUARE)
         } else if is_check {
             let check_box = if selected {
                 row()
@@ -487,6 +495,8 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             let mut content = row().center_y().gap(sp(2.0)).min_w(0.0);
             if chrome == Chrome::Rail || growing_tab {
                 content = content.w_full();
+            } else if chrome == Chrome::Tabs {
+                content = content.shrink();
             }
             if let Some(mark) = leading_mark {
                 content = content.child(mark);
@@ -494,7 +504,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             if let Some(ic) = leading_icon {
                 content = content.child(ic);
             }
-            if !label.is_empty() {
+            if !label.is_empty() && !is_icon {
                 content = content.child(label_text);
             }
             if chrome == Chrome::Rail
@@ -530,22 +540,28 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
 
         if is_chip {
             button = button.center().shrink_by(0.0).radius(radius::TAG);
+        } else if is_icon {
+            let side = if self.compact {
+                size::ICON_BUTTON_TOUCH
+            } else {
+                size::BUTTON
+            };
+            button = button
+                .center()
+                .size(side, side)
+                .shrink_by(0.0)
+                .radius(radius::CONTROL);
+            if selected {
+                button = button.fill(to_rune_color(palette.raised));
+            }
         } else if is_primary {
             button = button
                 .px(sp(3.0))
-                .min_h(if self.compact {
-                    size::BUTTON_TOUCH
-                } else {
-                    size::BUTTON_MEDIUM
-                })
                 .center()
                 .shrink_by(0.0)
                 .radius(radius::CONTROL)
                 .fill(to_rune_color(palette.accent))
                 .border(size::LINE, to_rune_color(palette.accent));
-            if !self.compact && chrome == Chrome::Main {
-                button = button.self_start();
-            }
         } else if is_danger {
             button = button
                 .px(sp(3.0))
@@ -554,9 +570,6 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 .radius(radius::CONTROL)
                 .fill(to_rune_color(palette.danger_surface))
                 .border(size::LINE, to_rune_color(palette.red_border));
-            if !self.compact && chrome == Chrome::Main {
-                button = button.self_start();
-            }
         } else if is_secondary {
             button = button
                 .px(sp(3.0))
@@ -565,9 +578,6 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 .radius(radius::CONTROL)
                 .fill(to_rune_color(palette.card))
                 .border(size::LINE, to_rune_color(palette.border_strong));
-            if !self.compact && chrome == Chrome::Main {
-                button = button.self_start();
-            }
         } else if is_tab {
             let b = button
                 .px(sp(2.5))
@@ -642,6 +652,12 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             }
         } else {
             button = match chrome {
+                Chrome::Tabs => button
+                    .px(sp(1.0))
+                    .shrink()
+                    .min_h(size::BUTTON_SMALL)
+                    .center_y()
+                    .radius(radius::CONTROL),
                 Chrome::Rail => {
                     let b = button
                         .min_h(if self.compact {
@@ -649,7 +665,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         } else {
                             size::ROW
                         })
-                        .px(sp(2.5))
+                        .px(sp(2.0))
                         .center_y()
                         .justify_start()
                         .radius(radius::CONTROL);
@@ -684,45 +700,36 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     }
                 }
                 Chrome::ListRow => {
-                    let mut b = button
+                    let b = button
                         .px(sp(1.0))
                         .min_h(size::BUTTON_SMALL)
                         .center_y()
                         .justify_start()
                         .radius(radius::CONTROL);
-                    if !self.compact {
-                        b = b.self_start();
-                    }
                     if selected {
                         b.fill(to_rune_color(palette.raised))
                     } else {
                         b
                     }
                 }
-                Chrome::Main | Chrome::MainAligned => {
-                    let mut b = button
-                        .px(sp(3.0))
-                        .max_w(self.width)
-                        .center()
-                        .radius(radius::CONTROL)
-                        .fill(to_rune_color(if selected {
-                            palette.raised
+                Chrome::Main | Chrome::MainAligned => button
+                    .px(sp(3.0))
+                    .max_w(self.width)
+                    .center()
+                    .radius(radius::CONTROL)
+                    .fill(to_rune_color(if selected {
+                        palette.raised
+                    } else {
+                        palette.card
+                    }))
+                    .border(
+                        size::LINE,
+                        to_rune_color(if selected {
+                            palette.accent_border
                         } else {
-                            palette.card
-                        }))
-                        .border(
-                            size::LINE,
-                            to_rune_color(if selected {
-                                palette.accent_border
-                            } else {
-                                palette.border
-                            }),
-                        );
-                    if !self.compact && chrome == Chrome::Main {
-                        b = b.self_start();
-                    }
-                    b
-                }
+                            palette.border
+                        }),
+                    ),
             };
         }
 
@@ -735,7 +742,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     button.keyboard_focus_only().preserve_focus_on_press(true);
             }
             let hover = to_rune_color(if is_primary {
-                palette.blue
+                palette.primary_hover
             } else if is_danger {
                 palette.red_soft
             } else {
@@ -760,6 +767,19 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             button = button.grow(1.0).w(0.0).min_w(0.0);
         }
         Ok(button)
+    }
+
+    /// Writing on the accent: dark on a light one.
+    fn primary_ink(&self) -> heiko_ui_data::theme::Color {
+        let fill = self.palette.accent;
+        let light = u32::from(fill.red()) * 3
+            + u32::from(fill.green()) * 6
+            + u32::from(fill.blue());
+        if light > 1500 {
+            identity::INK
+        } else {
+            self.palette.bright
+        }
     }
 
     /// The whole of `content` takes a press. The writing in another field

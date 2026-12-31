@@ -37,7 +37,7 @@ export type RunControls =
 export type Tone = "neutral" | "good" | "warn" | "bad" | "info"
 
 export type Style = {
-	text: ("caption" | "body" | "heading" | "title" | "mono")?,
+	text: ("caption" | "body" | "heading" | "title" | "mono" | "figure")?,
 	tone: Tone?,
 	spacing: ("none" | "small" | "normal" | "large")?,
 	align: ("start" | "center" | "end")?,
@@ -48,14 +48,15 @@ export type Style = {
 	mark: string?,
 	kbd: string?,
 	badge: string?,
-	variant: ("primary" | "secondary" | "ghost" | "danger" | "chip" | "tab" | "segment" | "pill" | "check")?,
-	justify: ("start" | "between" | "end")?,
-	surface: ("none" | "card" | "panel" | "inset" | "segmented" | "drop_zone" | "outline" | "table_head")?,
+	variant: ("primary" | "secondary" | "ghost" | "danger" | "chip" | "tab" | "segment" | "pill" | "check" | "icon")?,
+	justify: ("start" | "between" | "spread" | "end")?,
+	surface: ("none" | "card" | "panel" | "inset" | "segmented" | "drop_zone" | "outline" | "table_head" | "tabs" | "tab")?,
 	grow: boolean?,
 	max_width: number?,
 	meter: string?,
 	stick_bottom: boolean?,
 	reveal: string?,
+	accent: string?,
 }
 
 export type InputOptions = {

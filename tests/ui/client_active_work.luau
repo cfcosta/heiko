@@ -122,7 +122,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:assert_route('Run(RunId("beta-idle"))')
 
 			-- A new request always returns to the personal workspace.
-			if mode == "desktop" then click_button(app, "More") end
 			click_button(app, "New run")
 			app:assert_route("NewRun")
 			ui.click(app, "composer-input")

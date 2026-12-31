@@ -89,10 +89,16 @@ pub enum Icon {
     Thing,
     Both,
     Session,
+    /// The plugins: a piece of a puzzle.
+    Puzzle,
+    /// An issue: a circle that calls out.
+    Issue,
+    /// The agents: two people.
+    Team,
 }
 
 impl Icon {
-    pub const ALL: [Self; 61] = [
+    pub const ALL: [Self; 64] = [
         Self::Check,
         Self::Spinner,
         Self::Blocked,
@@ -154,6 +160,9 @@ impl Icon {
         Self::Thing,
         Self::Both,
         Self::Session,
+        Self::Puzzle,
+        Self::Issue,
+        Self::Team,
     ];
 
     pub fn path(self) -> &'static str {
@@ -214,6 +223,9 @@ impl Icon {
             Self::Spark => "icons/spark.svg",
             Self::Up => "icons/up.svg",
             Self::Shield => "icons/shield.svg",
+            Self::Puzzle => "icons/puzzle.svg",
+            Self::Issue => "icons/issue.svg",
+            Self::Team => "icons/team.svg",
             Self::Goal => "icons/goal.svg",
             Self::More => "icons/more.svg",
             Self::Thing => "icons/thing.svg",

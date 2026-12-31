@@ -28,7 +28,7 @@ fn client_done_and_idle_status_marks_have_distinct_colors() {
     fn mark_view(name: &&'static str, _: &mut Cx<&'static str>) -> El {
         let theme = Theme::heiko();
         row().items_start().child(
-            named_mark(name, &theme)
+            named_mark(name, 18.0, &theme)
                 .unwrap_or_else(|| panic!("missing mark {name}"))
                 .key("mark"),
         )

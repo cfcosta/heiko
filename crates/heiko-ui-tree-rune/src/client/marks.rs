@@ -2,7 +2,7 @@ use heiko_ui_client::plan::{Style, TextHierarchy};
 use heiko_ui_data::theme::{IconSize, Palette, Type, radius, size};
 use heiko_ui_kit_rune::{
     assets::{Icon, State, icon as kit_icon},
-    pieces::{self, SquareLook},
+    pieces,
     theme::Theme,
 };
 use rune::{El, col, el, row};
@@ -19,6 +19,15 @@ use crate::style::{
 };
 
 impl<S: 'static, T: Eq> Draw<'_, S, T> {
+    /// A phone is read from closer, with a thumb on it.
+    fn sized(&self, ty: Type) -> Type {
+        if self.compact {
+            ty.sized(ty.size + 1.5)
+        } else {
+            ty
+        }
+    }
+
     pub(super) fn render_text(
         &self,
         label: &str,
@@ -52,15 +61,22 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         .shrink_by(0.0)
                 }
             }
+            (TextHierarchy::Figure, _) => text_styled(
+                label.to_owned(),
+                Type::FIGURE,
+                tint(to_rune_color(palette.bright))
+                    .unwrap_or_else(|| to_rune_color(palette.bright)),
+            )
+            .truncate(),
             (TextHierarchy::Heading, Chrome::Rail) => text_styled(
                 label.to_owned(),
                 Type::LABEL,
-                tint(to_rune_color(palette.muted))
-                    .unwrap_or_else(|| to_rune_color(palette.muted)),
+                tint(to_rune_color(palette.dim))
+                    .unwrap_or_else(|| to_rune_color(palette.dim)),
             )
-            .pt(sp(3.0))
+            .pt(sp(2.5))
             .pb(sp(1.0))
-            .px(sp(2.5))
+            .px(sp(2.0))
             .role("heading")
             .level(2),
             (TextHierarchy::Heading, Chrome::Header) => text_styled(
@@ -74,7 +90,9 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             .level(2),
             (TextHierarchy::Heading, _) => text_wrapped(
                 label.to_owned(),
-                Type::PAGE_TITLE.sized(Type::HEADING.size),
+                self.sized(
+                    Type::BASE.weight(heiko_ui_data::theme::Weight::SEMIBOLD),
+                ),
                 tint(to_rune_color(palette.bright))
                     .unwrap_or_else(|| to_rune_color(palette.bright)),
             )
@@ -108,12 +126,15 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             }
             (
                 TextHierarchy::Caption,
-                Chrome::Main | Chrome::MainAligned | Chrome::ListRow,
+                Chrome::Main
+                | Chrome::MainAligned
+                | Chrome::ListRow
+                | Chrome::Tabs,
             ) => {
-                let quiet = to_rune_color(palette.text_soft);
+                let quiet = to_rune_color(palette.dim);
                 text_wrapped(
                     label.to_owned(),
-                    Type::CAPTION,
+                    self.sized(Type::BASE.sized(12.5)),
                     tint(quiet).unwrap_or(quiet),
                 )
             }
@@ -138,7 +159,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 let quiet = to_rune_color(palette.text);
                 text_wrapped(
                     label.to_owned(),
-                    Type::BODY,
+                    self.sized(Type::BASE),
                     tint(quiet).unwrap_or(quiet),
                 )
             }
@@ -148,7 +169,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             if let Some(mark) = style
                 .mark
                 .as_deref()
-                .and_then(|name| named_mark(name, &theme))
+                .and_then(|name| named_mark(name, 18.0, &theme))
             {
                 r = r.child(mark);
             }
@@ -212,7 +233,7 @@ fn draw_tick_meter(
 pub(super) fn named_icon(name: &str) -> Option<Icon> {
     match name {
         "inbox" => Some(Icon::Target),
-        "issues" => Some(Icon::Text),
+        "issues" => Some(Icon::Issue),
         "ask" => Some(Icon::Question),
         _ => Icon::named(name),
     }
@@ -297,12 +318,26 @@ fn filled_status_mark(
         .child(rune::icon(glyph, MARK_GLYPH_SIZE).color(t.panel))
 }
 
-pub(super) fn named_mark(name: &str, t: &Theme) -> Option<El> {
-    if let Some(letters) = name.strip_prefix("owner-filled:") {
-        return Some(pieces::workspace_square(letters, SquareLook::Filled, t));
+pub(super) fn named_mark(name: &str, side: f32, t: &Theme) -> Option<El> {
+    if let Some(app) = name.strip_prefix("app:") {
+        return Some(pieces::app_glyph(app, side));
     }
-    if let Some(letters) = name.strip_prefix("owner:") {
-        return Some(pieces::workspace_square(letters, SquareLook::Current, t));
+    if let Some(agent) = name.strip_prefix("face:") {
+        return Some(pieces::face(agent, false, side));
+    }
+    if let Some(agent) = name.strip_prefix("face-working:") {
+        return Some(pieces::face(agent, true, side));
+    }
+    if name == "proposed" {
+        return Some(
+            row()
+                .center()
+                .size(MARK_BADGE_SIZE, MARK_BADGE_SIZE)
+                .radius(MARK_BADGE_RADIUS)
+                .shrink_by(0.0)
+                .border(1.5, t.accent_text)
+                .child(kit_icon(Icon::Push, IconSize(9.0), t.accent_text)),
+        );
     }
     let state = match name {
         "running" | "working" => State::Working,

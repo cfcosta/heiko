@@ -9,6 +9,7 @@ use heiko_ui_client::{
     binding::Owner,
     plan::Node as PlanNode,
 };
+use heiko_ui_kit_rune::theme::sp;
 use heiko_ui_plugin::tree::{Act, Node as PluginNode, PieceSource};
 use rune::{Cx, El, ScrollSpec, col, el, text};
 use serde_json::{Value, json};
@@ -96,7 +97,9 @@ fn render(piece: &Value, width: f32) -> Result<El, String> {
         width,
     }
     .render()?;
-    Ok(el().w(width).child(drawn.w_full()))
+    // The space a page has around it in the app.
+    let around = sp(if width < 720.0 { 4.0 } else { 6.0 });
+    Ok(el().w(width).px(around).child(drawn.w_full()))
 }
 
 pub(super) fn tree_sandbox_view(

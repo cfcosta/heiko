@@ -127,10 +127,21 @@ icon_static!(
     "heiko-settings",
     r#"<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>"#
 );
+icon_static!(IC_RUNS, "heiko-runs", board!("M4.2 2.9v8.2l7-4.1z", 1.4));
 icon_static!(
-    IC_RUNS,
-    "heiko-runs",
-    board!("M2.5 3.8h9M2.5 7h9M2.5 10.2h5.5", 1.4)
+    IC_PUZZLE,
+    "heiko-puzzle",
+    r#"<path d="M4 8h4.2a2.6 2.6 0 1 1 4.6 0H17v4.2a2.6 2.6 0 1 1 0 4.6V21H4z"/>"#
+);
+icon_static!(
+    IC_ISSUE,
+    "heiko-issue",
+    r#"<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16.2h.01"/>"#
+);
+icon_static!(
+    IC_TEAM,
+    "heiko-team",
+    r#"<circle cx="9" cy="8" r="3.6"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.8a3.6 3.6 0 0 1 0 6.5M18.4 14.4a6.5 6.5 0 0 1 3.1 5.6"/>"#
 );
 icon_static!(
     IC_MEMORY,
@@ -411,6 +422,9 @@ pub fn rune_icon(icon: Icon) -> &'static rune::Icon {
         Icon::Spark => &IC_SPARK,
         Icon::Up => &IC_UP,
         Icon::Shield => &IC_SHIELD,
+        Icon::Puzzle => &IC_PUZZLE,
+        Icon::Issue => &IC_ISSUE,
+        Icon::Team => &IC_TEAM,
         Icon::Goal => &IC_GOAL,
         Icon::More => &IC_MORE,
         Icon::Thing => &IC_THING,

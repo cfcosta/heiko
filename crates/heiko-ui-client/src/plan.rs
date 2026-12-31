@@ -858,7 +858,11 @@ impl Budget {
             text || matches!(node, Node::Badge { .. } | Node::Button { .. });
         let layout = matches!(node, Node::Row { .. } | Node::Stack { .. });
         let button = matches!(node, Node::Button { .. });
-        if !(tintable || layout) {
+        let only_accent = Style {
+            accent: style.accent.clone(),
+            ..Style::default()
+        };
+        if !(tintable || layout || *style == only_accent) {
             return Err(error(
                 path,
                 "style requires text, a badge, a layout or a button",
@@ -871,7 +875,12 @@ impl Budget {
             ("align", style.align.is_none() || layout),
             ("accessible_name", style.accessible_name.is_none() || button),
             ("disabled", style.disabled.is_none() || button),
-            ("selected", style.selected.is_none() || button),
+            (
+                "selected",
+                style.selected.is_none()
+                    || button
+                    || style.surface == Some(Surface::Tab),
+            ),
             ("icon", style.icon.is_none() || button || text),
             ("mark", style.mark.is_none() || button || text),
             ("kbd", style.kbd.is_none() || button),
@@ -899,6 +908,7 @@ impl Budget {
             ("badge", style.badge.as_deref()),
             ("meter", style.meter.as_deref()),
             ("reveal", style.reveal.as_deref()),
+            ("accent", style.accent.as_deref()),
         ] {
             if let Some(text) = value {
                 self.charge(text, &format!("{path}.{field}"))?;

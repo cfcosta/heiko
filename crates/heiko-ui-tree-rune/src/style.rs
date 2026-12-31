@@ -94,7 +94,7 @@ pub(crate) fn title_type(compact: bool) -> Type {
     let size = if compact {
         Type::PHONE_TITLE.size
     } else {
-        24.0
+        18.0
     };
     Type::PAGE_TITLE.sized(size)
 }

@@ -2,7 +2,7 @@
 -- The open apps and runs (ADR 0093).
 local heiko = require("@heiko")
 local ui = heiko.ui
-local kit = require("./ui-kit")
+local sidebar = require("./sidebar")
 
 -- How much of a tab shows: its app, its session, or both.
 export type Size = "thing" | "both" | "session"
@@ -11,14 +11,14 @@ export type Tab = {
 	title: string,
 	selected: boolean,
 	size: { now: Size, all: { Size } }?,
-	kind: { kind: "link", icon: string } | { kind: "run", status: kit.RunWord },
+	kind: sidebar.Kind,
 }
 
 -- A crowded strip has room to close only the tab on show.
 local CROWDED = 7
 
 local SIZES: { [string]: { [Size]: string } } = {
-	link = { thing = "App only", both = "App and chat", session = "Chat only" },
+	app = { thing = "App only", both = "App and chat", session = "Chat only" },
 	run = { thing = "Changes only", both = "Changes and session", session = "Session only" },
 }
 
@@ -54,12 +54,7 @@ end
 local function render(tabs: { Tab }): heiko.Piece
 	local pieces: { heiko.Piece } = {}
 	for _, tab in tabs do
-		local style: heiko.Style = { variant = "tab", selected = tab.selected, grow = true }
-		if tab.kind.kind == "run" then
-			style.mark = tab.kind.status
-		else
-			style.icon = tab.kind.icon
-		end
+		local style = sidebar.marked({ selected = tab.selected }, tab.title, tab.kind)
 		local parts = {
 			ui.style(ui.button(tab.title, { kind = "tab_open", tab = tab.id }, "open-" .. tab.id), style),
 		}
@@ -67,12 +62,16 @@ local function render(tabs: { Tab }): heiko.Piece
 			local close = ui.button("×", { kind = "tab_close", tab = tab.id }, "close-" .. tab.id)
 			table.insert(parts, ui.style(close, { variant = "ghost", accessible_name = "Close " .. tab.title }))
 		end
-		table.insert(pieces, ui.style(ui.row(parts), { spacing = "none", align = "center", grow = true, max_width = 200 }))
+		table.insert(pieces, ui.style(ui.row(parts), {
+			surface = "tab", selected = tab.selected, spacing = "none", align = "center", max_width = 220,
+		}))
 	end
-	local strip = kit.row(pieces, "small")
+	local strip: { heiko.Piece } = { ui.style(ui.row(pieces), { spacing = "small", align = "end", grow = true }) }
 	local control = sizes(on_show(tabs))
-	if not control then return strip end
-	return kit.row({ kit.grow(strip), control }, "normal", "center")
+	if control then
+		table.insert(strip, control)
+	end
+	return ui.style(ui.row(strip), { surface = "tabs", align = "end" })
 end
 
 return table.freeze({ render = render, size = size, narrow = narrow })

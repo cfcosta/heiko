@@ -147,8 +147,9 @@ fn shared_rune_tokens_render_body_and_code_in_client_tree() {
     };
     let body = style(BODY);
     let code = style(CODE);
-    assert_eq!(body.size, 14.0);
-    assert_eq!(body.line_height, 14.0 * 1.25);
+    // Words are larger on a phone.
+    assert_eq!(body.size, 14.5);
+    assert_eq!(body.line_height, 14.5 * 1.5);
     assert_eq!(code.size, 12.5);
     assert_eq!(code.line_height, 15.625);
     assert!(body.family.is_some());

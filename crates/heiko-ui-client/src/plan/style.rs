@@ -47,6 +47,9 @@ pub struct Style {
     /// it into view once.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reveal: Option<String>,
+    /// The color of this name is the accent of everything inside.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +57,8 @@ pub struct Style {
 pub enum Justify {
     Start,
     Between,
+    /// The room left goes between all of them.
+    Spread,
     End,
 }
 
@@ -69,6 +74,10 @@ pub enum Surface {
     /// A thin accent line around what is new.
     Outline,
     TableHead,
+    /// The open tabs, above the panel of the one on show.
+    Tabs,
+    /// One of the open tabs.
+    Tab,
 }
 
 #[derive(
@@ -94,6 +103,8 @@ pub enum ButtonVariant {
     Pill,
     Check,
     Switch,
+    /// An icon on its own.
+    Icon,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +115,8 @@ pub enum TextHierarchy {
     Heading,
     Title,
     Mono,
+    /// A number to read from afar.
+    Figure,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
