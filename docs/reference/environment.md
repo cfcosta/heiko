@@ -1,10 +1,10 @@
 # Command environments
 
-Heiko issues `RunCommands` to personal sessions with an explicit checkout.
-A session with just file access receives no launcher or local command
-tools. Named agents can use explicitly granted MCP servers. Their local
-servers run separately in a private home as described in
-[MCP servers](mcp.md).
+Heiko issues `RunCommands` to every session with a checkout. Its commands
+run as the person, with every file and key they can reach. A session
+without a checkout, such as an agent's Inbox, receives no launcher or
+local command tools. An agent's MCP servers run separately in a private
+home as described in [MCP servers](mcp.md).
 
 ## The extension point
 
@@ -36,7 +36,7 @@ without a `.envrc`.
 
 The first command that needs the environment waits for a decision.
 The composer and inbox show the first 4 KiB of the file. **Load it**
-allows direnv in all personal changes for that repository, including
+allows direnv in all changes for that repository, including
 future changes to the file. **Run without it** keeps commands running
 with the default environment.
 
@@ -73,7 +73,9 @@ version control.
 
 ## Named agents
 
-A named agent receives no personal shell or direnv launcher. An explicitly
+An agent runs commands only in a change on a repository where the person
+turned on **Local changes**. Turning it off stops new changes. It does not
+take the shell from a session that already started. An explicitly
 granted local MCP server starts under `bwrap` with the agent's private
 home at `/home/agent` as its only persistent writable directory. It
 has no checkout mount. A missing or unusable `bwrap` disables these

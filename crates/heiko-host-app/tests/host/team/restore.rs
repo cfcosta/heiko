@@ -34,9 +34,7 @@ fn interrupted_peer_work_keeps_its_limit_until_a_new_human_request() {
         // Leave the activation durable without a terminal outcome.
         host.block_on(host.host_cx().store.reopen_run(&run.0, "gpt-6-sol"))
             .unwrap();
-        channels.closed.cancel();
-        drop(channels);
-        host.detach();
+        crate::common::host::close(host, channels);
         run
     };
     let (host, events) = reopen(home.path(), model.clone());
@@ -57,9 +55,7 @@ fn interrupted_peer_work_keeps_its_limit_until_a_new_human_request() {
         .unwrap();
     assert_eq!(depth(), None);
     model.assert_exhausted();
-    channels.closed.cancel();
-    drop(channels);
-    host.detach();
+    crate::common::host::close(host, channels);
 }
 
 #[test]

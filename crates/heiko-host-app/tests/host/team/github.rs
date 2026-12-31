@@ -151,9 +151,7 @@ fn github_reads_require_the_same_grant_from_dispatch_to_delivery() {
     release.notify_one();
     let error = host.block_on(pending).unwrap().unwrap_err();
     assert!(error.to_string().contains("changed"), "{error}");
-    channels.closed.cancel();
-    drop(channels);
-    host.detach();
+    crate::common::host::close(host, channels);
 }
 
 #[test]
@@ -349,7 +347,5 @@ fn an_inbox_needs_separate_permission_to_publish_and_merge_its_change() {
         merges,
         [&format!("merge_pull {REPO_NAME} #{number} squash")]
     );
-    channels.closed.cancel();
-    drop(channels);
-    host.detach();
+    crate::common::host::close(host, channels);
 }

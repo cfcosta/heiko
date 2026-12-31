@@ -49,8 +49,8 @@ pub struct SkillsDir(pub PathBuf);
 /// name in their place.
 pub const SHIPPED_SKILLS: &str = "skills";
 
-/// Permission to run local commands. Only a personal checkout receives
-/// this service. A wrapped launcher also supplies the working directory
+/// Permission to run local commands as the person. Every session with a
+/// checkout receives this service, and no other does. A wrapped launcher also supplies the working directory
 /// for settings-defined servers that start per checkout.
 #[derive(Clone, Debug)]
 pub enum RunCommands {

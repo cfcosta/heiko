@@ -81,7 +81,7 @@ local function render_repository(repo: Repository): heiko.Piece
 	if github and repo.name ~= name then
 		table.insert(items, kit.caption("Local name · " .. repo.name))
 	end
-	table.insert(items, permission(name, "checkout", repo.checkout, "Local changes", "Start new changes in this checkout. Existing sessions keep access."))
+	table.insert(items, permission(name, "checkout", repo.checkout, "Local changes", "Start changes in this checkout and run commands there as you. Existing sessions keep access."))
 	if github then
 		table.insert(items, permission(name, "github_publish", github.publish, "Open pull requests", "Push this agent’s own changes and open PRs without asking again."))
 		table.insert(items, permission(name, "github_merge", github.merge, "Merge pull requests", "Squash this agent’s own PRs after approval and passing checks."))

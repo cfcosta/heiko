@@ -2048,10 +2048,7 @@ fn only_an_agent_s_runs_have_http() {
     assert!(came[1].contains("Tool http not found"), "{came:?}");
 }
 
-/// An agent's commands run only in its sandbox (ADR 0037): with no
-/// launcher of heiko-agents' (none is installed here, as without `bwrap`),
-/// an agent's runs declare no command tools, while the person's
-/// repositories' runs keep them.
+/// Only a checkout has a shell (ADR 0094): an agent's Inbox has none.
 #[test]
 fn agents_without_checkouts_have_no_shell_or_checkout_tools() {
     let llm = ScriptedModel::new()
@@ -2842,9 +2839,7 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
             .0
             .to_string();
         wait_until_done(&host, &RunId(direct.clone().into()));
-        channels.closed.cancel();
-        drop(channels);
-        host.detach();
+        common::host::close(host, channels);
         (event, peer, direct)
     };
 

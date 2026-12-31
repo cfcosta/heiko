@@ -374,17 +374,15 @@ impl Target {
         let revisions = host.revisions.clone();
         let id = run.clone();
         workspace.turns.on_commit(move |_| revisions.changed(&id));
-        if let Self::Personal(_) = self {
-            let commands = match host.launcher_of(repo).await {
-                Some(launcher) => RunCommands::Through(
-                    host.repo_launcher(repo, repository.as_ref(), launcher)
-                        .await,
-                ),
-                None => RunCommands::Direct,
-            };
-            services = services.offer(names::RUN_COMMANDS, commands);
-        }
+        let commands = match host.launcher_of(repo).await {
+            Some(launcher) => RunCommands::Through(
+                host.repo_launcher(repo, repository.as_ref(), launcher)
+                    .await,
+            ),
+            None => RunCommands::Direct,
+        };
         services = services
+            .offer(names::RUN_COMMANDS, commands)
             .offer(names::TURN_HOOKS, workspace.turns)
             .offer(names::REPO_TREE, workspace.tree);
 

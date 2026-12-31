@@ -209,7 +209,8 @@ keeps the result for later. The checkout and result both carry the
 request's delegation depth.
 
 A person can also start work from **Set up run** on a ready issue and
-choose a checkout just for that run. Neither path grants shell access or
+choose a checkout just for that run. Both paths can run commands there
+([0094](0094-every-conversation-is-with-an-agent.md)). Neither grants
 GitHub credentials. The person can [publish from Review](../reference/vcs.md#pull-requests).
 
 ## Reading GitHub

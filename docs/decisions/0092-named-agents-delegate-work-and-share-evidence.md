@@ -131,7 +131,9 @@ Heiko. In particular, changing harnesses changes more than the messaging API.
   priority for human follow-ups. Keep Heiko's confinement, repository
   grants and named owners. DSH ties its installation to a repository and
   lets workers run commands as the operator without approval. Heiko
-  keeps those privileges behind the existing grants.
+  keeps those privileges behind the existing grants: a worker runs
+  commands only where the person turned on **Local changes**
+  ([0094](0094-every-conversation-is-with-an-agent.md)).
 - DSH's [authorization rules](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/002-authorization.md)
   let an executor follow a thread for information alone. A post in Heiko
   can inform a decision. Only an admitted request can expand the work.

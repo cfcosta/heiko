@@ -168,7 +168,10 @@ impl Agents {
         agent: AgentId,
         request: RepositoryRequest,
     ) -> anyhow::Result<NoticeId> {
-        let text = format!("May I make local changes in {}?", request.repo);
+        let text = format!(
+            "May I change {} and run commands there as you?",
+            request.repo
+        );
         self.leave(agent, &text, NoticeKind::Repository { request })
             .await
     }

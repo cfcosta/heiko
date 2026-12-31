@@ -20,11 +20,11 @@ For a requested code change in your Inbox, use Codemode.
 3. If you need local access to a GitHub repository, check `tools.pending_asks({})` first. If no request is pending, call `tools.agent_request_repository({repo = "acme/api"})` once. Keep the notice `id` with the issue ID. Continue independent work or end your turn. On a `repository` answer, match the event ID and `repo`. Stop on `declined`. On `granted`, check `repository.name` and use the returned `repository` as `repo`. GitHub read and PR permissions stay separate.
 4. Recheck that the issue is ready and use the matched entry's exact ID in `tools.agent_change({issue = issue.id, repository = repo.id})`.
 
-The result identifies the run, issue and repository. Each issue can start one change. Retry with the same two IDs to recover the same run. The checkout is a separate session under your name. It can edit files and commit locally, with no shell, automatic push or implicit credentials.
+The result identifies the run, issue and repository. Each issue can start one change. Retry with the same two IDs to recover the same run. The checkout is a separate session under your name. It can edit files, run shell commands such as builds and tests, and commit locally. Nothing is pushed.
 
 ### Submit the checkout’s result
 
-Work from the brief and ordered outcomes in the opening message. If the issue has no checklist, its title is the outcome. Use the VCS tools to commit and inspect the change. Submit once with `tools.agent_report({kind="candidate", summary="Added report.txt", evidence={"The file contains one line ending in a newline"}})`. Give one concrete observation per outcome, in order. Mention checks you could not run. For a blocker, use `tools.agent_report({kind="blocked", reason="The fixture is missing"})`. End the turn after reporting. A person reopening the run cannot submit a replacement report.
+Work from the brief and ordered outcomes in the opening message. If the issue has no checklist, its title is the outcome. Use the VCS tools to commit and inspect the change. Submit once with `tools.agent_report({kind="candidate", summary="Added report.txt", evidence={"The file contains one line ending in a newline"}})`. Give one concrete observation per outcome, in order. Run the checks the repository has first, and mention any you could not run. For a blocker, use `tools.agent_report({kind="blocked", reason="The fixture is missing"})`. End the turn after reporting. A person reopening the run cannot submit a replacement report.
 
 ### Review the change in your Inbox
 

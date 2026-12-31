@@ -118,12 +118,13 @@ impl HostHalf for ToolsHost {
             .entry(dir.clone())
             .or_default()
             .clone();
-        let root =
-            if run.checkout.as_ref().is_none() || run.owner.actor().is_some() {
-                Root::confined(dir.clone())
-            } else {
-                Root::new(dir.clone())
-            };
+        // A checkout's session has a shell, so confining its file tools
+        // would protect nothing.
+        let root = if run.checkout.is_some() {
+            Root::new(dir.clone())
+        } else {
+            Root::confined(dir.clone())
+        };
         let mut tools = CodingTools::new(root).with_processes(running);
         if let Some(artifacts) = run.services.get::<Bytes>() {
             tools = tools.with_artifacts(artifacts.clone());

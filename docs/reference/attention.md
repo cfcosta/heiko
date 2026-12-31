@@ -50,7 +50,8 @@ For a repository request, check the agent and GitHub repository on the
 [request card](../../client/default/src/agents-notices.luau). Choose
 **Clone and allow** for a new clone, **Allow local changes** for a
 registered clone, or **Decline** to leave access unchanged. Approval
-lets that agent make local changes in that repository. GitHub reads,
+lets that agent make local changes in that repository and
+[run commands there as you](environment.md). GitHub reads,
 pull requests and merges have [separate permissions](vcs.md#requesting-a-code-change).
 
 The host uses the [stored request](../../crates/plugins/heiko-agents/src/agents/talk.rs)

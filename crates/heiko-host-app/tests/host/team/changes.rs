@@ -73,9 +73,7 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
             .unwrap();
         assert_eq!(issue.title, "Build report");
         assert!(host.block_on(host.issue_head_of(&inbox)).unwrap().is_none());
-        channels.closed.cancel();
-        drop(channels);
-        host.detach();
+        crate::common::host::close(host, channels);
         let work = Checkout {
             via: None,
             run: change.id.clone(),
@@ -99,6 +97,11 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
             assert(not pcall(tools.agent_report, {kind="blocked",reason="a follow-up cannot report"}))
             return assigned.title
         "#})))
+        // The change has a shell (ADR 0094), and its files are the person's.
+        .turn(|t|t.tool_call("codemode", crate::common::script_call(
+            "exec_command",
+            &json!({"cmd": "echo shell-$((40+2)) && pwd > ran.txt && rm ran.txt"}),
+        )))
         .turn(|t|t.tool_call("write", super::super::write_x("report.txt")))
         .turn(|t|t.tool_call("codemode", crate::common::vcs_commit("docs: write report")))
         .turn(|t|t.text("committed"));
@@ -139,6 +142,7 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
     .unwrap();
     wait_until_done(&host, &change);
     assert_tools_succeeded(&model, "Build report");
+    assert_tools_succeeded(&model, "shell-42");
     assert_eq!(status(milo, &work).unwrap(), completed("committed"));
     let dir = host.block_on(host.workspace(&change)).unwrap();
     assert_eq!(
@@ -158,9 +162,7 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
         status(milo, &work).unwrap(),
         CheckoutStatus::Finished(CheckoutResult::Cancelled),
     );
-    channels.closed.cancel();
-    drop(channels);
-    host.detach();
+    crate::common::host::close(host, channels);
 }
 
 #[test]
@@ -191,9 +193,7 @@ fn a_known_repository_id_grants_nothing_to_an_inbox() {
     assert_eq!(history.len(), 1);
     assert!(history.iter().all(|row| row.checkout.is_none()));
     model.assert_exhausted();
-    channels.closed.cancel();
-    drop(channels);
-    host.detach();
+    crate::common::host::close(host, channels);
 }
 
 /// A committed report whose completion cannot wake the original Inbox
@@ -319,9 +319,7 @@ fn reported_change(
             .unwrap()
             .unwrap()
             .id;
-        channels.closed.cancel();
-        drop(channels);
-        host.detach();
+        crate::common::host::close(host, channels);
         (milo, inbox, change, issue)
     };
 
@@ -414,9 +412,7 @@ fn milo_answers_a_second_request_then_reviews_the_exact_checkout_after_restart()
         "I checked report.txt and its newline."
     );
     assert_eq!(host.block_on(host.history()).unwrap().len(), 2);
-    channels.closed.cancel();
-    drop(channels);
-    host.detach();
+    crate::common::host::close(host, channels);
 }
 
 fn refused_review(work: WaitingChange, renew: bool, expected: &str) {
@@ -454,9 +450,7 @@ fn refused_review(work: WaitingChange, renew: bool, expected: &str) {
     let catalog = host.block_on(host.catalog());
     let team = catalog.plugin_data[NAME].get::<Overview>();
     assert!(team.owner(milo.scope()).unwrap().notices.is_empty());
-    channels.closed.cancel();
-    drop(channels);
-    host.detach();
+    crate::common::host::close(host, channels);
 }
 
 #[test]

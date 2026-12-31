@@ -287,6 +287,28 @@ pub fn top_level(host: &Host, prompt: &str) -> RunId {
         .id
 }
 
+/// Closes `host` and waits until nothing holds it. A host opened on the same
+/// data while the old one still works would race it, which heiko itself
+/// prevents with its instance lock.
+pub fn close(
+    host: std::sync::Arc<Host>,
+    channels: heiko_ui::host::HostChannels,
+) {
+    channels.closed.cancel();
+    drop(channels);
+    host.detach();
+    let held = std::sync::Arc::downgrade(&host);
+    drop(host);
+    let deadline = std::time::Instant::now() + WAIT;
+    while held.strong_count() > 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the host is still held after it closed"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 pub fn wait_until_done(host: &Host, run: &RunId) {
     let deadline = std::time::Instant::now() + WAIT;
     while host.is_running(run) && std::time::Instant::now() < deadline {

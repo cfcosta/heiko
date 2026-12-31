@@ -114,8 +114,8 @@ local function render_notice(row: Notice, compact: boolean, children: heiko.Root
 	if row.kind == "repository" then
 		table.insert(body_items, kit.heading(row.repo))
 		table.insert(body_items, ui.text(if row.clone_required
-			then "Can I clone this repository and make local changes?"
-			else "Can I make local changes here?"))
+			then "Can I clone this repository, change it and run commands there as you?"
+			else "Can I make changes here and run commands as you?"))
 		table.insert(body_items, kit.caption("Access lasts until you turn it off in Agent settings. GitHub permissions stay the same."))
 	else
 		table.insert(body_items, ui.text(row.text))

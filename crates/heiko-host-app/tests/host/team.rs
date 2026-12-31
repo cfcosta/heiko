@@ -64,9 +64,7 @@ fn team_messages_use_the_current_agent_choice_even_after_restart() {
         host.block_on(host.plugin_act(NAME, configure)).unwrap();
         say(&host, agent, "And Tuesday");
         wait_until_done(&host, &run);
-        channels.closed.cancel();
-        drop(channels);
-        host.detach();
+        crate::common::host::close(host, channels);
         (agent, run)
     };
     let (host, events) = reopen(data.path(), model.clone());
@@ -92,9 +90,7 @@ fn team_messages_use_the_current_agent_choice_even_after_restart() {
         assert_eq!(request.settings.model, "gpt-6-sol");
         assert_eq!(request.settings.reasoning, Some(effort));
     }
-    channels.closed.cancel();
-    drop(channels);
-    host.detach();
+    crate::common::host::close(host, channels);
 }
 
 #[test]
@@ -118,9 +114,7 @@ fn an_older_team_chat_remains_available_after_a_cold_start() {
         for _ in 0..51 {
             host.block_on(host.new_conversation(REPO)).unwrap();
         }
-        channels.closed.cancel();
-        drop(channels);
-        host.detach();
+        crate::common::host::close(host, channels);
         (milo, chat)
     };
     let (host, _events) = reopen(home.path(), ScriptedModel::new());
@@ -180,9 +174,7 @@ fn a_message_can_build_and_reopen_an_app_without_a_repository() {
         app.target.clone()
     };
     let app = published(&host);
-    channels.closed.cancel();
-    drop(channels);
-    host.detach();
+    crate::common::host::close(host, channels);
     let (restarted, _events) = reopen(home.path(), ScriptedModel::new());
     assert_eq!(published(&restarted), app);
     assert!(

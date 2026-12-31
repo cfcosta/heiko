@@ -297,7 +297,7 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 			audience = "inbox",
 			kind = "change",
 			description = "Inbox only. Start one checkout for a ready, unblocked local issue with no runs. File new work with issue_create. "
-				.. "Retry the same issue and repository to recover its run ID. No shell or push. On a change event call agent_change_status.",
+				.. "Retry the same issue and repository to recover its run ID. The change can run shell commands there, and never pushes. On a change event call agent_change_status.",
 			parameters = author.object({
 				issue = { type = "string", description = "Your local issue ID." },
 				repository = { type = "string", description = "Exact repository ID from agent_repositories." },
