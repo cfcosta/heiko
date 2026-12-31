@@ -317,7 +317,11 @@ fn check_change(edits: &[Edit]) {
     let changed = |files: &Files| -> Vec<String> {
         let paths: BTreeSet<_> = base.keys().chain(files.keys()).collect();
         let differs = |path: &&&str| base.get(**path) != files.get(**path);
-        paths.into_iter().filter(differs).map(|p| p.to_string()).collect()
+        paths
+            .into_iter()
+            .filter(differs)
+            .map(|p| p.to_string())
+            .collect()
     };
     runtime().block_on(async {
         let seen = async || {

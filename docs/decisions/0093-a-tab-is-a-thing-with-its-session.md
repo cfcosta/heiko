@@ -37,11 +37,11 @@ The interface does not answer that today.
 
 A **thing** is what the work is about:
 
-| Thing                    | Its pages                       | Its session                   |
-| ------------------------ | ------------------------------- | ----------------------------- |
-| An app                   | The pages the app declares      | The owner's saved chat        |
-| A change to an app       | The app's pages, code and tests | The session that proposed it  |
-| A change to a repository | Changes and Checks              | The run                       |
+| Thing                    | Its pages                       | Its session                  |
+| ------------------------ | ------------------------------- | ---------------------------- |
+| An app                   | The pages the app declares      | The owner's saved chat       |
+| A change to an app       | The app's pages, code and tests | The session that proposed it |
+| A change to a repository | Changes and Checks              | The run                      |
 
 A run without a checkout has no thing. Its tab is the session alone.
 
