@@ -188,14 +188,14 @@ t.screen_property("coordinate clicks on interactive controls mutate UI state or 
 		app:desktop()
 		app:open("run")
 		app:take_events()
-		click_button_center(app, "Cancel the run", 244)
+		click_button_center(app, "Stop", 244)
 		local saw_cancel = false
 		for _, ev in ipairs(app:take_events()) do
 			if type(ev) == "table" and ev.Cancel ~= nil then
 				saw_cancel = true
 			end
 		end
-		t.equal(saw_cancel, true, "click_xy on Cancel the run emits WorkspaceEvent::Cancel")
+		t.equal(saw_cancel, true, "click_xy on Stop emits WorkspaceEvent::Cancel")
 	end
 	assert_screen(app)
 end, { cases = 12 })
@@ -208,7 +208,7 @@ t.screen("a reset run stops again", function(app)
 		app:desktop()
 		app:open("run")
 		app:take_events()
-		click_button_center(app, "Cancel the run", 244)
+		click_button_center(app, "Stop", 244)
 		local saw_cancel = false
 		for _, ev in ipairs(app:take_events()) do
 			if type(ev) == "table" and ev.Cancel ~= nil then

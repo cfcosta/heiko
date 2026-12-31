@@ -6,7 +6,7 @@ local agent_panel = require("./agent-panel")
 local layout = {}
 
 -- The session beside what it changed.
-local SESSION = 420
+local SESSION = 392
 
 -- A plugin can disappear while its page is still open.
 local function main(window: heiko.Window, navigation: heiko.Navigation, children: heiko.RootChildren, overlays: { heiko.Overlay }): heiko.Piece
@@ -163,7 +163,8 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 		content = require("./agent-team").wrap(state.agent_team, content, window, children, overlays)
 	end
 	if state.tabs then
-		content = heiko.ui.with_header(require("./tabs").render(state.tabs), content)
+		local tabs = require("./tabs")
+		content = heiko.ui.with_header(tabs.render(state.tabs), tabs.tinted(state.tabs, content))
 	end
 	local insp = state.inspector
 	local inspector_drawer_id: string? = nil

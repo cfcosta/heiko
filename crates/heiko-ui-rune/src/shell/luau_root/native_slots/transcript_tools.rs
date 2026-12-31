@@ -8,12 +8,11 @@ use heiko_ui_client::{
     binding::MountId,
     bridge::state::run::{FallbackSummary, TranscriptToolRow},
 };
-use heiko_ui_data::theme::{Palette, ToolKind};
+use heiko_ui_data::theme::Palette;
 use heiko_ui_kit_rune::{
-    assets::{Icon, State, icon},
-    pieces::{self, Hang},
+    assets::State,
+    pieces::Hang,
     theme::{
-        IconSize,
         Theme,
         Type,
         Weight,
@@ -78,10 +77,6 @@ impl BodyDisplay {
             self,
             Self::AlwaysOpen | Self::Collapsible { expanded: true }
         )
-    }
-
-    pub(in crate::shell::luau_root) fn is_collapsible(self) -> bool {
-        matches!(self, Self::Collapsible { .. })
     }
 }
 
@@ -275,8 +270,6 @@ pub(crate) fn project_tool(
         expanded: body_display.is_expanded(),
         has_body: body_display.has_body(),
         always_open: body_display.always_open(),
-        mark_slot: None,
-        receipt_slot: None,
         body_slot: None,
         action_slot: None,
         badge_slots: vec![],
@@ -301,25 +294,6 @@ pub(crate) fn project_tool(
         native.slots.insert(name.clone(), slot);
         name
     };
-    row.mark_slot = Some(mount(
-        format!("mark/{call_id}"),
-        ToolSlot::Mark {
-            call_id: call_id.clone(),
-            tool: card.tool.clone(),
-            mark_text: row.mark.clone(),
-            kind: step.kind,
-        },
-    ));
-    if !row.receipt.is_empty() || body_display.is_collapsible() {
-        row.receipt_slot = Some(mount(
-            format!("receipt/{call_id}"),
-            ToolSlot::Receipt {
-                call_id: call_id.clone(),
-                text: row.receipt.clone(),
-                body_display,
-            },
-        ));
-    }
     if let Some(content) = content {
         row.body_slot = Some(mount(
             format!("body/{call_id}"),
@@ -387,17 +361,6 @@ pub(crate) fn project_tool(
 
 #[derive(PartialEq)]
 enum ToolSlot {
-    Mark {
-        call_id: String,
-        tool: String,
-        mark_text: String,
-        kind: Option<ToolKind>,
-    },
-    Receipt {
-        call_id: String,
-        text: String,
-        body_display: BodyDisplay,
-    },
     StepBody {
         call_id: String,
         card: ToolCard,
@@ -428,8 +391,6 @@ impl ToolSlot {
                 content: StepBody::Fallback(_),
                 ..
             }
-            | Self::Mark { .. }
-            | Self::Receipt { .. }
             | Self::CardStat { .. } => None,
         }
     }
@@ -551,23 +512,6 @@ impl TranscriptTools {
         let thread_w = (frame.viewport.0 - sp(8.0)).max(240.0);
 
         match slot {
-            ToolSlot::Mark {
-                call_id,
-                tool,
-                mark_text,
-                kind,
-            } => Some(draw_mark_slot(call_id, tool, mark_text, *kind, &t)),
-            ToolSlot::Receipt {
-                call_id,
-                text: receipt_text,
-                body_display,
-            } => Some(draw_receipt_slot(
-                call_id,
-                receipt_text,
-                body_display.is_collapsible(),
-                body_display.is_expanded(),
-                &t,
-            )),
             ToolSlot::StepBody {
                 call_id,
                 card,
@@ -701,70 +645,6 @@ fn fallback_summary(card: &ToolCard) -> Option<FallbackSummary> {
             error,
         },
     )
-}
-
-pub(crate) fn draw_mark_slot(
-    call_id: &str,
-    tool: &str,
-    mark_text: &str,
-    kind: Option<ToolKind>,
-    t: &Theme,
-) -> El {
-    let lead_glyph = match parse_mark_state(mark_text) {
-        Some(st) => pieces::status_icon(st, t),
-        None => pieces::feed_icon(pieces::tool_icon(tool, kind), t),
-    };
-    row()
-        .key(format!("mark-{call_id}"))
-        .role("mark")
-        .label(mark_text.to_owned())
-        .center_y()
-        .shrink_by(0.0)
-        .child(lead_glyph)
-}
-
-pub(crate) fn draw_receipt_slot(
-    call_id: &str,
-    receipt_text: &str,
-    show_chevron: bool,
-    expanded: bool,
-    t: &Theme,
-) -> El {
-    let mut r = row()
-        .key(format!("receipt-{call_id}"))
-        .role("receipt")
-        .label(receipt_text.to_owned())
-        .center_y()
-        .gap(sp(1.5))
-        .shrink()
-        .min_w(0.0);
-    if !receipt_text.is_empty() {
-        r = r.child(
-            text(receipt_text)
-                .font(text_style(Type::CAPTION))
-                .color(t.dim)
-                .shrink()
-                .min_w(0.0)
-                .truncate(),
-        );
-    }
-    if show_chevron {
-        r = r.child(icon(
-            if expanded { Icon::Up } else { Icon::Chevron },
-            IconSize::SMALL,
-            t.dim,
-        ));
-    }
-    r
-}
-
-fn parse_mark_state(mark: &str) -> Option<State> {
-    match mark {
-        "working" => Some(State::Working),
-        "failing" => Some(State::Failing),
-        "asks" => Some(State::Asks),
-        _ => None,
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1071,24 +951,20 @@ mod tests {
         assert!(!BodyDisplay::None.has_body());
         assert!(!BodyDisplay::None.always_open());
         assert!(!BodyDisplay::None.is_expanded());
-        assert!(!BodyDisplay::None.is_collapsible());
 
         assert!(BodyDisplay::AlwaysOpen.has_body());
         assert!(BodyDisplay::AlwaysOpen.always_open());
         assert!(BodyDisplay::AlwaysOpen.is_expanded());
-        assert!(!BodyDisplay::AlwaysOpen.is_collapsible());
 
         let collapsed = BodyDisplay::Collapsible { expanded: false };
         assert!(collapsed.has_body());
         assert!(!collapsed.always_open());
         assert!(!collapsed.is_expanded());
-        assert!(collapsed.is_collapsible());
 
         let expanded = BodyDisplay::Collapsible { expanded: true };
         assert!(expanded.has_body());
         assert!(!expanded.always_open());
         assert!(expanded.is_expanded());
-        assert!(expanded.is_collapsible());
     }
 
     #[test]
@@ -1201,13 +1077,6 @@ mod tests {
             node: Node::text("open"),
         };
         assert_eq!(plugin_node.plugin_owner(), Some("demo"));
-
-        let receipt = ToolSlot::Receipt {
-            call_id: "call-1".into(),
-            text: "ok".into(),
-            body_display: BodyDisplay::Collapsible { expanded: false },
-        };
-        assert_eq!(receipt.plugin_owner(), None);
     }
 
     fn project(
@@ -1234,9 +1103,7 @@ mod tests {
 
         let (row, slots) = project(&state, &card);
         assert!(!row.has_body && !row.expanded && row.action_slot.is_none());
-        assert!(slots.contains_key("native/tool-mark/call-empty"));
-        assert!(!slots.contains_key("native/tool-receipt/call-empty"));
-        assert!(!slots.contains_key("native/tool-body/call-empty"));
+        assert!(slots.is_empty());
     }
 
     #[test]
@@ -1257,14 +1124,7 @@ mod tests {
                 && !collapsed.expanded
                 && collapsed.fallback.is_none()
         );
-        assert!(matches!(
-            collapsed_slots.get("native/tool-receipt/call-fb"),
-            Some(ToolSlot::Receipt {
-                body_display: BodyDisplay::Collapsible { expanded: false },
-                ..
-            })
-        ));
-        assert!(!collapsed_slots.contains_key("native/tool-body/call-fb"));
+        assert!(collapsed_slots.is_empty());
 
         state
             .expanded_cards

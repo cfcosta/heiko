@@ -74,6 +74,16 @@ pub enum Surface {
     /// A thin accent line around what is new.
     Outline,
     TableHead,
+    TableRow,
+    /// A step on the line that a session runs along, and one under way or
+    /// gone wrong.
+    Step,
+    StepNow,
+    StepBad,
+    /// What an agent says, beside that line.
+    Said,
+    /// What a person says.
+    Message,
     /// The open tabs, above the panel of the one on show.
     Tabs,
     /// One of the open tabs.
@@ -117,6 +127,8 @@ pub enum TextHierarchy {
     Mono,
     /// A number to read from afar.
     Figure,
+    /// The name of a tool.
+    Tool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -18,39 +18,8 @@ export type View = { cards: { CodemodeCallCard } }
 
 local ui = heiko.ui
 
-local function nested_verb_tone(status: CodemodeNestedStatus): "neutral" | "good" | "warn" | "bad" | "info"
-	if status == "error" then
-		return "bad"
-	elseif status == "unknown" then
-		return "warn"
-	end
-	return "info"
-end
-
-local function nested_tool_icon(name: string, status: CodemodeNestedStatus): string
-	if status == "running" then
-		return "spinner"
-	elseif status == "error" then
-		return "failed"
-	elseif status == "unknown" then
-		return "question"
-	end
-	if name == "read" or name == "write" or name == "edit" or name == "patch" then
-		return "issues"
-	elseif string.sub(name, 1, 4) == "vcs_" or string.sub(name, 1, 4) == "git_" or string.sub(name, 1, 3) == "jj_" then
-		return "repo"
-	elseif name == "grep" or name == "search" or name == "find" or name == "glob" then
-		return "search"
-	elseif name == "bash" or name == "sh" or name == "shell" or name == "exec" then
-		return "terminal"
-	elseif name == "ls" or name == "list" or name == "tree" then
-		return "runs"
-	end
-	return "plug"
-end
-
--- The header, nested calls and receipt footer all pair a description
--- with controls. At phone widths give the controls their own line.
+-- The footer pairs a description with controls. At phone widths give the
+-- controls their own line.
 local function receipt(compact: boolean, left: { heiko.Piece }, right: { heiko.Piece }): heiko.Piece
 	if compact then
 		local items = table.clone(left)
@@ -80,55 +49,27 @@ local function render_nested_row(
 		elseif row.name ~= "" then row.name
 		else "Toggle nested call"
 
-	local left_parts: { heiko.Piece } = {
-		ui.style(
-			ui.button(
-				row.name,
-				{
-					kind = "codemode_toggle_nested",
-					call_id = call_id,
-					inner_id = row.inner_id,
-				},
-				"codemode-nested-" .. row.scoped_key
-			),
-			{
-				variant = "ghost",
-				tone = nested_verb_tone(row.status),
-				icon = nested_tool_icon(row.name, row.status),
-				selected = row.expanded,
-				accessible_name = accessible_title,
-			}
-		),
-	}
-
-	if row.args_preview ~= "" then
-		table.insert(left_parts, kit.mono(row.args_preview))
-	end
-
-	local right_parts: { heiko.Piece } = {}
-	local receipt_bits: { string } = {}
-	if row.ms ~= nil then
-		table.insert(receipt_bits, tostring(row.ms) .. " ms")
-	end
-	if row.cost_label ~= nil and row.cost_label ~= "" then
-		table.insert(receipt_bits, row.cost_label)
-	end
-	if #receipt_bits > 0 then
-		table.insert(
-			right_parts,
-			kit.caption(table.concat(receipt_bits, " · "))
-		)
-	end
+	local bits: { string } = {}
+	if row.ms ~= nil then table.insert(bits, tostring(row.ms) .. " ms") end
+	if row.cost_label ~= nil and row.cost_label ~= "" then table.insert(bits, row.cost_label) end
 	if row.status == "running" then
-		table.insert(right_parts, kit.caption("running", "info"))
+		table.insert(bits, "running")
 	elseif row.status == "error" then
-		table.insert(right_parts, kit.caption("failed", "bad"))
+		table.insert(bits, "failed")
 	end
-	if row.usage_uncertain then
-		table.insert(right_parts, kit.caption("final usage unknown", "warn"))
-	end
+	if row.usage_uncertain then table.insert(bits, "final usage unknown") end
 
-	local sections = { receipt(compact, left_parts, right_parts) }
+	local sections = {
+		kit.tool_line({
+			tool = row.name, subject = row.args_preview, receipt = table.concat(bits, " · "),
+			bad = row.status == "error",
+			toggle = {
+				label = accessible_title,
+				action = { kind = "codemode_toggle_nested", call_id = call_id, inner_id = row.inner_id },
+				key = "codemode-nested-" .. row.scoped_key,
+			},
+		}),
+	}
 
 	if #row.marks > 0 then
 		local mark_pieces: { heiko.Piece } = {}
@@ -186,36 +127,18 @@ local function render_card(
 	children: heiko.RootChildren
 ): heiko.Piece
 	local title = if card.subject ~= "" then "codemode " .. card.subject else "codemode"
-	local tone: "info" | "bad" = if card.source_kind == "malformed" then "bad" else "info"
-	local left_parts = { kit.mono(title, tone) }
-	local right_parts: { heiko.Piece } = {}
-	if card.failed ~= nil and card.failed ~= "" then
-		table.insert(right_parts, kit.caption(card.failed, "bad"))
-	end
-
 	local receipt_label = toggle_receipt_label(card)
-	local accessible_toggle = (if card.calls_open then "Hide " else "Show ") .. title .. " (" .. receipt_label .. ")"
-	table.insert(
-		right_parts,
-		ui.style(
-			ui.button(
-				receipt_label,
-				{
-					kind = "codemode_toggle_calls",
-					call_id = card.call_id,
-				},
-				"codemode-calls-" .. card.call_id
-			),
-			{
-				variant = "ghost",
-				icon = if card.calls_open then "down" else "chevron",
-				selected = card.calls_open,
-				accessible_name = accessible_toggle,
-			}
-		)
-	)
-
-	local sections = { receipt(compact, left_parts, right_parts) }
+	local sections = {
+		kit.tool_line({
+			tool = "codemode", subject = card.subject, bad = card.source_kind == "malformed",
+			receipt = if card.failed ~= nil and card.failed ~= "" then card.failed else receipt_label,
+			toggle = {
+				label = (if card.calls_open then "Hide " else "Show ") .. title .. " (" .. receipt_label .. ")",
+				action = { kind = "codemode_toggle_calls", call_id = card.call_id },
+				key = "codemode-calls-" .. card.call_id,
+			},
+		}),
+	}
 
 	if card.calls_open then
 		local card_sections: { heiko.Piece } = {}
@@ -310,7 +233,7 @@ local function render_card(
 
 		table.insert(
 			sections,
-			ui.style(ui.stack(card_sections), { spacing = "small", surface = "card" })
+			kit.stack(card_sections, "small")
 		)
 	end
 

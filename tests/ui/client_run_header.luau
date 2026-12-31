@@ -14,25 +14,20 @@ local function setup_catalog(app)
 end
 local click_button, count_text, has_text = ui.click_button, ui.count_text, ui.has_text
 
--- Under the tabs, the run title is drawn exactly twice in the main pane: once as text in
--- the run header and once as the heading above the transcript messages.
--- A second copy of either one is a duplicated header.
+-- The tab says which run this is. Nothing under the tabs says it again.
 local function assert_title_once(app, title, message)
-	local in_header, above_transcript, other = 0, 0, 0
+	local in_tab, below = 0, 0
 	for _, el in ipairs(app:elements()) do
-		if el.text == title and el.x >= 244 and el.y >= 48 then
-			if el.kind == "text" then
-				in_header += 1
-			elseif el.kind == "heading" then
-				above_transcript += 1
-			else
-				other += 1
+		if el.text == title and el.x >= 244 then
+			if el.y >= 48 then
+				below += 1
+			elseif el.kind == "button" then
+				in_tab += 1
 			end
 		end
 	end
-	t.equal(in_header, 1, message)
-	t.equal(above_transcript, 1, message .. " (transcript heading)")
-	t.equal(other, 0, message .. " (no other copy)")
+	t.equal(in_tab, 1, message)
+	t.equal(below, 0, message .. " (no other copy)")
 end
 
 t.screen("client_run_header keeps the session title while review state changes", function(app)

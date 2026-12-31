@@ -725,19 +725,16 @@ fn sanitize_value(value: &Value) -> Value {
 }
 
 fn server_status(data: &Servers) -> Option<ServerStatusView> {
-    if data.servers.is_empty() {
-        return None;
-    }
-    let tone = if data.needs_sign_in() > 0 {
-        "warn"
-    } else if data.failed() > 0 {
-        "danger"
-    } else {
-        "quiet"
+    let (state, tone) = match (data.failed(), data.needs_sign_in()) {
+        (0, 0) => return None,
+        (0, 1) => ("1 MCP server needs sign-in".to_owned(), "warn"),
+        (0, n) => (format!("{n} MCP servers need sign-in"), "warn"),
+        (1, _) => ("1 MCP server failed".to_owned(), "danger"),
+        (n, _) => (format!("{n} MCP servers failed"), "danger"),
     };
     Some(ServerStatusView {
         owner: MCP_PLUGIN,
-        state: data.summary(),
+        state,
         tone,
     })
 }

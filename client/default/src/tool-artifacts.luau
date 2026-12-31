@@ -21,7 +21,7 @@ local function format_diff_stat(edit: ToolEditCard): string
 	if edit.created then
 		return string.format("new +%d", edit.added)
 	end
-	return string.format("+%d -%d", edit.added, edit.removed)
+	return string.format("+%d −%d", edit.added, edit.removed)
 end
 
 local function render_edit_card(
@@ -29,38 +29,18 @@ local function render_edit_card(
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local header_parts: { heiko.Piece } = {
-		ui.style(ui.badge(edit.tool), { tone = "info" }),
-		kit.caption(edit.root_label),
-		kit.body(edit.display_path),
-	}
-
-	if edit.diff_slot ~= nil or edit.added > 0 or edit.removed > 0 or edit.created then
-		table.insert(
-			header_parts,
-			kit.caption(format_diff_stat(edit))
-		)
-	end
-
-	if edit.can_open then
-		table.insert(
-			header_parts,
-			ui.style(
-				ui.button(
-					"Open",
-					{
-						kind = "tool_artifacts_open_resource",
-						resource_id = edit.resource_id,
-					},
-					"tool-edit-open-" .. edit.call_id
-				),
-				{ accessible_name = "Open " .. edit.root_label .. "/" .. edit.display_path }
-			)
-		)
-	end
-
+	local open = ui.style(ui.button("Open", {
+		kind = "tool_artifacts_open_resource", resource_id = edit.resource_id,
+	}, "tool-edit-open-" .. edit.call_id), {
+		variant = "ghost", accessible_name = "Open " .. edit.root_label .. "/" .. edit.display_path,
+	})
+	local counted = edit.diff_slot ~= nil or edit.added > 0 or edit.removed > 0 or edit.created
 	local sections: { heiko.Piece } = {
-		ui.style(ui.row(header_parts), { spacing = "small", align = "center" }),
+		kit.tool_line({
+			tool = edit.tool, subject = edit.display_path,
+			receipt = if counted then format_diff_stat(edit) else nil,
+			actions = if edit.can_open then { open } else nil,
+		}),
 	}
 
 	if edit.diff_slot ~= nil then

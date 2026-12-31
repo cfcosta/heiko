@@ -234,13 +234,12 @@ local function sort_number(raw: string): number?
 end
 
 local function format_number(value: number): string
-	if value == math.floor(value) then
-		return string.format("%d", value)
-	end
-	local formatted = string.format("%.2f", value)
-	formatted = string.gsub(formatted, "0+$", "")
-	formatted = string.gsub(formatted, "%.$", "")
-	return formatted
+	local whole = value == math.floor(value)
+	local formatted = string.format(if whole then "%.0f" else "%.2f", value)
+	local sign, digits, rest = string.match(formatted, "^(-?)(%d+)(.*)$")
+	if not digits or not sign or not rest then return formatted end
+	local grouped = string.gsub(string.reverse(digits), "(%d%d%d)", "%1,")
+	return sign .. (string.gsub(string.reverse(grouped), "^,", "")) .. rest
 end
 
 local function choice_selected(current: string, option: string, multi: boolean): boolean
@@ -425,7 +424,6 @@ local function render(
 			local label = if has_label then node.label :: string else pct
 			local value_text = if has_label then pct else nil
 			return kit.bars(label, clamped / 100, {
-				ticks = if compact then 12 else 20,
 				value = value_text,
 				tone = node.tone or "neutral",
 			})
@@ -455,7 +453,7 @@ local function render(
 			for _, col in node.columns do
 				local header_parts: { heiko.Piece } = { kit.heading(col.title) }
 				if col.badge and col.badge ~= "" then
-					table.insert(header_parts, ui.badge(col.badge, false))
+					table.insert(header_parts, kit.caption(col.badge))
 				end
 				local col_items: { heiko.Piece } = { kit.between(header_parts, "small", "center") }
 				if #col.items == 0 then
@@ -465,16 +463,12 @@ local function render(
 						table.insert(col_items, draw(item))
 					end
 				end
-				table.insert(cols, kit.card(col_items, {
-					surface = "inset",
-					spacing = "small",
-					grow = if side_by_side then true else nil,
-				}))
+				table.insert(cols, ui.style(ui.stack(col_items), { spacing = "normal", grow = side_by_side or nil }))
 			end
 			if side_by_side then
-				return kit.row(cols, "normal", "start")
+				return kit.row(cols, "large", "start")
 			end
-			return kit.stack(cols, "normal")
+			return kit.stack(cols, "large")
 		elseif node.piece == "disclosure" then
 			disclosure_ordinal += 1
 			local idx = disclosure_ordinal
@@ -620,12 +614,10 @@ local function render(
 				table.insert(items, kit.heading(node.title))
 			end
 			local unit = node.unit or ""
-			local ticks = if compact then 12 else 20
 			for _, pt in node.series do
 				local fraction = if max_val > 0 then math.max(0, pt.value) / max_val else 0
-				local value_text = format_number(pt.value) .. unit
+				local value_text = format_number(pt.value) .. (if string.match(unit, "^%a") then " " .. unit else unit)
 				table.insert(items, kit.bars(pt.label, fraction, {
-					ticks = ticks,
 					value = value_text,
 					tone = pt.tone or "info",
 				}))
@@ -880,7 +872,6 @@ local function render(
 					end
 				end
 				table_body = kit.table(head_cells, rows, {
-					row_spacing = "normal",
 					reveals = reveals,
 					around = function(row: number, line: heiko.Piece): heiko.Piece
 						return pointable(records[row], line)
@@ -900,7 +891,6 @@ local function render(
 					end
 				end
 				table_body = kit.table(node.head, rows, {
-					row_spacing = "normal",
 					reveals = reveals,
 					around = function(row: number, line: heiko.Piece): heiko.Piece
 						return pointable(records[row], line)
@@ -1024,13 +1014,8 @@ local function render(
 		if err then table.insert(heading, err) end
 		if view.pending then table.insert(heading, kit.caption("Saving…", "info")) end
 	else
-		table.insert(heading, kit.page_header({
-			title = view.title,
-			title_text = "title",
-			breadcrumbs = { kit.caption(view.agent, "neutral") },
-			badges = if view.pending then { ui.badge("Saving…", false) } else nil,
-			error = view.error,
-		}))
+		local err = kit.error_banner(view.error)
+		if err then table.insert(heading, err) end
 	end
 	local function change_action(request: app_change.Request): heiko.Action
 		return action(view, request)
@@ -1048,8 +1033,36 @@ local function render(
 		end
 		page_tabs = kit.chunk_rows(links, if compact then 3 else 6, "small")
 	end
+	-- The page's own actions stand in the line of its tabs.
+	local actions: { heiko.Piece } = {}
+	local contents: { heiko.Piece } = {}
+	local parts: { Piece } = if view.body.piece == "stack" then view.body.children else {}
+	local first = parts[1]
+	if not phone and not compact and not change and first and first.piece == "row" and #first.children > 1 then
+		local title, own = first.children[1], first.children[#first.children]
+		if title.piece == "heading" and own.piece == "row" then
+			local rest: { heiko.Piece } = {}
+			local named = title.text == view.title or title.text == view.pages[view.selected]
+			for index = if named then 2 else 1, #first.children - 1 do
+				table.insert(rest, draw(first.children[index]))
+			end
+			for _, child in own.children do table.insert(actions, draw(child)) end
+			if #rest > 0 then table.insert(contents, kit.row(rest, "small", "center")) end
+			for index = 2, #parts do
+				table.insert(contents, draw(parts[index]))
+			end
+			contents = { kit.stack(contents, "normal") }
+		end
+	end
+	if #contents == 0 then contents = { draw(view.body) } end
+	if not phone then
+		if view.pending then table.insert(actions, 1, kit.caption("Saving…", "info")) end
+		local sizes = if tabs.size(window) == "thing" then tabs.sizes(window) else nil
+		if sizes then table.insert(actions, sizes) end
+	end
 	if change then
 		local controls = app_change.controls(change, change_action, compact)
+		if #actions > 0 then controls = kit.row({ controls, kit.row(actions, "small", "center") }, "small", "center") end
 		if compact or #page_tabs > 1 then
 			table.insert(heading, controls)
 			table.move(page_tabs, 1, #page_tabs, #heading + 1, heading)
@@ -1062,11 +1075,16 @@ local function render(
 		if shown then
 			return ui.with_header(kit.stack(heading, "normal"), shown)
 		end
-	else
+	elseif phone then
 		table.move(page_tabs, 1, #page_tabs, #heading + 1, heading)
+	else
+		local pages = if #page_tabs == 0 then kit.heading(view.title)
+			elseif #page_tabs == 1 then page_tabs[1]
+			else kit.stack(page_tabs, "small")
+		local line = if #actions > 0 then kit.between({ pages, kit.row(actions, "small", "center") }, "normal", "center") else pages
+		table.insert(heading, 1, line)
 	end
 
-	local contents = { draw(view.body) }
 	if view.draft_limit then
 		table.insert(contents, 1, kit.body(`This app has {view.draft_limit} unsent forms. Save or discard one before editing here. An app update could lose new edits to this form.`))
 	end

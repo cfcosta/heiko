@@ -558,7 +558,7 @@ fn transcript_controls_survive_a_full_page_and_release_when_windowed() {
         assert_eq!(
             tools
                 .keys()
-                .filter(|k| k.starts_with("native/tool-receipt/"))
+                .filter(|k| k.starts_with("native/tool-body/"))
                 .count(),
             32
         );

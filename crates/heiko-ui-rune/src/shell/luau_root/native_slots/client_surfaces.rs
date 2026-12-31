@@ -30,7 +30,6 @@ use crate::{
             ClientSurfaceMounts,
             try_dispatch,
         },
-        native_slots::transcript_tools::{draw_mark_slot, draw_receipt_slot},
     },
 };
 
@@ -46,17 +45,15 @@ pub(crate) fn draw_mount(
     mount: MountId,
     captured: &CapturedClientSurfaces,
     frame: &ContentFrame<'_>,
-    child_frame: &ContentFrame<'_>,
 ) -> Option<El> {
     let slot = mounts.mounted_slot(mount, captured)?;
-    Some(draw_native_slot(state, slot, frame, child_frame))
+    Some(draw_native_slot(state, slot, frame))
 }
 
 fn draw_native_slot(
     state: &RuneShellState,
     slot: &NativeSlot,
     frame: &ContentFrame<'_>,
-    child_frame: &ContentFrame<'_>,
 ) -> El {
     match slot {
         NativeSlot::Input(spec) => {
@@ -75,24 +72,6 @@ fn draw_native_slot(
                 Some(surface),
             )
         }
-        NativeSlot::Mark {
-            call_id,
-            tool,
-            mark_text,
-            kind,
-        } => draw_mark_slot(call_id, tool, mark_text, *kind, child_frame.theme),
-        NativeSlot::Receipt {
-            call_id,
-            text,
-            has_body,
-            expanded,
-        } => draw_receipt_slot(
-            call_id,
-            text,
-            *has_body,
-            *expanded,
-            child_frame.theme,
-        ),
         NativeSlot::Diff {
             dom_key,
             label,

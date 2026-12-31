@@ -7,7 +7,7 @@ use heiko_ui_data::identity;
 use rune::{Color, Cursor, Cycle, El, LoopSpec, col, el, row, spacer, text};
 
 use crate::{
-    assets::{Icon, State, icon, working_comet_icon, working_track_icon},
+    assets::{Icon, State, working_comet_icon, working_track_icon},
     theme::{
         IconSize,
         Theme,
@@ -408,9 +408,22 @@ pub fn tool_icon(tool: &str, kind: Option<ToolKind>) -> Icon {
     tool_kind_icon(kind)
 }
 
-/// Quiet 14 pt line icon for a [`feed_row`].
-pub fn feed_icon(glyph: Icon, t: &Theme) -> El {
-    icon(glyph, IconSize::BASE, t.dim)
+/// The point of a step on the line of the feed.
+pub fn feed_node(color: Color) -> El {
+    el().size(size::FEED_NODE, size::FEED_NODE)
+        .radius(radius::BAR)
+        .shrink_by(0.0)
+        .fill(color)
+}
+
+/// The color of a step's point: under way, waiting for you, gone wrong or
+/// past.
+pub fn feed_color(state: Option<State>, t: &Theme) -> Color {
+    match state {
+        Some(State::Working | State::Asks) => t.accent_text,
+        Some(State::Failing) => t.red,
+        _ => t.slate,
+    }
 }
 
 /// The vertical spine line running behind feed icons.
@@ -422,22 +435,15 @@ pub fn feed_line(from_top: bool, t: &Theme) -> El {
         .fill(t.border_strong)
 }
 
-/// A row of the feed holding an icon box on the spine, body, and right receipt.
-pub fn feed_row_of(glyph: El, body: El, receipt: Option<El>, t: &Theme) -> El {
+/// A row of the feed: its point on the line, body, and right receipt.
+pub fn feed_row_of(node: El, body: El, receipt: Option<El>) -> El {
     let mut r = row()
         .w_full()
         .min_w(0.0)
         .center_y()
-        .gap(sp(3.0))
+        .gap(size::FEED_INDENT - size::FEED_NODE)
         .min_h(size::FEED_ROW)
-        .child(
-            row()
-                .center()
-                .size(size::FEED_ICON, size::FEED_ICON)
-                .radius(radius::TAG)
-                .fill(t.bg)
-                .child(glyph),
-        )
+        .child(node)
         .child(row().grow(1.0).min_w(0.0).child(body));
     if let Some(receipt) = receipt {
         r = r.child(
@@ -452,31 +458,25 @@ pub fn feed_row_of(glyph: El, body: El, receipt: Option<El>, t: &Theme) -> El {
     r
 }
 
-/// A tool call as one feed row: icon, tool verb in mono cyan, subject, and receipt.
+/// A tool call as one feed row: the tool, its subject and its receipt.
 pub fn feed_row(
-    glyph: El,
+    node: El,
     tool: impl Into<String>,
     subject: impl Into<String>,
-    is_path: bool,
     receipt: Option<El>,
     t: &Theme,
 ) -> El {
-    let style = if is_path {
-        text_style(Type::PATH)
-    } else {
-        text_style(Type::BASE)
-    };
     let subject_el = text(subject)
-        .font(style)
+        .font(text_style(Type::BASE))
         .color(t.text_soft)
         .truncate()
         .shrink();
-    feed_row_saying(glyph, tool, subject_el, receipt, t)
+    feed_row_saying(node, tool, subject_el, receipt, t)
 }
 
 /// A [`feed_row`] whose subject is an arbitrary [`El`].
 pub fn feed_row_saying(
-    glyph: El,
+    node: El,
     tool: impl Into<String>,
     says: El,
     receipt: Option<El>,
@@ -487,9 +487,9 @@ pub fn feed_row_saying(
         .min_w(0.0)
         .w_full()
         .gap(sp(2.25))
-        .child(text(tool).font(text_style(Type::TOOL)).color(t.roles.code))
+        .child(text(tool).font(text_style(Type::TOOL)).color(t.text))
         .child(row().grow(1.0).min_w(0.0).child(says));
-    feed_row_of(glyph, body, receipt, t)
+    feed_row_of(node, body, receipt)
 }
 
 /// Agent prose indented from the feed spine.
@@ -542,13 +542,13 @@ pub fn message_box(
     t: &Theme,
 ) -> El {
     let mut frame = col()
+        .w_full()
         .min_w(0.0)
         .gap(sp(2.0))
-        .px(sp(3.5))
+        .px(sp(3.0))
         .py(sp(2.5))
-        .fill(t.raised)
-        .border(1.0, t.border_strong)
-        .radius(radius::LARGE);
+        .fill(t.card)
+        .radius(radius::BOX);
     if !about.is_empty() {
         frame = frame
             .child(row().w_full().flex_wrap().gap(sp(1.5)).children(about));
@@ -584,22 +584,6 @@ pub fn record_chip(name: impl Into<String>, t: &Theme) -> El {
                 .color(t.text)
                 .truncate(),
         )
-}
-
-/// A user's message row: avatar + [`message_box`].
-pub fn you_message(
-    letter: impl Into<String>,
-    content: impl Into<String>,
-    about: Vec<El>,
-    t: &Theme,
-) -> El {
-    row()
-        .w_full()
-        .min_w(0.0)
-        .items_start()
-        .gap(sp(3.0))
-        .child(avatar(letter, t).mt(size::AVATAR_DROP))
-        .child(message_box(content, about, t).grow(1.0))
 }
 
 /// Added and removed line counts (`+3 −1`).
@@ -731,13 +715,18 @@ pub enum ComposerLook {
     Phone,
 }
 
-/// Underlined interactive word in the composer sentence (model, branch, issue).
+/// Interactive word in the composer sentence (model, branch, issue).
 pub fn word(label: impl Into<String>, t: &Theme) -> El {
     row()
-        .pb(size::LINE)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.accent_text)
+        .px(sp(1.0))
+        .mx(-sp(1.0))
+        .radius(radius::CONTROL)
         .cursor(Cursor::Pointer)
-        .child(text(label).font(text_style(Type::TOOL)).color(t.text))
+        .child(
+            text(label)
+                .font(text_style(Type::BASE.sized(12.5)))
+                .color(t.dim),
+        )
 }
 
 /// One fragment of the composer's sentence.
@@ -773,19 +762,19 @@ pub fn composer_shell(
     let mut shell = col()
         .w_full()
         .min_w(0.0)
-        .gap(sp(2.5))
-        .fill(t.card)
+        .gap(sp(1.5))
+        .fill(t.well)
         .border(1.0, t.border_strong)
-        .radius(radius::LARGE);
+        .radius(radius::BOX);
 
     shell = match look {
         ComposerLook::Run => shell
             .mt(sp(5.5))
             .mb(sp(5.0))
-            .pt(sp(3.5))
-            .pr(sp(3.0))
-            .pb(sp(3.0))
-            .pl(sp(4.0)),
+            .pt(sp(2.5))
+            .pr(sp(2.0))
+            .pb(sp(2.0))
+            .pl(sp(3.0)),
         ComposerLook::New => shell
             .mb(sp(5.0))
             .pt(sp(4.5))
@@ -794,10 +783,10 @@ pub fn composer_shell(
             .pl(sp(5.0)),
         ComposerLook::Phone => shell
             .my(sp(3.0))
-            .pt(sp(3.5))
-            .pr(sp(3.0))
-            .pb(sp(3.0))
-            .pl(sp(4.0)),
+            .pt(sp(2.5))
+            .pr(sp(2.0))
+            .pb(sp(2.0))
+            .pl(sp(3.0)),
     };
 
     let hints_row = row().gap(sp(1.5)).children(hints);
@@ -807,7 +796,7 @@ pub fn composer_shell(
         .flex_wrap()
         .center_y()
         .gap(sp(1.5));
-    if matches!(look, ComposerLook::New | ComposerLook::Phone) {
+    if look == ComposerLook::New {
         footer = footer
             .child(col().w_full().min_w(0.0).mb(sp(2.0)).child(sentence))
             .child(hints_row)

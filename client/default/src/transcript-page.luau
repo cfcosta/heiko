@@ -3,7 +3,6 @@
 local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
-local header = require("./run-header")
 local transcript_tools = require("./transcript-tools")
 local direnv_contributions = require("./direnv-contributions")
 local agent_panel = require("./agent-panel")
@@ -24,6 +23,11 @@ export type Page = {
 	run: string, revision: string, count: number, start: number, follow_tail: boolean, rows: { Row },
 	inline: boolean, context_slot: string?,
 }
+
+-- What is neither said nor a tool keeps its place on the line.
+local function on_the_line(piece: heiko.Piece): heiko.Piece
+	return ui.style(ui.stack({ piece }), { surface = "step", spacing = "none" })
+end
 
 local function render_row(
 	row: Row,
@@ -48,13 +52,8 @@ local function render_row(
 			end
 			if #about > 0 then table.insert(said, 1, kit.row(about, "small")) end
 			return ui.style({
-				piece = "row",
-				key = "transcript-user-" .. row.id,
-				children = {
-					ui.style(ui.badge("C"), { tone = "info" }),
-					ui.style(ui.stack(said), { surface = "card", grow = true }),
-				},
-			}, { spacing = "small", align = "start" })
+				piece = "stack", key = "transcript-user-" .. row.id, children = said,
+			}, { surface = "message", spacing = "small" })
 		end
 		return ui.style(
 			ui.button(label, { kind = "transcript_select", item = row.id }, "select"),
@@ -84,9 +83,11 @@ local function render_row(
 		if type(item.detail) == "string" and #item.detail > 0 then
 			table.insert(lines, kit.caption(item.detail))
 		end
-		return { piece = "stack", key = "transcript-notice-" .. row.id, children = lines }
+		return ui.style({ piece = "stack", key = "transcript-notice-" .. row.id, children = lines }, {
+			surface = if item.error then "step_bad" else "step", spacing = "none",
+		})
 	elseif item.kind == "turn_end" then
-		return kit.caption("Turn " .. tostring(item.turn) .. " ended")
+		return ui.text("")
 	elseif item.kind == "pictures" then
 		local label = if item.count == 1
 			then "1 image attachment"
@@ -96,62 +97,31 @@ local function render_row(
 			{ align = "center", spacing = "small" }
 		)
 	elseif item.kind == "anchor" then
-		if mounts and item.slot then return mounts[item.slot] end
+		if mounts and item.slot then return on_the_line(mounts[item.slot]) end
 		return kit.caption(item.source_label .. " · " .. item.key)
 	else
-		return kit.caption(item.label)
+		local label = kit.caption(item.label)
+		return if mounts then on_the_line(label) else label
 	end
-end
-
-local function render_run_header(_page: Page, chrome: header.Chrome?, compact: boolean): heiko.Piece?
-	local title: string? = if chrome and chrome.kind == "ready" then kit.non_empty(chrome.title) else nil
-	if title == nil then
-		return nil
-	end
-	return kit.display_title(title, compact)
 end
 
 local function render(page: Page, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local state = window.state
-	local compact = window.viewport.width < 720
-	local chrome = state.run_chrome
-	local run_header = render_run_header(page, chrome, compact)
-
 	local content: heiko.Piece
 	if page.count == 0 then
-		local empty_items: { heiko.Piece } = {}
-		if run_header ~= nil then
-			table.insert(empty_items, run_header)
-		end
-		table.insert(empty_items, kit.caption("No messages yet."))
-		content = ui.style(ui.stack(empty_items), { spacing = "large", max_width = 760 })
+		content = ui.style(ui.stack({ kit.caption("No messages yet.") }), { max_width = 760 })
 	elseif page.inline then
 		local row_items: { heiko.Piece } = {}
 		for _, entry in page.rows do
-			table.insert(row_items, render_row(entry, window, nav, children))
+			if entry.item.kind ~= "turn_end" then
+				table.insert(row_items, render_row(entry, window, nav, children))
+			end
 		end
-		if run_header ~= nil then
-			content = ui.style(
-				{
-					piece = "stack",
-					key = "transcript-inline-" .. page.run,
-					children = {
-						run_header,
-						kit.stack(row_items, "normal"),
-					},
-				},
-				{ spacing = "large", max_width = 760, stick_bottom = page.follow_tail }
-			)
-		else
-			content = ui.style(
-				{
-					piece = "stack",
-					key = "transcript-inline-" .. page.run,
-					children = row_items,
-				},
-				{ spacing = "normal", max_width = 760, stick_bottom = page.follow_tail }
-			)
-		end
+		content = ui.style({
+			piece = "stack",
+			key = "transcript-inline-" .. page.run,
+			children = row_items,
+		}, { spacing = "none", max_width = 760, stick_bottom = page.follow_tail })
 	else
 		local viewport: heiko.VirtualViewport? = window.virtual_lists[LIST_KEY]
 		if page.follow_tail then

@@ -45,19 +45,14 @@ local function render_sidebar(
 	return ui.style(ui.row({ open }), { spacing = "small", align = "center" })
 end
 
-local function render_status(
-	view: View,
-	_nav: heiko.Navigation
-): heiko.Piece?
+local function render_status(view: View, narrow: boolean): heiko.Piece?
 	local status = view.status
 	if status == nil then
 		return nil
 	end
-	local owner = if status.owner == "heiko-mcp" then "MCP" else status.owner
-	local label = owner .. " · " .. status.state
-	local btn = ui.style(
+	return ui.style(
 		ui.button(
-			label,
+			status.state,
 			{
 				kind = "mcp_contributions_open_servers",
 			},
@@ -65,11 +60,11 @@ local function render_status(
 		),
 		{
 			icon = "plug",
-			variant = "ghost",
+			variant = if narrow then "icon" else "ghost",
+			accessible_name = status.state,
 			tone = kit.status_tone(status.tone),
 		}
 	)
-	return ui.style(ui.row({ btn }), { spacing = "small", align = "center" })
 end
 
 local function render_card(
@@ -144,7 +139,7 @@ local function render(
 	if sidebar ~= nil then
 		table.insert(sections, sidebar)
 	end
-	local status = render_status(view, nav)
+	local status = render_status(view, false)
 	if status ~= nil then
 		table.insert(sections, status)
 	end

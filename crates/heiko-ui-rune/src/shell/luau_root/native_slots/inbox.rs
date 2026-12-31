@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_agent::tool::RunId;
 use heiko_ai::responses::request::ReasoningEffort;
-use heiko_ui_client::bridge::state::run::ChangedLink;
-use heiko_ui_data::theme::{IconSize, ToolKind};
+use heiko_ui_client::bridge::state::{nav::SidebarRowKind, run::ChangedLink};
+use heiko_ui_data::theme::IconSize;
 use heiko_ui_kit_rune::{
     assets::{Icon, State, icon},
     pieces::{self, BtnKind, BtnSize, ComposerLook, Hang, Phrase},
@@ -42,6 +42,7 @@ use crate::{
         ContentFrame,
         client_surfaces::try_dispatch,
         plugin_helpers::read_overview,
+        ui_state::nav::open_tabs,
     },
     state::ShownStep,
 };
@@ -237,7 +238,6 @@ impl TeamChatTranscript {
                 .key("team-chat-transcript")
                 .w_full()
                 .min_w(0.0)
-                .gap(sp(2.0))
                 .children(run.items.iter().enumerate().filter_map(
                     |(idx, item)| {
                         let drawn = render_run_item(idx, item, true, false, t)?;
@@ -324,6 +324,8 @@ pub(crate) struct TeamChatComposer {
     agent_commands: Vec<(String, Option<String>)>,
     /// The names of the records that the message is about.
     about: Vec<String>,
+    /// The app that the conversation stands beside.
+    app: Option<String>,
 }
 
 impl TeamChatComposer {
@@ -350,6 +352,12 @@ impl TeamChatComposer {
                     .collect()
             })
             .unwrap_or_default();
+        let app = open_tabs(state)
+            .into_iter()
+            .map(|(_, tab)| tab)
+            .find(|tab| tab.selected)
+            .filter(|tab| matches!(tab.kind, SidebarRowKind::App { .. }))
+            .map(|tab| tab.title);
         state.with_workspace(|ws| {
             let overview = read_overview(ws)?;
             let agent = overview.owner(ws.owner)?;
@@ -376,6 +384,7 @@ impl TeamChatComposer {
                 pending,
                 first_request,
                 about,
+                app,
                 model,
                 effort: agent.settings.effort,
                 available_models,
@@ -390,6 +399,8 @@ impl TeamChatComposer {
         layout: crate::ShellLayout,
         t: &Theme,
     ) -> El {
+        let own = self.app.as_deref().map(|app| t.for_app(app));
+        let t = own.as_ref().unwrap_or(t);
         let compact = !self.first_request || layout.is_phone();
         let look = if compact {
             ComposerLook::Phone
@@ -494,11 +505,7 @@ impl TeamChatComposer {
                 s.team_composer_popover.toggle(ComposerPopover::Effort);
             },
         );
-        let sentence = vec![
-            Phrase::Said("with".to_owned()),
-            Phrase::Word(model_btn),
-            Phrase::Word(effort_btn),
-        ];
+        let sentence = vec![Phrase::Word(model_btn), Phrase::Word(effort_btn)];
 
         let hints = parts::composer_hints(
             !repo_names.is_empty(),
@@ -518,7 +525,9 @@ impl TeamChatComposer {
             BtnSize::Base
         };
         let send_btn = if self.pending {
-            pieces::btn_disabled("Sending…", BtnKind::Primary, btn_sz, t)
+            parts::send_arrow(btn_sz, t)
+                .label("Sending…")
+                .opacity(0.5)
                 .key("team-send")
         } else {
             let field_key = self.field_key.clone();
@@ -739,7 +748,7 @@ fn render_run_item(
                         try_dispatch(state, &payload);
                     })
             });
-            let message = pieces::you_message("C", said, chips.collect(), t);
+            let message = pieces::message_box(said, chips.collect(), t);
             Some(transcript_user_row().child(message))
         }
         Item::Heiko(body) => {
@@ -813,7 +822,7 @@ fn render_event_card(
     t: &Theme,
 ) -> El {
     let headline = format_event_card_headline(card);
-    let glyph = pieces::feed_icon(Icon::Stop, t);
+    let glyph = pieces::feed_node(pieces::feed_color(None, t));
     let says = text(headline)
         .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
         .color(t.text)
@@ -830,7 +839,7 @@ fn render_event_card(
         .w_full()
         .min_w(0.0)
         .child(pieces::feed_line(true, t))
-        .child(pieces::feed_row_of(glyph, says, span, t));
+        .child(pieces::feed_row_of(glyph, says, span));
     let is_single = card.events.len() == 1 && card.omitted == 0;
     if !is_single && !card.events.is_empty() {
         let shown = card.events.len().min(MAX_VISIBLE_EVENTS);
@@ -867,11 +876,8 @@ fn render_transcript_notice(
     is_phone: bool,
     t: &Theme,
 ) -> El {
-    let glyph = if is_error {
-        pieces::status_icon(State::Failing, t)
-    } else {
-        pieces::feed_icon(Icon::Stop, t)
-    };
+    let state = is_error.then_some(State::Failing);
+    let glyph = pieces::feed_node(pieces::feed_color(state, t));
     let says = text(headline)
         .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
         .color(if is_error { t.red } else { t.text })
@@ -882,7 +888,7 @@ fn render_transcript_notice(
         .w_full()
         .min_w(0.0)
         .child(pieces::feed_line(true, t))
-        .child(pieces::feed_row_of(glyph, says, None, t));
+        .child(pieces::feed_row_of(glyph, says, None));
     if let Some(detail) = detail.filter(|d| !d.trim().is_empty()) {
         out = out.child(pieces::feed_said(
             text(detail)
@@ -900,7 +906,6 @@ fn render_transcript_notice(
 
 fn render_tool_card(card: &ToolCard, is_phone: bool, t: &Theme) -> El {
     let hang = if is_phone { Hang::Phone } else { Hang::Feed };
-    let kind = ToolKind::of(&card.tool).unwrap_or(ToolKind::Run);
     let receipt = match &card.state {
         ToolState::Running => String::new(),
         ToolState::Done { summary } => summary.clone().unwrap_or_default(),
@@ -918,7 +923,7 @@ fn render_tool_card(card: &ToolCard, is_phone: bool, t: &Theme) -> El {
 
     if matches!(card.state, ToolState::Flagged { .. }) {
         let ask_row = pieces::feed_row_saying(
-            pieces::status_icon(State::Asks, t),
+            pieces::feed_node(pieces::feed_color(Some(State::Asks), t)),
             &card.tool,
             el().w(0.0).h(0.0),
             None,
@@ -961,25 +966,17 @@ fn render_tool_card(card: &ToolCard, is_phone: bool, t: &Theme) -> El {
             .child(card);
     }
 
-    let glyph = match &card.state {
-        ToolState::Running => pieces::status_icon(State::Working, t),
+    let state = match &card.state {
+        ToolState::Running => Some(State::Working),
         ToolState::Failed(_) | ToolState::Blocked { .. } => {
-            pieces::status_icon(State::Failing, t)
+            Some(State::Failing)
         }
-        ToolState::Done { .. } | ToolState::Flagged { .. } => {
-            pieces::feed_icon(pieces::tool_icon(&card.tool, Some(kind)), t)
-        }
+        ToolState::Done { .. } | ToolState::Flagged { .. } => None,
     };
+    let glyph = pieces::feed_node(pieces::feed_color(state, t));
 
-    let is_path = card.summary.contains('/') || card.summary.contains('.');
-    let row_el = pieces::feed_row(
-        glyph,
-        &card.tool,
-        &card.summary,
-        is_path,
-        receipt_el,
-        t,
-    );
+    let row_el =
+        pieces::feed_row(glyph, &card.tool, &card.summary, receipt_el, t);
 
     col()
         .w_full()
@@ -1186,6 +1183,7 @@ mod tests {
             available_models: vec!["gpt-5.4-mini".into(), "gpt-5.4".into()],
             agent_commands: vec![("triage".into(), Some("<id>".into()))],
             about: Vec::new(),
+            app: None,
         }
     }
 

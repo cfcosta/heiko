@@ -7,7 +7,6 @@ local kit = require("./ui-kit")
 local agent_panel = require("./agent-panel")
 local DRAWER = kit.INSPECTOR_DRAWER
 local CONTEXT_WINDOW_TOKENS = 272000
-local METER_TICKS = 24
 local LABEL_COL_WIDTH = 88
 
 type Limit = { label: string, value: string, meter: string }
@@ -109,10 +108,7 @@ local function detail_body(
 
 		local token_count = parse_tokens(details.tokens)
 		local context_piece = if token_count > 0
-			then kit.bars(details.tokens .. " tokens", math.max(1 / METER_TICKS, token_count / CONTEXT_WINDOW_TOKENS), {
-				ticks = METER_TICKS,
-				text = "body",
-			})
+			then kit.bars(details.tokens .. " tokens", token_count / CONTEXT_WINDOW_TOKENS)
 			else kit.body(details.tokens .. " tokens")
 		table.insert(
 			sections,
@@ -133,7 +129,6 @@ local function detail_body(
 					table.insert(
 						limit_items,
 						kit.bars(limit.label, filled / total, {
-							ticks = total,
 							value = limit.value,
 						})
 					)

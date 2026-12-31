@@ -171,7 +171,6 @@ end
 local function render_allowance(row: Row): heiko.Piece
 	local fraction = if row.allowance.total > 0 then row.allowance.lit / row.allowance.total else 0
 	return kit.bars(row.allowance.percent, fraction, {
-		ticks = math.max(1, row.allowance.total),
 		tone = if row.status == "at_cap" then "bad" else "neutral",
 		grow = true,
 	})

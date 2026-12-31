@@ -412,9 +412,17 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             Node::Row { children, .. } => self.layout_row(
                 style, chrome, children, controls, input, shortcuts,
             )?,
-            Node::Stack { children, .. } => self.layout_stack(
-                style, chrome, children, controls, input, shortcuts,
-            )?,
+            Node::Stack { key, children } => {
+                let stack = self.layout_stack(
+                    style, chrome, children, controls, input, shortcuts,
+                )?;
+                match key {
+                    Some(key) if style.reveal.is_none() => {
+                        stack.key(format!("client-{}", key.0))
+                    }
+                    _ => stack,
+                }
+            }
             Node::Header {
                 header: bar,
                 content,

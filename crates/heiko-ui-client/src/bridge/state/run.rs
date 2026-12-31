@@ -186,10 +186,6 @@ pub struct TranscriptToolRow {
     pub has_body: bool,
     pub always_open: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub mark_slot: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub receipt_slot: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub body_slot: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action_slot: Option<String>,

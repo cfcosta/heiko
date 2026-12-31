@@ -100,7 +100,6 @@ impl SliceMounts {
                 mount,
                 &input?.client_surfaces,
                 frame,
-                child_frame,
             )
         })
     }

@@ -37,7 +37,7 @@ export type RunControls =
 export type Tone = "neutral" | "good" | "warn" | "bad" | "info"
 
 export type Style = {
-	text: ("caption" | "body" | "heading" | "title" | "mono" | "figure")?,
+	text: ("caption" | "body" | "heading" | "title" | "mono" | "figure" | "tool")?,
 	tone: Tone?,
 	spacing: ("none" | "small" | "normal" | "large")?,
 	align: ("start" | "center" | "end")?,
@@ -50,7 +50,7 @@ export type Style = {
 	badge: string?,
 	variant: ("primary" | "secondary" | "ghost" | "danger" | "chip" | "tab" | "segment" | "pill" | "check" | "icon")?,
 	justify: ("start" | "between" | "spread" | "end")?,
-	surface: ("none" | "card" | "panel" | "inset" | "segmented" | "drop_zone" | "outline" | "table_head" | "tabs" | "tab")?,
+	surface: ("none" | "card" | "panel" | "inset" | "segmented" | "drop_zone" | "outline" | "table_head" | "table_row" | "step" | "step_now" | "step_bad" | "said" | "message" | "tabs" | "tab")?,
 	grow: boolean?,
 	max_width: number?,
 	meter: string?,

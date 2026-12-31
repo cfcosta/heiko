@@ -695,11 +695,7 @@ fn draw_composer(
             ComposerPopover::Effort,
             t,
         );
-        sentence.extend([
-            Phrase::Said("with".to_owned()),
-            Phrase::Word(model_btn),
-            Phrase::Word(effort_btn),
-        ]);
+        sentence.extend([Phrase::Word(model_btn), Phrase::Word(effort_btn)]);
     }
     if has_speed_picker {
         let speed_label = s.selected_speed.label();

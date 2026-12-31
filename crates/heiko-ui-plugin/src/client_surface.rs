@@ -14,7 +14,6 @@ use std::{
 
 use heiko_agent::tool::RunId;
 pub use heiko_ui_client::operation::OperationId;
-use heiko_ui_data::theme::ToolKind;
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -116,18 +115,6 @@ pub enum NativeSlot {
     BoundInput {
         surface: &'static str,
         input: InputSlot,
-    },
-    Mark {
-        call_id: String,
-        tool: String,
-        mark_text: String,
-        kind: Option<ToolKind>,
-    },
-    Receipt {
-        call_id: String,
-        text: String,
-        has_body: bool,
-        expanded: bool,
     },
     Diff {
         dom_key: String,

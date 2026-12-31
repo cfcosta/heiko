@@ -14,7 +14,7 @@ type Fallback = { args: string?, output: string?, output_is_error: boolean, erro
 type ChangedLink = { title: string, run: string, call: string, record: number? }
 export type ToolRow = {
 	kind: "tool", call_id: string, tool: string, subject: string, receipt: string, mark: string, expanded: boolean,
-	has_body: boolean, always_open: boolean, mark_slot: string?, receipt_slot: string?, body_slot: string?,
+	has_body: boolean, always_open: boolean, body_slot: string?,
 	action_slot: string?, badge_slots: { string }, card_body_slots: { string }, stat_slots: { string },
 	fallback: Fallback?,
 	-- What the step changed in an app, and how often a record led here.
@@ -78,62 +78,21 @@ local function render_card(
 			return mcp_contributions.render_card(card, mcp_contrib_view, nav)
 		end
 	end
-	local left_parts: { heiko.Piece } = {}
-
-	local mark_mount: heiko.Piece? = if row.mark_slot
-		then children[row.mark_slot]
-		else nil
-	if mark_mount ~= nil then
-		table.insert(left_parts, mark_mount)
-	elseif row.mark ~= "none" then
-		table.insert(left_parts, ui.style(ui.badge(row.mark), { tone = tool_output.tone_for_mark(row.mark) }))
-	end
-
-	local has_subject = #row.subject > 0
-	local title = if has_subject then row.tool .. " " .. row.subject else row.tool
+	local toggle: { label: string, action: heiko.Action, key: string }? = nil
 	if row.has_body and not row.always_open then
-		table.insert(
-			left_parts,
-			ui.style(
-				ui.button(
-					row.tool,
-					{ kind = "transcript_toggle_tool", call_id = row.call_id },
-					"tool-toggle-" .. row.call_id
-				),
-				{
-					tone = "info",
-					selected = row.expanded,
-					accessible_name = title,
-					variant = "ghost",
-				}
-			)
-		)
-	else
-		table.insert(left_parts, kit.mono(row.tool, "info"))
+		toggle = {
+			label = if #row.subject > 0 then row.tool .. " " .. row.subject else row.tool,
+			action = { kind = "transcript_toggle_tool", call_id = row.call_id },
+			key = "tool-toggle-" .. row.call_id,
+		}
 	end
-	if has_subject then
-		table.insert(left_parts, ui.style(ui.text(row.subject), { text = "body", grow = true }))
-	end
-
-	local right_parts: { heiko.Piece } = {}
-	local receipt_mount: heiko.Piece? = if row.receipt_slot
-		then children[row.receipt_slot]
-		else nil
-	if receipt_mount ~= nil then
-		table.insert(right_parts, receipt_mount)
-	elseif #row.receipt > 0 then
-		table.insert(right_parts, kit.caption(row.receipt))
-	end
-
-	local action_mount: heiko.Piece? = if row.action_slot
-		then children[row.action_slot]
-		else nil
-	if action_mount ~= nil then
-		table.insert(right_parts, action_mount)
-	end
-
-	local header_row = kit.with_trailing(left_parts, right_parts)
-	local sections: { heiko.Piece } = { header_row }
+	local action = if row.action_slot then children[row.action_slot] else nil
+	local sections: { heiko.Piece } = {
+		kit.tool_line({
+			tool = row.tool, subject = row.subject, receipt = row.receipt, toggle = toggle,
+			actions = if action then { action } else nil,
+		}),
+	}
 
 	for _, slots in {row.badge_slots, row.stat_slots} do
 		local items: { heiko.Piece } = {}
@@ -163,13 +122,26 @@ local function render_card(
 	return kit.stack(sections, "none")
 end
 
+-- What the mark of a step says. A command that ended badly says so on its
+-- card, and the call that started it still went well.
+local function mark_of(row: ToolRow, window: heiko.Window): string
+	local state = window.state
+	if row.mark ~= "none" then return row.mark end
+	local output: tool_output.View? = state.tool_output
+	local card = kit.find_card(output and output.cards, row.call_id)
+	if card then return card.mark end
+	local codemode: codemode_card.View? = state.codemode_card
+	local script = kit.find_card(codemode and codemode.cards, row.call_id)
+	return if script and kit.non_empty(script.failed) then "failing" else "none"
+end
+
 local function render_row(
 	row: ToolRow,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren,
 	window: heiko.Window
 ): heiko.Piece
-	local card = render_card(row, nav, children, window)
+	local parts = { render_card(row, nav, children, window) }
 	if row.changed ~= nil then
 		local links: { heiko.Piece } = {}
 		for _, link in row.changed do
@@ -177,12 +149,16 @@ local function render_row(
 				kind = "agent_show_change", run = link.run, call = link.call, record = link.record,
 			}), "changed-" .. link.call .. "-" .. link.title, "secondary"))
 		end
-		card = kit.stack({ card, kit.row(links, "small", "center") }, "small")
+		table.insert(parts, kit.row(links, "small", "center"))
 	end
-	if row.shown ~= nil then
-		return ui.style(ui.stack({ card }), { reveal = "step-" .. row.call_id .. "-" .. tostring(row.shown) })
-	end
-	return card
+	local mark = mark_of(row, window)
+	local surface: "step" | "step_now" | "step_bad" = if mark == "failing" then "step_bad"
+		elseif mark == "working" or mark == "asks" then "step_now"
+		else "step"
+	return ui.style({ piece = "stack", key = "tool-" .. row.call_id, children = parts }, {
+		surface = surface, spacing = "small",
+		reveal = if row.shown ~= nil then "step-" .. row.call_id .. "-" .. tostring(row.shown) else nil,
+	})
 end
 
 return table.freeze({ render_row = render_row })

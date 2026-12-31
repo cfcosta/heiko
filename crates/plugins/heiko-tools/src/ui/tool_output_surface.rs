@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use heiko_agent::tool::RunId;
-use heiko_ui_data::{format::size as format_bytes, theme::ToolKind};
+use heiko_ui_data::format::size as format_bytes;
 use heiko_ui_plugin::{
     CallData,
     Later,
@@ -17,8 +17,6 @@ use heiko_ui_plugin::{
         ClientSurfaceOutput,
         MAX_LABEL_BYTES,
         MAX_LINE_BYTES,
-        MountedNativeSlot,
-        NativeSlot,
         SurfaceRun,
         ToolCard,
         ToolState,
@@ -248,10 +246,6 @@ struct ToolOutputCard {
     page: usize,
     expanded: bool,
     copy_allowed: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    mark_slot: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    receipt_slot: Option<String>,
 }
 
 impl ToolOutputCard {
@@ -264,14 +258,6 @@ impl ToolOutputCard {
             || !self.foot.is_empty()
             || self.total_lines > 0
             || self.family == CardFamily::Unavailable
-    }
-
-    fn receipt_text(&self) -> String {
-        self.receipt
-            .iter()
-            .map(|p| p.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" · ")
     }
 
     fn paginate_field<T: Clone>(
@@ -314,9 +300,9 @@ impl ClientSurface for ToolOutputSurface {
         &self,
         host: &dyn ClientSurfaceHost,
     ) -> Option<ClientSurfaceOutput> {
-        let (_, view, slots) = capture_view(host)?;
+        let (_, view) = capture_view(host)?;
         let value = serde_json::to_value(view).ok()?;
-        Some(ClientSurfaceOutput::with_slots(value, slots))
+        Some(ClientSurfaceOutput::view_only(value))
     }
 
     fn dispatch(
@@ -338,7 +324,7 @@ impl ClientSurface for ToolOutputSurface {
         match action {
             ToolOutputAction::ToolOutputToggleExpand { call_id } => {
                 if !call_id.is_empty()
-                    && let Some((run_id, view, _)) = capture_view(host)
+                    && let Some((run_id, view)) = capture_view(host)
                     && view
                         .cards
                         .iter()
@@ -349,7 +335,7 @@ impl ClientSurface for ToolOutputSurface {
             }
             ToolOutputAction::ToolOutputSetPage { call_id, page } => {
                 if !call_id.is_empty()
-                    && let Some((run_id, view, _)) = capture_view(host)
+                    && let Some((run_id, view)) = capture_view(host)
                     && view.cards.iter().any(|c| {
                         c.call_id == call_id
                             && c.expanded
@@ -370,18 +356,15 @@ impl ClientSurface for ToolOutputSurface {
     }
 }
 
-fn capture_view(
-    host: &dyn ClientSurfaceHost,
-) -> Option<(RunId, View, Vec<MountedNativeSlot>)> {
+fn capture_view(host: &dyn ClientSurfaceHost) -> Option<(RunId, View)> {
     let run = host.active_run()?;
-    let mut slots = Vec::new();
     let cards = unique_tool_cards(&run, MAX_CARDS, |card| {
         card.dropped.is_none() && SupportedTool::parse(&card.tool).is_some()
     })
     .into_iter()
     .filter_map(|card| {
         let tool = SupportedTool::parse(&card.tool)?;
-        Some(project_card(host, &run, card, tool, &mut slots))
+        Some(project_card(host, &run, card, tool))
     })
     .collect();
 
@@ -394,7 +377,7 @@ fn capture_view(
             .collect(),
         cards,
     };
-    Some((run.id, view, slots))
+    Some((run.id, view))
 }
 
 // ---------------------------------------------------------------------------
@@ -1130,7 +1113,6 @@ fn project_card(
     run: &SurfaceRun,
     card: &ToolCard,
     tool: SupportedTool,
-    slots: &mut Vec<MountedNativeSlot>,
 ) -> ToolOutputCard {
     let expanded = host.is_card_expanded(&run.id, &card.call_id);
     let requested_page = host
@@ -1139,9 +1121,6 @@ fn project_card(
             &format!("{PAGE_PREFIX}{}\u{1f}{}", run.id.0, card.call_id),
         )
         .map_or(0, |n| n as usize);
-    let mark_slot = Some(format!("native/tool-output-mark/{}", card.call_id));
-    let receipt_slot_name =
-        format!("native/tool-output-receipt/{}", card.call_id);
 
     let parsed = match ParsedCall::parse(tool, &card.data) {
         ParsedCall::Ready(parsed) => parsed,
@@ -1150,7 +1129,7 @@ fn project_card(
             process_id,
             reason,
         } => {
-            let out = ToolOutputCard {
+            return ToolOutputCard {
                 call_id: card.call_id.clone(),
                 tool: card.tool.clone(),
                 subject: capped(
@@ -1174,23 +1153,15 @@ fn project_card(
                 page: 0,
                 expanded,
                 copy_allowed: false,
-                mark_slot,
-                receipt_slot: Some(receipt_slot_name),
             };
-            register_slots(&out, None, slots);
-            return out;
         }
     };
 
     let family = parsed.family();
     let process_id = parsed.process_id();
-    let (step, step_kind) = match host.step_contribution(&card.call_id) {
-        Some(step) => {
-            let kind = step.kind;
-            (step, kind)
-        }
-        None => (parsed.into_fallback_step(card.cut.is_some()), None),
-    };
+    let step = host
+        .step_contribution(&card.call_id)
+        .unwrap_or_else(|| parsed.into_fallback_step(card.cut.is_some()));
 
     let mut receipt = receipt_parts_from_step(&step.receipt);
     if receipt.is_empty() {
@@ -1236,7 +1207,6 @@ fn project_card(
     }
     .to_owned();
 
-    let has_receipt = !receipt.is_empty();
     let mut out = ToolOutputCard {
         call_id: card.call_id.clone(),
         tool: card.tool.clone(),
@@ -1258,8 +1228,6 @@ fn project_card(
         page: 0,
         expanded,
         copy_allowed: false,
-        mark_slot,
-        receipt_slot: None,
     };
 
     match step.body {
@@ -1367,40 +1335,7 @@ fn project_card(
         _ => {}
     }
 
-    if has_receipt || out.has_body() {
-        out.receipt_slot = Some(receipt_slot_name);
-    }
-    register_slots(&out, step_kind, slots);
     out
-}
-
-fn register_slots(
-    card: &ToolOutputCard,
-    kind: Option<ToolKind>,
-    slots: &mut Vec<MountedNativeSlot>,
-) {
-    if let Some(slot) = &card.mark_slot {
-        slots.push(MountedNativeSlot::keyed(
-            slot.clone(),
-            NativeSlot::Mark {
-                call_id: card.call_id.clone(),
-                tool: card.tool.clone(),
-                mark_text: card.mark.clone(),
-                kind,
-            },
-        ));
-    }
-    if let Some(slot) = &card.receipt_slot {
-        slots.push(MountedNativeSlot::keyed(
-            slot.clone(),
-            NativeSlot::Receipt {
-                call_id: card.call_id.clone(),
-                text: card.receipt_text(),
-                has_body: card.has_body(),
-                expanded: card.expanded,
-            },
-        ));
-    }
 }
 
 #[derive(Deserialize)]

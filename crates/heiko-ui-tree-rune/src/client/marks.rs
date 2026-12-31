@@ -61,6 +61,15 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         .shrink_by(0.0)
                 }
             }
+            (TextHierarchy::Tool, _) => {
+                let quiet = to_rune_color(palette.bright);
+                text_styled(
+                    label.to_owned(),
+                    Type::TOOL,
+                    tint(quiet).unwrap_or(quiet),
+                )
+                .shrink_by(0.0)
+            }
             (TextHierarchy::Figure, _) => text_styled(
                 label.to_owned(),
                 Type::FIGURE,
@@ -186,13 +195,17 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             view = r.child(view);
         }
         if let Some(spec) = style.meter.as_deref() {
-            let bar = draw_tick_meter(
+            let bar = draw_meter(
                 spec,
                 tint(to_rune_color(palette.accent))
                     .unwrap_or_else(|| to_rune_color(palette.accent)),
                 to_rune_color(palette.bar_idle),
             );
-            view = col().w_full().gap(sp(1.25)).child(view).child(bar);
+            view = if label.is_empty() {
+                bar
+            } else {
+                col().w_full().gap(sp(1.25)).child(view).child(bar)
+            };
         }
         if style.grow == Some(true) {
             view = view.grow(1.0).w(0.0).min_w(0.0);
@@ -201,33 +214,30 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
     }
 }
 
-fn draw_tick_meter(
-    spec: &str,
-    filled_color: rune::Color,
-    idle_color: rune::Color,
-) -> El {
-    let (filled, total) = spec
-        .split_once('/')
-        .and_then(|(a, b)| {
-            Some((
-                a.trim().parse::<usize>().ok()?,
-                b.trim().parse::<usize>().ok()?,
-            ))
-        })
-        .unwrap_or((0, 24));
-    let total = total.clamp(1, 32);
-    let filled = filled.min(total);
-    let mut ticks = row().w_full().gap(2.0);
-    for i in 0..total {
-        ticks = ticks.child(
-            el().grow(1.0)
-                .w(0.0)
-                .h(6.0)
-                .radius(radius::BAR)
-                .fill(if i < filled { filled_color } else { idle_color }),
-        );
+/// How full "3/10" is, from 0 to 1.
+fn meter_share(spec: &str) -> f32 {
+    let Some((filled, total)) = spec.split_once('/') else {
+        return 0.0;
+    };
+    let (Ok(filled), Ok(total)) =
+        (filled.trim().parse::<u32>(), total.trim().parse::<u32>())
+    else {
+        return 0.0;
+    };
+    if total == 0 {
+        return 0.0;
     }
-    ticks
+    (filled as f32 / total as f32).min(1.0)
+}
+
+fn draw_meter(spec: &str, color: rune::Color, idle: rune::Color) -> El {
+    row()
+        .w_full()
+        .h(4.0)
+        .radius(2.0)
+        .clip_rounded(2.0)
+        .fill(idle)
+        .child(el().w_frac(meter_share(spec)).h(4.0).fill(color))
 }
 
 pub(super) fn named_icon(name: &str) -> Option<Icon> {
@@ -382,7 +392,7 @@ pub(super) fn draw_badge_with_ink(
     ink: Option<rune::Color>,
 ) -> El {
     let (bg, fg) = if hot {
-        (to_rune_color(palette.red), to_rune_color(palette.panel))
+        (to_rune_color(palette.red_soft), to_rune_color(palette.red))
     } else {
         (
             to_rune_color(palette.raised),
@@ -397,7 +407,38 @@ pub(super) fn draw_badge_with_ink(
         .radius(radius::SMALL)
         .child(text_truncated(
             content.to_owned(),
-            Type::COUNT,
+            Type::BASE.sized(12.0),
             ink.unwrap_or(fg),
         ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::meter_share;
+
+    #[test]
+    fn a_meter_is_as_full_as_its_share() {
+        for (spec, share) in [
+            ("41/1000", 0.041),
+            ("2/20", 0.1),
+            ("20/20", 1.0),
+            ("30/20", 1.0),
+            ("0/0", 0.0),
+            ("words", 0.0),
+        ] {
+            assert!((meter_share(spec) - share).abs() < 1e-6, "{spec}");
+        }
+    }
+
+    #[hegel::test]
+    fn a_meter_never_leaves_its_track(tc: hegel::TestCase) {
+        let filled = tc.draw(hegel::generators::integers::<u32>());
+        let total = tc.draw(hegel::generators::integers::<u32>());
+        let share = meter_share(&format!("{filled}/{total}"));
+        assert!((0.0..=1.0).contains(&share));
+        if total > 0 && filled <= total {
+            let exact = f64::from(filled) / f64::from(total);
+            assert!((f64::from(share) - exact).abs() < 1e-5);
+        }
+    }
 }

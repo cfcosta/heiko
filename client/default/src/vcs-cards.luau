@@ -186,24 +186,16 @@ local function render_card(
 	compact: boolean,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local left_head: { heiko.Piece } = {
-		kit.mono(card.tool, "info"),
+	local warning = card.warning
+	local warned: { heiko.Piece }? = if warning ~= nil and warning ~= ""
+		then { kit.badge(warning, if warning == "conflicts" then "bad" else "warn") }
+		else nil
+	local sections: { heiko.Piece } = {
+		kit.tool_line({
+			tool = card.tool, subject = card.subject,
+			receipt = if compact then nil else table.concat(card.receipt, " · "), actions = warned,
+		}),
 	}
-	if card.subject ~= "" then
-		table.insert(left_head, kit.style(kit.body(card.subject), { grow = not compact }))
-	end
-	if card.warning ~= nil and card.warning ~= "" then
-		local tone: "bad" | "warn" = if card.warning == "conflicts" then "bad" else "warn"
-		table.insert(left_head, kit.badge(card.warning, tone))
-	end
-	local right_head: { heiko.Piece } = {}
-	if not compact and #card.receipt > 0 then
-		table.insert(right_head, kit.caption(table.concat(card.receipt, " · ")))
-	end
-	local head_row = if compact
-		then kit.stack(left_head, "small")
-		else kit.with_trailing(left_head, right_head)
-	local sections: { heiko.Piece } = { head_row }
 
 	if card.kind == "fallback" then
 		local note = if card.fallback_note ~= nil and card.fallback_note ~= ""

@@ -1,6 +1,7 @@
 local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
+local tabs = require("./tabs")
 local direnv_contributions = require("./direnv-contributions")
 local agent_panel = require("./agent-panel")
 local mcp_contributions = require("./mcp-contributions")
@@ -35,11 +36,22 @@ local function render(
 	local phone_nav = state.phone_navigation
 	local phone_chrome = compact and phone_nav ~= nil
 	local items: { heiko.Piece } = {}
-	if not phone_chrome then
-		local title_parts = { kit.caption(chrome.owner), kit.caption("/"), kit.body(chrome.title) }
+	local mcp: mcp_contributions.View? = state.mcp_contributions
+	local mcp_status = if mcp
+		then mcp_contributions.render_status(mcp, not phone_chrome and tabs.narrow(window))
+		else nil
+	if phone_chrome then
+		if mcp_status then table.insert(items, mcp_status) end
+	else
+		-- The tab says which run this is.
+		local title_parts = { kit.heading(chrome.owner) }
+		if not state.tabs then table.insert(title_parts, kit.caption(chrome.title)) end
 		local title_block = kit.action_row(title_parts)
 
 		local action_parts: { heiko.Piece } = {}
+		if mcp_status ~= nil then
+			table.insert(action_parts, mcp_status)
+		end
 		if details_toggle ~= nil then
 			table.insert(action_parts, details_toggle)
 		end
@@ -49,13 +61,16 @@ local function render(
 			table.insert(
 				action_parts,
 				kit.button(
-					"Cancel the run",
+					"Stop",
 					kit.dispatch({ kind = "run_header_cancel", run = chrome.run }),
 					"run-stop-btn",
 					"ghost"
 				)
 			)
 		end
+
+		local sizes = tabs.sizes(window)
+		if sizes then table.insert(action_parts, sizes) end
 
 		if compact then
 			table.insert(items, title_block)
@@ -95,14 +110,6 @@ local function render(
 		local direnv_banner = direnv_contributions.render_banner(direnv, navigation)
 		if direnv_banner ~= nil then
 			table.insert(items, direnv_banner)
-		end
-	end
-
-	local mcp: mcp_contributions.View? = state.mcp_contributions
-	if mcp then
-		local mcp_status = mcp_contributions.render_status(mcp, navigation)
-		if mcp_status ~= nil then
-			table.insert(items, mcp_status)
 		end
 	end
 

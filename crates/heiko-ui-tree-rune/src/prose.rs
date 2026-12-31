@@ -71,7 +71,7 @@ impl<'a> LinkTarget<'a> {
 
 /// Renders prose with inline `` `code` `` and `**bold**` markers.
 pub fn draw_rich(input: &str, ty: Type, color: Color, palette: &Palette) -> El {
-    let (plain, spans) = parse_rich_spans(input, palette);
+    let (plain, spans) = parse_rich_spans(input, ty, palette);
     rich_or_text(plain, spans, ty, color)
         .wrap_anywhere()
         .shrink()
@@ -85,18 +85,24 @@ pub fn draw_rich_line(
     color: Color,
     palette: &Palette,
 ) -> El {
-    let (plain, spans) = parse_rich_spans(input, palette);
+    let (plain, spans) = parse_rich_spans(input, ty, palette);
     rich_or_text(plain, spans, ty, color).truncate().shrink()
 }
 
+/// The monospace face looks larger than the text around it.
+const CODE_SCALE: f32 = 0.92;
+
 /// Parses inline `` `code` `` and `**bold**` into plain text + Rune [`Span`]s.
-fn parse_rich_spans(input: &str, palette: &Palette) -> (String, Vec<Span>) {
+fn parse_rich_spans(
+    input: &str,
+    ty: Type,
+    palette: &Palette,
+) -> (String, Vec<Span>) {
     let mut out = String::with_capacity(input.len());
     let mut spans = Vec::new();
     let bytes = input.as_bytes();
     let mut i = 0;
     let code_color = to_rune_color(palette.roles.code);
-    let code_bg = to_rune_color(palette.well);
     let bold_color = to_rune_color(palette.text);
 
     while i < bytes.len() {
@@ -111,8 +117,8 @@ fn parse_rich_spans(input: &str, palette: &Palette) -> (String, Vec<Span>) {
             spans.push(
                 Span::new(start, end)
                     .mono()
-                    .color(code_color)
-                    .bg(code_bg, 2.0),
+                    .size(ty.size * CODE_SCALE)
+                    .color(code_color),
             );
             i += end_rel + 2;
             continue;
@@ -329,7 +335,6 @@ fn draw_inline<S: 'static>(
     let mut spans = Vec::new();
     let mut links: Vec<(Range<usize>, String)> = Vec::new();
     let code_color = to_rune_color(palette.roles.code);
-    let code_bg = to_rune_color(palette.well);
     let link_color = to_rune_color(palette.roles.link);
 
     for part in inline {
@@ -367,7 +372,7 @@ fn draw_inline<S: 'static>(
                 span = span.italic();
             }
             if part.code {
-                span = span.mono().color(code_color).bg(code_bg, 2.0);
+                span = span.mono().size(ty.size * CODE_SCALE).color(code_color);
             }
             if part.link.is_some() {
                 span = span.color(link_color).underline(link_color);

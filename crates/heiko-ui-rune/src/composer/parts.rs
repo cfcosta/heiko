@@ -2,8 +2,9 @@
 //! Run/NewRun/Inbox composer and the sidebar `TeamChatComposer`.
 
 use heiko_ui_kit_rune::{
+    assets::{Icon, icon},
     pieces::{self, BtnKind, BtnSize, ComposerLook, Phrase},
-    theme::{Theme, Type, radius, size, sp, text_style},
+    theme::{IconSize, Theme, Type, radius, size, sp, text_style},
 };
 use rune::{Cursor, El, ScrollSpec, col, row, text, tok};
 
@@ -364,6 +365,8 @@ pub(crate) fn composer_hints(
     hints
 }
 
+/// Sends what is written. `verb` is its name, or the words on it when it
+/// does more than send.
 pub(crate) fn submit_button(
     key: &'static str,
     verb: &str,
@@ -371,19 +374,42 @@ pub(crate) fn submit_button(
     t: &Theme,
     on_press: impl Fn(&mut RuneShellState) + 'static,
 ) -> El {
-    pieces::btn_with(
-        None,
-        verb,
-        Some(pieces::kbd_on("↵", t)),
-        BtnKind::Primary,
-        size,
-        false,
-        t,
-    )
-    .key(key)
-    .focusable(true)
-    .motion(tok::motion::SNAPPY)
-    .on_press(on_press)
+    let button = if verb == "Send" {
+        send_arrow(size, t).label(verb).cursor(Cursor::Pointer)
+    } else {
+        pieces::btn_with(
+            None,
+            verb,
+            Some(pieces::kbd_on("↵", t)),
+            BtnKind::Primary,
+            size,
+            false,
+            t,
+        )
+    };
+    button
+        .key(key)
+        .focusable(true)
+        .motion(tok::motion::SNAPPY)
+        .on_press(on_press)
+}
+
+/// The square with an arrow at the end of a composer.
+pub(crate) fn send_arrow(btn: BtnSize, t: &Theme) -> El {
+    let side = if btn == BtnSize::Touch {
+        size::ICON_BUTTON_TOUCH
+    } else {
+        size::BUTTON_SMALL
+    };
+    row()
+        .role("button")
+        .center()
+        .shrink_by(0.0)
+        .size(side, side)
+        .radius(radius::CONTROL)
+        .fill(t.accent)
+        .hover_fill(t.primary_hover)
+        .child(icon(Icon::Send, IconSize::BASE, t.roles.on_primary))
 }
 
 pub(crate) fn composer_shell(parts: ComposerShellParts, t: &Theme) -> El {

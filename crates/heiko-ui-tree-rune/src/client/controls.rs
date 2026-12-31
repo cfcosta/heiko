@@ -493,7 +493,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             || trailing_kbd.is_some()
         {
             let mut content = row().center_y().gap(sp(2.0)).min_w(0.0);
-            if chrome == Chrome::Rail || growing_tab {
+            if (chrome == Chrome::Rail && !is_icon) || growing_tab {
                 content = content.w_full();
             } else if chrome == Chrome::Tabs {
                 content = content.shrink();

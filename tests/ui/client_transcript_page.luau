@@ -56,7 +56,7 @@ t.screen("client_transcript_page renders windowed items, streams updates, and su
 		},
 	})
 	t.equal(has_text(app, "Streamed assistant reply", 244), true, "streamed reply appears in transcript")
-	t.equal(has_text(app, "Turn 1 ended", 244), true, "turn boundary renders")
+	t.equal(has_text(app, "Turn 1 ended", 244), false, "the end of a turn says nothing")
 	app:assert_layout_clean()
 
 	-- Resize across desktop and phone viewports without layout overflow.

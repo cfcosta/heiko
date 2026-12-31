@@ -230,7 +230,7 @@ t.screen("desktop chat journey creates, switches, steers, and cancels runs", fun
 	app:assert_text("Acknowledged: Include burst limit")
 
 	-- Cancel run 1 cleanly.
-	ui.click_button(app, "Cancel the run")
+	ui.click_button(app, "Stop")
 	local cancelled = assert(ui.first_event(host:step(), "Cancel"), "missing cancel event")
 	t.equal(cancelled.run, "scripted-1")
 	app:assert_layout_clean()

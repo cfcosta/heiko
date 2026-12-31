@@ -5,6 +5,7 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 local vcs_cards = require("./vcs-cards")
+local tabs = require("./tabs")
 
 type Page = "changes" | "checks"
 type Change = {
@@ -38,7 +39,7 @@ local function page_tab(change: Change, page: Page, label: string, badge: string
 	})
 end
 
-local function header(change: Change, review: Review?, checks: { Check }, compact: boolean): heiko.Piece
+local function header(change: Change, review: Review?, checks: { Check }, compact: boolean, sizes: heiko.Piece?): heiko.Piece
 	local count = #change.files + change.more_files
 	local failed = checks[1] ~= nil and checks[1].failed > 0
 	local left = {
@@ -67,6 +68,7 @@ local function header(change: Change, review: Review?, checks: { Check }, compac
 		return if #right > 0 then kit.stack({ top, kit.action_row(right) }, "small") else top
 	end
 	table.insert(right, 1, stage)
+	if sizes then table.insert(right, sizes) end
 	return kit.between({ pages, kit.action_row(right) }, "normal", "center")
 end
 
@@ -133,7 +135,7 @@ local function test_row(test: Test, passed: boolean): heiko.Piece
 end
 
 local function number(value: number, label: string, tone: kit.Tone?): heiko.Piece
-	return kit.grow(kit.stack({ kit.title(tostring(value), tone), kit.caption(label) }, "none"))
+	return ui.style(ui.stack({ ui.style(ui.text(tostring(value)), { text = "figure", tone = tone }), kit.caption(label) }), { spacing = "none", grow = true })
 end
 
 -- The last run of the tests lists all it knows, an earlier one its failures.
@@ -203,7 +205,7 @@ local function render(window: heiko.Window, children: heiko.RootChildren): heiko
 	local body = if change.page == "checks"
 		then checks_page(checks, review)
 		else changes(change, review, compact, children)
-	return ui.with_header(header(change, review, checks, compact), body)
+	return ui.with_header(header(change, review, checks, compact, if tabs.size(window) == "thing" then tabs.sizes(window) else nil), body)
 end
 
 return table.freeze({ render = render })

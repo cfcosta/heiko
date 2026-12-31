@@ -124,12 +124,8 @@ t.screen("client_transcript_tools completes second duplicate-named tool first, p
 		process = 2,
 	}, false)
 
-	local mark_first = find_by_id(app, "mark-call-first")
-	local mark_second = find_by_id(app, "mark-call-second")
-	t.equal(mark_first ~= nil, true, "first call has its own mark")
-	t.equal(mark_second ~= nil, true, "second call has its own mark")
-	t.equal(mark_first.text, "working", "first call remains working")
-	t.equal(mark_second.text, "none", "second call completed cleanly")
+	t.equal(transcript.step(app, "call-first").mark.text, "working", "first call remains working")
+	t.equal(transcript.step(app, "call-second").mark.text, "done", "second call completed cleanly")
 
 	-- Expand the second call and verify expansion survives a subsequent host update.
 	local toggles = buttons_with_text(app, "Show exec_command", 244)
@@ -177,7 +173,7 @@ t.screen_property("client_transcript_tools background command rows hold at gener
 
 	app:resize(width, height)
 	background_rows_hold(app, width)
-	t.equal(find_by_id(app, "mark-fb1") ~= nil, true, "fallback tool renders its mark")
+	t.equal(transcript.step(app, "fb1").mark.text, "done", "fallback tool renders its mark")
 end, { cases = 6 })
 
 t.screen("client_transcript_tools isolates provider withdrawal, late cross-run update, and card failure", function(app)
@@ -223,9 +219,7 @@ t.screen("client_transcript_tools isolates provider withdrawal, late cross-run u
 			is_error = true,
 		},
 	})
-	local fail_mark = find_by_id(app, "mark-r1-fail")
-	t.equal(fail_mark ~= nil, true, "failed tool renders mark")
-	t.equal(fail_mark.text, "failing", "failed tool shows failing mark")
+	t.equal(transcript.step(app, "r1-fail").mark.text, "failing", "failed tool shows failing mark")
 
 	-- Switch to run-two via sidebar and deliver a late update for run-one.
 	click_button(app, "Run Two Tools")
@@ -241,7 +235,7 @@ t.screen("client_transcript_tools isolates provider withdrawal, late cross-run u
 		},
 	})
 
-	t.equal(find_by_id(app, "mark-r1-fail") == nil, true, "run-one tool does not leak into run-two")
+	t.equal(transcript.step(app, "r1-fail") == nil, true, "run-one tool does not leak into run-two")
 	t.equal(has_text_substr(app, "late-cross-run-leak", 244), false, "late cross-run update does not leak")
 	t.equal(has_text_substr(app, "Run two prompt", 244), true, "run-two transcript stays navigable")
 	app:assert_layout_clean()

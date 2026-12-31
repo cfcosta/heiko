@@ -16,12 +16,11 @@ use heiko_ui_kit_rune::{
         btn,
         btn_disabled,
         composer_shell,
-        feed_icon,
+        feed_node,
         feed_row,
         feed_said,
         message_box,
         status_icon,
-        tool_icon,
         with_sentence,
         word,
     },
@@ -198,10 +197,9 @@ fn headless_feed_and_composer_fit_without_overflow() {
             message_box("Implement the Rune UI kit.", Vec::new(), &t)
                 .key("msg-box"),
             feed_row(
-                feed_icon(tool_icon("grep", None), &t),
+                feed_node(t.muted),
                 "grep",
                 "heiko_kit",
-                true,
                 Some(status_icon(State::Met, &t)),
                 &t,
             )

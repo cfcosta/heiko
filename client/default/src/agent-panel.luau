@@ -163,7 +163,6 @@ local function render_inspector(
 			),
 			allowance_fraction,
 			{
-				ticks = math.max(1, data.allowance.total),
 				tone = allowance_tone,
 			}
 		),

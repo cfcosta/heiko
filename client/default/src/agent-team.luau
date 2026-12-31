@@ -34,7 +34,7 @@ type View = {
     proposer: { run: string, name: string }?,
 }
 
-local CHAT = 324
+local CHAT = 392
 
 local function width(window: heiko.Window): number
     return if window.viewport.width >= 1120 then CHAT else 0
@@ -101,7 +101,8 @@ local function composer(view: View, children: heiko.RootChildren): heiko.Piece
 end
 
 local function settings(view: View): heiko.Piece
-    return kit.button("Agent settings", { kind = "agent_workspace_settings", token = view.token }, "team-settings", "ghost")
+    return ui.style(ui.button("", { kind = "agent_workspace_settings", token = view.token }, "team-settings"),
+        { variant = "icon", icon = "settings", accessible_name = "Agent settings" })
 end
 
 local function first_request(view: View, children: heiko.RootChildren): heiko.Piece
@@ -209,7 +210,7 @@ local function wrap(
             return if size == 0 then panel else beside(panel)
         end
         handoffs = ui.style(ui.button("Handoffs", { kind = "agent_show_handoffs", token = view.token }, "team-handoffs"),
-            { variant = "secondary", badge = tostring(#orders) })
+            { variant = "ghost", badge = tostring(#orders) })
     end
     local tools: { heiko.Piece } = {}
     if is_home or window.state.issues_board or window.state.agent_app then
@@ -227,19 +228,14 @@ local function wrap(
         return ui.with_header(bar, content)
     end
     local proposer = view.proposer
-    local header = kit.heading(
-        if proposer then proposer.name elseif shown then view.name else "Chat with " .. view.name
-    )
+    local named = if proposer then proposer.name else view.name
+    local name = ui.style(ui.text(named), { text = "heading", mark = "face:" .. named })
     if proposer then
         tools = { kit.button("Open session", { kind = "agent_open_proposer", token = view.token }, "team-open-proposer", "ghost") }
     end
-    if #tools > 0 and shown == "session" then
-        header = kit.between({ header, kit.row(tools, "small") }, "small", "center")
-    elseif #tools > 0 then
-        local rows = kit.chunk_rows(tools, 2)
-        table.insert(rows, 1, header)
-        header = kit.stack(rows, "small")
-    end
+    local sizes = tabs.sizes(window)
+    if sizes then table.insert(tools, sizes) end
+    local header = if #tools > 0 then kit.between({ name, kit.row(tools, "small", "center") }, "small", "center") else name
     local measure = if shown == "session" then 760 else nil
     local native_chat = children["native/team-chat-body"]
     local body: heiko.Piece
@@ -258,11 +254,10 @@ local function wrap(
         if recent and #recent.messages > 0 then
             for _, line in recent.messages do
                 local person = line.from == "person"
-                local message = {
-                    kit.caption(if person then "You" else view.name, if person then "neutral" else "info"),
-                    if person then kit.body(line.text) else ui.prose(line.text),
-                }
-                table.insert(lines, if person then kit.card(message, "small") else kit.stack(message, "small"))
+                table.insert(lines, ui.style(
+                    ui.stack({ if person then kit.body(line.text) else ui.prose(line.text) }),
+                    { surface = if person then "message" else "said" }
+                ))
             end
         else
             table.insert(lines, kit.body(if proposer then "This session is closed." else view.purpose))
@@ -276,7 +271,7 @@ local function wrap(
                 key = "team-chat-" .. view.token,
                 children = lines,
             },
-            { spacing = "large", stick_bottom = true, max_width = measure }
+            { spacing = "none", stick_bottom = true, max_width = measure }
         )
     end
     if proposer then return beside(ui.with_header(header, body)) end

@@ -172,8 +172,8 @@ t.screen("client_tool_output_unicode_grep_long_listing_empty_malformed_and_late_
 
 	-- Command string is inert display text, never a button.
 	t.equal(has_button_containing(app, "rm -rf /inert-probe"), false, "command string is never a button")
-	t.equal(find_by_id(app, "mark-ls-bad").text, "failing", "malformed ls details mark failing")
-	t.equal(find_by_id(app, "receipt-find-1").text, "no files", "empty find shows no files receipt")
+	t.equal(transcript.step(app, "ls-bad").mark.text, "failing", "malformed ls details mark failing")
+	t.equal(transcript.said(transcript.step(app, "find-1"), "no files") ~= nil, true, "empty find shows no files receipt")
 	app:assert_layout_clean()
 
 	-- Deliver a late tool call for a different call_id; verify isolation and clean layout on phone & desktop.
@@ -186,7 +186,7 @@ t.screen("client_tool_output_unicode_grep_long_listing_empty_malformed_and_late_
 		{ term = { status = "exited", exitCode = 0, elapsedMs = 100 } },
 		false
 	)
-	t.equal(find_by_id(app, "mark-cmd-late") ~= nil, true, "late call renders under its own call_id")
+	t.equal(transcript.step(app, "cmd-late") ~= nil, true, "late call renders under its own call_id")
 
 	app:resize(390, 844)
 	app:assert_layout_clean()

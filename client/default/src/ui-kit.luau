@@ -8,7 +8,7 @@ export type Tone = "neutral" | "good" | "warn" | "bad" | "info"
 export type RunWord = "working" | "done" | "failed" | "stopped"
 export type Spacing = "none" | "small" | "normal" | "large"
 export type Align = "start" | "center" | "end"
-export type Surface = "none" | "card" | "panel" | "inset" | "segmented" | "drop_zone" | "table_head"
+export type Surface = "none" | "card" | "panel" | "inset" | "segmented" | "drop_zone" | "table_head" | "table_row"
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "chip" | "tab" | "segment" | "pill" | "check"
 
 export type DispatchPayload = {
@@ -127,10 +127,8 @@ export type TabItem = {
 }
 
 export type BarsOptions = {
-	ticks: number?,
 	value: string?,
 	tone: Tone?,
-	text: ("caption" | "body" | "mono")?,
 	grow: boolean?,
 }
 
@@ -386,6 +384,30 @@ local function initial(name: string): string
 	return string.upper(letter)
 end
 
+-- What a tool did, on one line. A press on the line opens the rest.
+export type ToolLine = {
+	tool: string, subject: string?, receipt: string?, bad: boolean?,
+	toggle: { label: string, action: heiko.Action, key: string }?,
+	actions: { heiko.Piece }?,
+}
+
+local function tool_line(line: ToolLine): heiko.Piece
+	local said: { heiko.Piece } = {
+		ui.style(ui.text(line.tool), { text = "tool", tone = if line.bad then "bad" else nil }),
+		ui.style(ui.text(line.subject or ""), { text = "body", grow = true }),
+	}
+	if line.receipt and line.receipt ~= "" then
+		table.insert(said, caption(truncate(line.receipt, 60)))
+	end
+	local toggle = line.toggle
+	local whole = row(said, "normal", "center")
+	if toggle then whole = ui.press(whole, ui.button(toggle.label, toggle.action, toggle.key), false) end
+	if not line.actions or #line.actions == 0 then return whole end
+	local parts = table.clone(line.actions)
+	table.insert(parts, 1, ui.style(ui.stack({ whole }), { grow = true }))
+	return row(parts, "normal", "center")
+end
+
 local function button(label: string, action: heiko.Action, key: string?, variant: ButtonVariant?): heiko.Piece
 	local btn = ui.button(label, action, key)
 	if variant ~= nil then
@@ -577,7 +599,7 @@ local function metric(label: string, value: string, opts: MetricOptions?): heiko
 	local tone: Tone = if opts ~= nil and opts.tone ~= nil then opts.tone else "neutral"
 	local items: { heiko.Piece } = {
 		caption(label, "neutral"),
-		title(value),
+		ui.style(ui.text(value), { text = "figure" }),
 	}
 	local delta_text: string? = if opts ~= nil then non_empty(opts.delta) else nil
 	if delta_text ~= nil then
@@ -612,7 +634,7 @@ local function table_view(
 	opts: TableOptions?
 ): heiko.Piece
 	local cell_spacing: Spacing = if opts ~= nil and opts.spacing ~= nil then opts.spacing else "normal"
-	local row_spacing: Spacing = if opts ~= nil and opts.row_spacing ~= nil then opts.row_spacing else "small"
+	local row_spacing: Spacing = if opts ~= nil and opts.row_spacing ~= nil then opts.row_spacing else "none"
 	local lines: { heiko.Piece } = {}
 
 	if #headers > 0 then
@@ -621,7 +643,7 @@ local function table_view(
 			if type(label) == "string" then
 				table.insert(head_cells, ui.style(ui.text(label), { text = "caption", grow = true }))
 			else
-				table.insert(head_cells, ui.style(ui.row({ label :: heiko.Piece }), { grow = true }))
+				table.insert(head_cells, ui.style(ui.stack({ label :: heiko.Piece }), { grow = true }))
 			end
 		end
 		table.insert(
@@ -648,7 +670,7 @@ local function table_view(
 				end
 			end
 			local line = ui.style(ui.row(rendered_cells), {
-				spacing = cell_spacing, align = "center", reveal = reveals[index],
+				surface = "table_row", spacing = cell_spacing, align = "center", reveal = reveals[index],
 			})
 			table.insert(lines, if opts ~= nil and opts.around ~= nil then opts.around(index, line) else line)
 		end
@@ -714,23 +736,13 @@ local function tabs(items: { TabItem }, active_id: string, on_select: (string) -
 end
 
 local function bars(label: string, fraction: number, opts: BarsOptions?): heiko.Piece
-	local ticks = if opts ~= nil and type(opts.ticks) == "number" then math.max(1, math.floor(opts.ticks)) else 20
-	local clamped = math.clamp(fraction, 0, 1)
-	local filled = math.clamp(math.floor(clamped * ticks + 0.5), 0, ticks)
-	local meter_value = tostring(filled) .. "/" .. tostring(ticks)
-	local value_text: string? = if opts ~= nil then non_empty(opts.value) else nil
-	local display = if value_text ~= nil then label .. "  " .. value_text else label
-	local style: heiko.Style = {
-		text = if opts ~= nil and opts.text ~= nil then opts.text else "caption",
-		meter = meter_value,
-	}
-	if opts ~= nil and opts.tone ~= nil then
-		style.tone = opts.tone
-	end
-	if opts ~= nil and opts.grow ~= nil then
-		style.grow = opts.grow
-	end
-	return ui.style(ui.text(display), style)
+	local share = math.floor(math.clamp(fraction, 0, 1) * 1000 + 0.5)
+	local value = if opts ~= nil then non_empty(opts.value) else nil
+	local bar = ui.style(ui.text(""), {
+		meter = tostring(share) .. "/1000", tone = if opts ~= nil then opts.tone else nil,
+	})
+	local words = if value then between({ body(label), caption(value) }, "normal", "center") else body(label)
+	return ui.style(ui.stack({ words, bar }), { spacing = "small", grow = if opts ~= nil then opts.grow else nil })
 end
 
 local function toggle(
@@ -997,6 +1009,7 @@ return table.freeze({
 	between = between,
 	card = card,
 	button = button,
+	tool_line = tool_line,
 	action_row = action_row,
 	async_action = async_action,
 	chunk_rows = chunk_rows,

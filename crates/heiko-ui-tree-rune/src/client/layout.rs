@@ -537,7 +537,6 @@ fn apply_layout_style(mut el: El, style: &Style, palette: &Palette) -> El {
     el = match style.surface {
         Some(Surface::Card) => el
             .fill(to_rune_color(palette.card))
-            .border(size::LINE, to_rune_color(palette.border))
             .radius(radius::BOX)
             .px(sp(3.0))
             .py(sp(2.5)),
@@ -570,12 +569,27 @@ fn apply_layout_style(mut el: El, style: &Style, palette: &Palette) -> El {
             .radius(radius::CONTROL)
             .px(sp(2.0))
             .py(sp(1.0)),
-        Some(Surface::TableHead) => {
-            el.w_full().px(sp(4.0)).py(sp(2.0)).border_sides(
-                [0.0, 0.0, size::LINE, 0.0],
-                to_rune_color(palette.border),
-            )
-        }
+        Some(Surface::TableHead) => el.w_full().pb(sp(1.5)).border_sides(
+            [0.0, 0.0, size::LINE, 0.0],
+            to_rune_color(palette.hairline),
+        ),
+        Some(Surface::TableRow) => el.w_full().py(sp(1.5)).border_sides(
+            [0.0, 0.0, size::LINE, 0.0],
+            to_rune_color(palette.hairline),
+        ),
+        Some(Surface::Message) => el
+            .w_full()
+            .my(sp(2.0))
+            .fill(to_rune_color(palette.card))
+            .radius(radius::BOX)
+            .px(sp(3.0))
+            .py(sp(2.5)),
+        Some(
+            surface @ (Surface::Step
+            | Surface::StepNow
+            | Surface::StepBad
+            | Surface::Said),
+        ) => on_the_line(el, surface, palette),
         Some(Surface::Tabs) => {
             el.h(size::TAB_STRIP).w_full().items_end().shrink_by(0.0)
         }
@@ -609,6 +623,32 @@ fn apply_layout_style(mut el: El, style: &Style, palette: &Palette) -> El {
         }
     }
     el
+}
+
+/// A step or some words on the line that a session runs along.
+fn on_the_line(el: El, surface: Surface, palette: &Palette) -> El {
+    let el = el.w_full().min_w(0.0).pl(size::FEED_INDENT).child(
+        rune::el()
+            .absolute(size::FEED_LINE, 0.0)
+            .w(size::LINE)
+            .h_full()
+            .fill(to_rune_color(palette.border_strong)),
+    );
+    let (state, color) = match surface {
+        Surface::Step => ("done", palette.slate),
+        Surface::StepNow => ("working", palette.accent_text),
+        Surface::StepBad => ("failing", palette.red),
+        _ => return el.py(sp(2.0)),
+    };
+    el.py(sp(1.0)).min_h(size::FEED_ROW).justify_center().child(
+        rune::el()
+            .role("mark")
+            .label(state)
+            .absolute(0.0, (size::FEED_ROW - size::FEED_NODE) / 2.0)
+            .size(size::FEED_NODE, size::FEED_NODE)
+            .radius(radius::BAR)
+            .fill(to_rune_color(color)),
+    )
 }
 
 fn is_tab_strip(node: &Node) -> bool {

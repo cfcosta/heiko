@@ -125,6 +125,18 @@ impl Theme {
     pub fn from_palette(p: &data::Palette) -> Self {
         Self(p.map(color))
     }
+
+    /// The same look with the color of the app `name` for its actions.
+    pub fn for_app(&self, name: &str) -> Self {
+        use heiko_ui_data::identity;
+
+        let own = color(identity::color(name));
+        let mut palette = self.0.clone();
+        palette.accent = own;
+        palette.primary_hover = own;
+        palette.roles.on_primary = color(identity::INK);
+        Self(palette)
+    }
 }
 
 /// Soft shadow under a floating menu or dialog.

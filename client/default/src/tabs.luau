@@ -39,7 +39,10 @@ local function narrow(window: heiko.Window): boolean
 	return window.viewport.width < 720 or size(window) == "both"
 end
 
-local function sizes(tab: Tab?): heiko.Piece?
+-- The control that says how much of a tab shows. It stands at the end of
+-- the header at the right.
+local function sizes(window: heiko.Window): heiko.Piece?
+	local tab = on_show(window.state.tabs)
 	if not tab or not tab.size then return nil end
 	local buttons: { heiko.Piece } = {}
 	for _, option in tab.size.all do
@@ -66,12 +69,13 @@ local function render(tabs: { Tab }): heiko.Piece
 			surface = "tab", selected = tab.selected, spacing = "none", align = "center", max_width = 220,
 		}))
 	end
-	local strip: { heiko.Piece } = { ui.style(ui.row(pieces), { spacing = "small", align = "end", grow = true }) }
-	local control = sizes(on_show(tabs))
-	if control then
-		table.insert(strip, control)
-	end
-	return ui.style(ui.row(strip), { surface = "tabs", align = "end" })
+	return ui.style(ui.row(pieces), { surface = "tabs", spacing = "small", align = "end" })
 end
 
-return table.freeze({ render = render, size = size, narrow = narrow })
+-- What is in a tab takes the color of its glyph.
+local function tinted(tabs: { Tab }, content: heiko.Piece): heiko.Piece
+	local tab = on_show(tabs)
+	return if tab and tab.kind.kind == "app" then ui.style(content, { accent = tab.title }) else content
+end
+
+return table.freeze({ render = render, sizes = sizes, tinted = tinted, size = size, narrow = narrow })

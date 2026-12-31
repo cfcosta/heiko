@@ -895,7 +895,7 @@ impl Type {
     /// A desktop screen's title.
     pub const HEADING: Self = Self::new(20.);
     /// What the agent said, in the chat.
-    pub const PROSE: Self = Self::new(16.5).leading(1.62);
+    pub const PROSE: Self = Self::new(14.).leading(1.55);
     /// A section's title on a screen.
     pub const SECTION: Self =
         Self::new(16.).weight(Weight::SEMIBOLD).leading(1.3);
@@ -944,15 +944,15 @@ impl Type {
     /// A row's own line: an issue's title on a card, a rule, a note.
     pub const ENTRY: Self = Self::new(14.5);
     /// What the person wrote, in the chat.
-    pub const MESSAGE: Self = Self::new(15.5).leading(1.5);
+    pub const MESSAGE: Self = Self::new(14.).leading(1.5);
     /// An issue's description under its title.
     pub const DESCRIPTION: Self = Self::new(15.5).leading(1.6);
     /// What a run asks the person.
     pub const QUESTION: Self = Self::new(16.5).leading(1.5);
     /// The composer's text.
-    pub const COMPOSER: Self = Self::new(16.);
+    pub const COMPOSER: Self = Self::new(14.);
     /// The new-run composer's text.
-    pub const COMPOSER_LARGE: Self = Self::new(20.).leading(1.4);
+    pub const COMPOSER_LARGE: Self = Self::new(16.).leading(1.4);
     /// heiko's name beside its mark.
     pub const BRAND: Self = Self::new(15.).weight(Weight::SEMIBOLD);
     /// A workspace's letter in its square.
@@ -1125,7 +1125,7 @@ pub mod size {
     /// The least height of the new-run composer's field.
     pub const COMPOSER_NEW: f32 = 112.;
     /// The chat's column, and a page's.
-    pub const THREAD: f32 = 720.;
+    pub const THREAD: f32 = 760.;
     pub const PAGE: f32 = 1000.;
     /// An issue's description: about 64 characters.
     pub const DESCRIPTION: f32 = 656.;
@@ -1147,14 +1147,14 @@ pub mod size {
     /// with less, as on a phone, they go under it.
     pub const NOTE_TITLE: f32 = 200.;
     /// A feed row, its icon's box, and what hangs under it.
-    pub const FEED_ROW: f32 = 30.;
+    pub const FEED_ROW: f32 = 28.;
     /// A feed row in a card, as a call's calls are (`.card .ev`).
     pub const FEED_ROW_IN_CARD: f32 = 28.;
-    pub const FEED_ICON: f32 = 20.;
-    pub const FEED_INDENT: f32 = 32.;
-    pub const FEED_INDENT_PHONE: f32 = 30.;
+    pub const FEED_NODE: f32 = 7.;
+    pub const FEED_INDENT: f32 = 20.;
+    pub const FEED_INDENT_PHONE: f32 = 20.;
     /// Where the feed's line runs, and how far from its ends.
-    pub const FEED_LINE: f32 = 9.5;
+    pub const FEED_LINE: f32 = 3.;
     pub const FEED_LINE_INSET: f32 = 8.;
     /// A file's head in a card.
     pub const FILE_HEAD: f32 = 30.;
@@ -1307,7 +1307,7 @@ mod tests {
         }
         assert_eq!(Type::FIGURE.face, Face::Mono);
         const { assert!(Type::SECTION.size < Type::PAGE_TITLE.size) };
-        const { assert!(Type::BODY.size < Type::PROSE.size) };
+        const { assert!(Type::BODY.size <= Type::PROSE.size) };
     }
 
     #[test]

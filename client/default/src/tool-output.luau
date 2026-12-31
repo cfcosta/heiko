@@ -8,7 +8,7 @@ type ToolOutputSearchMatch = {
 	path: string, number: number, text: string, matched: boolean, spans: { { number } },
 }
 type ToolOutputCard = {
-	call_id: string, tool: string, subject: string, mark: string, mark_slot: string?, receipt_slot: string?,
+	call_id: string, tool: string, subject: string, mark: string,
 	family: "command" | "read" | "listing" | "find" | "grep" | "artifact_read" | "unavailable",
 	receipt: { { text: string, tone: "neutral" | "good" | "warn" | "bad" | "info" } },
 	lines: { { number: number?, text: string, bad: boolean } }, matches: { ToolOutputSearchMatch },
@@ -29,17 +29,6 @@ local function supports_tool(view: View?, tool: string): boolean
 	return false
 end
 
-local function tone_for_mark(mark: string): "neutral" | "good" | "warn" | "bad" | "info"
-	if mark == "failing" then
-		return "bad"
-	elseif mark == "asks" then
-		return "warn"
-	elseif mark == "working" then
-		return "info"
-	end
-	return "neutral"
-end
-
 local function has_body(card: ToolOutputCard): boolean
 	return #card.lines > 0
 		or #card.matches > 0
@@ -58,30 +47,10 @@ local function page_count(card: ToolOutputCard, page_size: number?): number
 	return math.ceil(card.total_lines / size)
 end
 
-local function render_receipt_fallback(card: ToolOutputCard): heiko.Piece?
-	if #card.receipt == 0 then
-		return nil
-	end
+local function receipt_text(card: ToolOutputCard): string
 	local parts: { string } = {}
-	local has_bad = false
-	local has_warn = false
-	local has_good = false
-	for _, part in card.receipt do
-		table.insert(parts, part.text)
-		if part.tone == "bad" then
-			has_bad = true
-		elseif part.tone == "warn" then
-			has_warn = true
-		elseif part.tone == "good" then
-			has_good = true
-		end
-	end
-	local tone: "neutral" | "good" | "warn" | "bad" | "info" = if has_bad
-		then "bad"
-		elseif has_warn then "warn"
-		elseif has_good then "good"
-		else "neutral"
-	return kit.caption(table.concat(parts, " · "), tone)
+	for _, part in card.receipt do table.insert(parts, part.text) end
+	return table.concat(parts, " · ")
 end
 
 local function render_match_line(item: ToolOutputSearchMatch): heiko.Piece
@@ -225,66 +194,16 @@ local function render_card(
 	children: heiko.RootChildren?,
 	page_size: number?
 ): heiko.Piece
-	local left_parts: { heiko.Piece } = {}
-
-	local mark_mount: heiko.Piece? = if children ~= nil and card.mark_slot ~= nil
-		then children[card.mark_slot]
-		else nil
-	if mark_mount ~= nil then
-		table.insert(left_parts, mark_mount)
-	elseif card.mark ~= "none" and card.mark ~= "" then
-		table.insert(left_parts, ui.style(ui.badge(card.mark), { tone = tone_for_mark(card.mark) }))
-	end
-
-	-- Tool verb and subject are strictly inert display text (never executable buttons).
-	table.insert(left_parts, kit.mono(card.tool, "info"))
-	if card.subject ~= "" then
-		-- The subject takes what is left of the line and wraps: a long
-		-- command does not run under the controls or past the edge.
-		table.insert(left_parts, ui.style(ui.text(card.subject), { text = "mono", grow = true }))
-	end
-
-	local right_parts: { heiko.Piece } = {}
-	local receipt_mount: heiko.Piece? = if children ~= nil and card.receipt_slot ~= nil
-		then children[card.receipt_slot]
-		else nil
-	if receipt_mount ~= nil then
-		table.insert(right_parts, receipt_mount)
-	else
-		local fallback_receipt = render_receipt_fallback(card)
-		if fallback_receipt ~= nil then
-			table.insert(right_parts, fallback_receipt)
-		end
-	end
-
-	if has_body(card) then
-		local toggle_label = if card.expanded then "Hide" else "Show"
-		table.insert(
-			right_parts,
-			ui.style(
-				ui.button(
-					toggle_label,
-					{ kind = "tool_output_toggle_expand", call_id = card.call_id },
-					"tool-output-toggle-" .. card.call_id
-				),
-				{ selected = card.expanded, accessible_name = toggle_label .. " " .. card.tool, variant = "ghost" }
-			)
-		)
-	end
-
-	-- The left side takes the width that is left and shrinks, so the receipt
-	-- and the controls stay at the right edge inside a narrow window.
-	local header_row = if #right_parts > 0
-		then ui.style(
-			ui.row({
-				ui.style(ui.row(left_parts), { spacing = "small", align = "center", grow = true }),
-				ui.style(ui.row(right_parts), { spacing = "small", align = "center" }),
-			}),
-			{ align = "center", spacing = "small" }
-		)
-		else ui.style(ui.row(left_parts), { spacing = "small", align = "center" })
-
-	local sections: { heiko.Piece } = { header_row }
+	local sections: { heiko.Piece } = {
+		kit.tool_line({
+			tool = card.tool, subject = card.subject, receipt = receipt_text(card),
+			toggle = if has_body(card) then {
+				label = (if card.expanded then "Hide " else "Show ") .. card.tool,
+				action = { kind = "tool_output_toggle_expand", call_id = card.call_id },
+				key = "tool-output-toggle-" .. card.call_id,
+			} else nil,
+		}),
+	}
 
 	if card.expanded and has_body(card) then
 		table.insert(sections, render_body(card, page_size))
@@ -309,5 +228,4 @@ return table.freeze({
 	render = render,
 	render_card = render_card,
 	supports_tool = supports_tool,
-	tone_for_mark = tone_for_mark,
 })
