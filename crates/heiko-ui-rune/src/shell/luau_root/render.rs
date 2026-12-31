@@ -339,16 +339,18 @@ impl Live {
         live: &Arc<Mutex<Self>>,
     ) -> El {
         let retry = Arc::downgrade(live);
-        let revert = retry.clone();
+        let recover = retry.clone();
         let generation = self.installation;
         let is_selected = move |state: &RuneShellState| {
             matches!(&state.window_root, ActiveRoot::Installed { installation, .. }
                 if *installation == generation)
         };
+        let is_default_root =
+            self.root.identity().package.as_str() == "heiko-default-root";
         let controls = row().gap(sp(2.0)).child(
             pieces::btn(
                 "Retry layout",
-                BtnKind::Secondary,
+                BtnKind::Primary,
                 BtnSize::Medium,
                 theme,
             )
@@ -364,24 +366,49 @@ impl Live {
                 }
             }),
         );
-        let controls = controls.child(
-            pieces::btn(
-                "Use native interface",
-                BtnKind::Secondary,
-                BtnSize::Medium,
-                theme,
+        let controls = if is_default_root {
+            controls.child(
+                pieces::btn(
+                    "Go to Inbox",
+                    BtnKind::Secondary,
+                    BtnSize::Medium,
+                    theme,
+                )
+                .key("client-root-home")
+                .on_press(move |state: &mut RuneShellState| {
+                    if is_selected(state)
+                        && let Some(live) = recover.upgrade()
+                    {
+                        state.local_plugin_ui.clear();
+                        state.apply(crate::ShellAction::Navigate(
+                            heiko_ui_state::route::Route::inbox(),
+                        ));
+                        let mut live = live.lock().expect("client root");
+                        live.input = None;
+                        live.failure = None;
+                    }
+                }),
             )
-            .key("client-root-recover")
-            .on_press(move |state: &mut RuneShellState| {
-                if is_selected(state)
-                    && revert.upgrade().is_some_and(|live| {
-                        live.lock().expect("client root").failure.is_some()
-                    })
-                {
-                    let _ = state.recover_bundled_root();
-                }
-            }),
-        );
+        } else {
+            controls.child(
+                pieces::btn(
+                    "Reset client",
+                    BtnKind::Secondary,
+                    BtnSize::Medium,
+                    theme,
+                )
+                .key("client-root-recover")
+                .on_press(move |state: &mut RuneShellState| {
+                    if is_selected(state)
+                        && recover.upgrade().is_some_and(|live| {
+                            live.lock().expect("client root").failure.is_some()
+                        })
+                    {
+                        let _ = state.recover_bundled_root();
+                    }
+                }),
+            )
+        };
         col()
             .key("client-root-failure")
             .w_full()
