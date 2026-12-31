@@ -1129,12 +1129,6 @@ pub mod size {
     pub const PAGE: f32 = 1000.;
     /// An issue's description: about 64 characters.
     pub const DESCRIPTION: f32 = 656.;
-    /// The inbox's list, at its narrowest and widest.
-    pub const LIST: f32 = 340.;
-    /// The least room what the inbox's open item shows takes beside
-    /// the list: with less, it goes under the list.
-    pub const INBOX_DETAIL: f32 = 480.;
-    pub const LIST_MAX: f32 = 380.;
     /// The properties panel, at its narrowest and widest.
     pub const PROPS: f32 = 280.;
     pub const PROPS_MAX: f32 = 320.;
@@ -1172,8 +1166,6 @@ pub mod size {
     pub const METER: f32 = 220.;
     /// An end card's line before its actions wrap under it.
     pub const END_LINE: f32 = 220.;
-    /// The widest an issue's card is beside an inbox item.
-    pub const MOVE_CARD: f32 = 420.;
     /// The first row of an end card for several repositories. The
     /// boards draw it as tall as its line over its buttons (22 + 10 + 30
     /// and 16 of padding), with both in its middle.

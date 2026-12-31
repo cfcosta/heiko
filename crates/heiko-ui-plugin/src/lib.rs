@@ -150,8 +150,6 @@ pub use view::{
     PlanField,
     PluginStatus,
     Request,
-    RowNote,
-    RowWaits,
     RunInfo,
     SCOPE,
     Sink,

@@ -30,8 +30,6 @@ oxipng=$(echo "$tools" | grep -- '-oxipng-' | head -1)/bin/oxipng
 # pushes the card out of view; `--finished` opens the run done.
 shots='
 issue              issue             8
-inbox              inbox             7
-inbox-land         inbox-land        7
 issues-board       issues-board      7
 issues-list        issues-list       7
 new-run            new-run           7
@@ -67,10 +65,9 @@ search             search            8
 welcome            welcome           7
 model              model             7
 phones             phones            7
-phone-inbox        inbox             7  --phone
 phone-issue        issue             8  --phone
 phone-board        issues-board      7  --phone
-phone-ask          inbox-ask         8  --phone
+phone-ask          ask               8  --phone
 phone-pair         pair-scan         7  --phone
 '
 

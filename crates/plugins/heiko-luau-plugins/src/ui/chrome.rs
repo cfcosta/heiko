@@ -1,31 +1,19 @@
 //! App and owner chrome contributions drawn from active Luau plugins.
 
-use std::collections::BTreeMap;
-
-use heiko_agent::tool::RunId;
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     NavEntry,
     OwnerId,
     Scope,
-    points::{
-        ComposerHint,
-        InboxAction,
-        InboxItem,
-        InboxMark,
-        InboxOpen,
-        IssueBook,
-        SetupAt,
-        SetupView,
-    },
-    tree::{Node, State as TreeState},
+    points::{ComposerHint, IssueBook, SetupAt, SetupView},
+    tree::Node,
 };
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::{
-    embed::{LUAU_OWNER, embed_page, prefix},
-    pages::{PageParams, entry_link, page_link},
+    embed::{LUAU_OWNER, embed_page},
+    pages::{entry_link, page_link},
 };
 use crate::{Overview, PluginOrigin};
 
@@ -60,58 +48,6 @@ struct RawComposerHint {
 }
 
 #[derive(Deserialize)]
-struct RawLinkTarget {
-    page: String,
-    #[serde(default)]
-    params: Option<BTreeMap<String, Value>>,
-}
-
-#[derive(Deserialize)]
-struct RawLabeledLink {
-    label: String,
-    #[serde(flatten)]
-    target: RawLinkTarget,
-}
-
-#[derive(Deserialize)]
-struct RawInboxAction {
-    label: String,
-    action: String,
-    #[serde(default)]
-    args: Value,
-    #[serde(default)]
-    primary: Option<bool>,
-    #[serde(default)]
-    said: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct RawInboxItem {
-    id: String,
-    title: String,
-    #[serde(default)]
-    status: Option<String>,
-    #[serde(default)]
-    icon: Option<String>,
-    #[serde(default)]
-    line: Option<String>,
-    #[serde(default)]
-    at: Option<i64>,
-    #[serde(default)]
-    run: Option<String>,
-    #[serde(default)]
-    issue: Option<String>,
-    #[serde(default)]
-    detail: Value,
-    #[serde(default)]
-    prompt: Option<String>,
-    #[serde(default)]
-    actions: Option<Vec<Value>>,
-    #[serde(default)]
-    open: Option<Value>,
-}
-
-#[derive(Deserialize)]
 struct RawRunStatus {
     state: String,
     #[serde(default)]
@@ -123,10 +59,6 @@ struct RawRunStatus {
 fn nav_detail(value: Option<&Value>) -> Option<String> {
     let nav = value?.get("nav")?;
     serde_json::from_value::<RawNav>(nav.clone()).ok()?.detail
-}
-
-fn non_empty(value: Option<String>) -> Option<String> {
-    value.filter(|text| !text.is_empty())
 }
 
 /// The step of first-run setup one of heiko's own plugins draws (ADR 0050,
@@ -187,8 +119,7 @@ pub(super) fn models_section(overview: &Overview) -> Option<Node> {
 
 /// The active plugins' entries under the workspace with the id `owner`,
 /// each opening its page there, with what it keeps of the owner: its
-/// `nav`'s `detail`. What of it waits on the person is an item of its
-/// `inbox` ([`inbox_items`]), never a mark on its row (ADR 0075).
+/// `nav`'s `detail`, never a mark that asks for attention (ADR 0075).
 pub(super) fn owner_nav_entries<'a>(
     overview: &'a Overview,
     kept: Option<&'a crate::OwnerValues>,
@@ -237,113 +168,6 @@ pub(super) fn composer_hint(
             placeholder: placeholder.to_owned(),
             prompt: prompt.to_owned(),
         })
-    })
-}
-
-/// Each package contributes the notices it keeps for this owner and
-/// the notices it keeps for the app. Both use package-local item IDs.
-pub(super) fn inbox_items(
-    overview: &Overview,
-    kept: Option<&crate::OwnerValues>,
-    owner: OwnerId,
-) -> Vec<InboxItem> {
-    let mut notices = Vec::new();
-    for entry in overview.active() {
-        let local = kept.and_then(|kept| kept.0.get(entry.name));
-        let global = entry
-            .app
-            .filter(|_| {
-                owner == OwnerId::Personal || entry.name != crate::names::SKILLS
-            })
-            .map(|app| &app.value);
-        for (scope, value) in
-            [(Scope::Owner(owner), local), (Scope::App, global)]
-        {
-            if let Some(items) = value.and_then(|v| v["inbox"].as_array()) {
-                notices.extend(
-                    items
-                        .iter()
-                        .filter_map(|item| inbox_item(entry.name, item, scope)),
-                );
-            }
-        }
-    }
-    notices
-}
-
-fn contributed_link(
-    plugin: &str,
-    scope: Scope,
-    target: RawLinkTarget,
-) -> heiko_ui_plugin::Link {
-    let params: BTreeMap<String, String> = target
-        .params
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(key, value)| match value {
-            Value::String(text) => Some((key, text)),
-            _ => None,
-        })
-        .collect();
-    PageParams::from(params).link(plugin, &target.page, scope)
-}
-
-fn inbox_item(plugin: &str, item: &Value, scope: Scope) -> Option<InboxItem> {
-    let raw: RawInboxItem = serde_json::from_value(item.clone()).ok()?;
-    let mark = prefix(scope);
-    let id = non_empty(Some(raw.id))?;
-    let title = non_empty(Some(raw.title))?;
-    let drawn_with = match (raw.status, raw.icon) {
-        (Some(status), _) => InboxMark::Status(
-            serde_json::from_value::<TreeState>(Value::String(status)).ok()?,
-        ),
-        (None, Some(icon)) => InboxMark::Icon(Icon::named(&icon)?),
-        (None, None) => InboxMark::default(),
-    };
-    let actions = raw
-        .actions
-        .into_iter()
-        .flatten()
-        .filter_map(|action| {
-            let action: RawInboxAction = serde_json::from_value(action).ok()?;
-            let label = non_empty(Some(action.label))?;
-            let name = non_empty(Some(action.action))?;
-            Some(InboxAction {
-                label,
-                action: format!("{mark}{plugin}/{name}"),
-                args: action.args,
-                primary: action.primary.unwrap_or(false),
-                said: action.said.unwrap_or_default(),
-            })
-        })
-        .collect();
-    let open = raw.open.and_then(|open| {
-        let open: RawLabeledLink = serde_json::from_value(open).ok()?;
-        Some(InboxOpen {
-            label: open.label,
-            link: contributed_link(plugin, scope, open.target),
-        })
-    });
-    Some(InboxItem {
-        // The bridge is one provider for every package. Package names
-        // are single path components, while the final id is opaque.
-        id: match scope {
-            Scope::Owner(_) => format!("owner/{plugin}/{id}"),
-            Scope::App => format!("app/{plugin}/{id}"),
-        },
-        mark: drawn_with,
-        title,
-        line: raw.line.unwrap_or_default(),
-        at: raw.at,
-        run: non_empty(raw.run).map(|run| RunId(run.into())),
-        issue: non_empty(raw.issue),
-        detail: match &raw.detail {
-            Value::Null => Node::empty(),
-            detail => embed_page(detail, plugin, scope),
-        },
-        prompt: raw.prompt.unwrap_or_default(),
-        actions,
-        open,
     })
 }
 

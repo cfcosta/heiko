@@ -822,9 +822,7 @@ return heiko.plugin({
 		return {
 			rev = heiko.store.get("rev") or 0,
 			ready = #ready,
-			-- The count beside Issues: what is ready to pick up. That they
-			-- are ready, and each proposed move, heiko puts in the inbox
-			-- from the book (ADR 0075).
+			-- The count beside Issues: what is ready to pick up.
 			nav = { detail = tostring(#ready) },
 			issues = issues.book(heiko.store, heiko.now(env)),
 		}

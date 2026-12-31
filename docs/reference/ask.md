@@ -46,7 +46,7 @@ answers. It is a Luau plugin heiko comes with (ADR 0050):
   The person answered:
   "How should the ask tool wait for your answer?" = "Hold the call open (Recommended)"
     note: Cancel must drop the sender too.
-  "Where else should a waiting question show?" = "Run list badge, Inbox, the tray icon"
+  "Where else should a waiting question show?" = "Run list badge, the tray icon"
   ```
 
   A checklist's answer is its labels in the question's order, then the
@@ -64,7 +64,8 @@ answers. It is a Luau plugin heiko comes with (ADR 0050):
   [interactive tool](../../plugins/heiko-ask/src/plugin.luau)
   (`model_only`). A named agent uses
   [its own `ask`](../../plugins/heiko-agents-tools/src/plugin.luau) to
-  leave a question in its Inbox. It can continue working or end the turn.
+  leave a question under **Needs you**. It can continue working or end
+  the turn.
   The answer arrives later as an event.
 
 ## State
@@ -87,7 +88,7 @@ ask, draft, focus, reply?, closed? }`.
 ## The ask
 
 While a call waits, its ask stands in the feed under the call's `ask`
-row, which has the asks mark (the boards `inbox-ask` and `phone-ask`):
+row, which has the asks mark (the board `phone-ask`):
 the view's `calls[call] = { waits, subject, body }`. The composer under
 the run stays, and takes the person's own answer (`composer_answer`):
 it says "Or answer in your own words". The ask takes the keys:
@@ -146,8 +147,7 @@ the computer started.
 - **Elsewhere:** while a call waits, the view's `asks` is its first
   question, and its status says how many questions wait. The run's row
   in the sidebar has the asks mark, on a phone it says "Asks you a
-  question", the personal Inbox lists it with the run's feed and the
-  ask, and a desktop notification shows the question while heiko's
+  question", and a desktop notification shows the question while heiko's
   window is not focused ([attention.md](attention.md)).
 
 ## Code

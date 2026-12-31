@@ -679,12 +679,6 @@ stands (`SetupView::link`), which the handshake above it draws.
   `IssueLink` binds a session to a local issue. Handing work to a
   different agent can create a separate issue in the recipient's
   tracker. The sender keeps its own issue.
-- **Inbox.** `points::INBOX` takes an `InboxItem` for each pending
-  decision. Give the item a stable id, a title and detail, and the
-  actions that resolve it. Link a run when the decision holds up a
-  session. Stop returning the item once it is resolved. For example,
-  direnv asks whether a live run should load an environment, and
-  Codemode asks for a decision on a module promotion.
 - **Times.** A tree's `ticker` counts from a start, `due` down to a
   time, and `ago` up from one (`4m ago`): the state says when, and only
   the interface reads the clock.
@@ -972,52 +966,11 @@ session. Starting work on one links the run to that owner's issue.
 A handoff gives the recipient a record on their own tracker. GitHub
 issues and pull requests remain separate from the local board.
 
-- **The inbox.** The `inbox` list from `owner_data` feeds `heiko.owner.inbox`
-  (`points::INBOX`) for the selected workspace.
-
-  ```luau
-  inbox = { {
-    id = "review/000000004",          -- its own, the same while it waits
-    icon = "shield",                  -- or status = "asks", a state's icon
-    title = "Constitution", line = "Rule R6 holds a final answer",
-    at = 1764720000,                  -- seconds, when there is a time to say
-    run = "r2", issue = nil,          -- the run it holds, the issue it is about
-    detail = ui.stack({ ... }),       -- drawn beside the list
-    prompt = "This final answer is held",
-    actions = {
-      { label = "Send it back", action = "send_back", args = { ids = { "review/000000004" } },
-        primary = true, said = "You sent it back" },
-      { label = "Let it through", action = "fine", args = { ids = { "review/000000004" } },
-        said = "You let it through" },
-    },
-    open = { label = "All rules", page = "rules", params = {} },
-  } }
-  ```
-
-  The host invokes the plugin's `actions` for the owner of the item.
-  `said` supplies the confirmation after an answer. `open` links to a
-  page for that owner. Stop listing an item once it is answered.
-  An item that names a `run` is that run's one item.
-  Use `app.inbox` only for items visible to every owner. The host
-  prefixes their IDs with `app:` and runs their actions in the app
-  (`luau-app/`). Here `open` links to an app page. An item with no id or
-  no title, or a `status` the interface has no icon for, is left out,
-  and an action with no label or nothing to carry out too
-  (`ui::tests::what_a_plugin_keeps_as_inbox_is_its_items_there`,
-  `ui::tests::what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_owners`).
-  `nav` carries `detail` only, a count the sidebar draws as a quiet
-  number: a row has no mark that asks for attention.
-
-  The host owns the run's own item when it asks or stops.
-  The plugin that gives the run's `row` words it with `row.waits`, `{
-  line, prompt?, answer? }`: `line` is the item's line, `prompt` the
-  bold line of the stopped run's card, and `answer`, `{ label, action,
-  args?, said? }`, the plugin's own first answer there, one of its
-  actions carried out on the run.
-
-  For example, heiko-skills reports problems in shared skill folders
-  through `app.inbox` and problems in an agent's own skills through
-  `owner_data` for that agent.
+- **What needs the person.** `nav` carries `detail` only, a count the
+  sidebar draws as a quiet number: a row has no mark that asks for
+  attention. A plugin shows a problem on its own page, as heiko-skills
+  lists the folders that are not skills on **Skills**. A question that
+  holds a run belongs in the run ([ask.md](ask.md)).
 
 - **Tests.** A fake run (`t.run`) takes an owner key (`owner`), display
   label (`owner_name`), and optional `checkout` with `id` and `name`.

@@ -9,7 +9,7 @@
 Add an existing local Git or colocated Jujutsu repository, or sign in
 to GitHub and clone one. Choose a checkout in **New run** for personal
 work. For an agent, [request a change](#requesting-a-code-change) in
-its Inbox. Each change has its own jj workspace in one repository.
+its chat. Each change has its own jj workspace in one repository.
 Reopening a change keeps the same checkout. For another repository,
 start a separate change.
 
@@ -24,11 +24,11 @@ original grant. Removing a registration clears its local, publication and
 merge permissions. [GitHub reads](#following-a-github-issue-or-pull-request)
 are tied to the remote name and remain available until you revoke them.
 
-| Session                                              | Built-in coding tools for in-process models on Unix       |
-| ---------------------------------------------------- | --------------------------------------------------------- |
-| Personal with a checkout                             | File and VCS tools, plus `exec_command` and `write_stdin` |
-| Named agent with a checkout                          | Confined file tools and VCS tools                         |
-| **No checkout** or a run delivered through the Inbox | Confined file tools in a private run directory            |
+| Session                                   | Built-in coding tools for in-process models on Unix       |
+| ----------------------------------------- | --------------------------------------------------------- |
+| Personal with a checkout                  | File and VCS tools, plus `exec_command` and `write_stdin` |
+| Named agent with a checkout               | Confined file tools and VCS tools                         |
+| **No checkout** or the chat with an agent | Confined file tools in a private run directory            |
 
 A named agent's [workspace](../decisions/0091-agent-workspaces.md)
 for programs, apps, skills and memory is separate from a run's checkout.
@@ -51,8 +51,8 @@ request. Neither changes trunk directly.
 
 ## Requesting a code change
 
-Send the request to the agent's Inbox and name the repository.
-The Inbox uses the agent's own local tracker.
+Ask in the agent's chat and name the repository.
+The agent uses its own local tracker.
 
 1. Find a ready, unblocked issue with no runs using `issue_ready` and
    `issue_show`, or file one with `issue_create` and read the `issue`
@@ -76,10 +76,10 @@ The Inbox uses the agent's own local tracker.
 The checkout receives the original brief and can read the current issue
 with `issue_show({})`. It commits locally and calls `agent_report` with
 an observation for each outcome, or explains what blocked the work.
-Meanwhile the agent can answer other requests in the Inbox.
+Meanwhile the agent can answer other requests in its chat.
 
 When the worker finishes, a `change` event returns to the original
-Inbox, even after a restart or a pause in delivery. The lead reads
+chat, even after a restart or a pause in delivery. The lead reads
 `agent_change_status({issue = issue.id})` and checks the submitted
 revision’s diff against the brief. The lead can accept it with findings
 or reject it with a reason using `agent_review_change`. The decision
@@ -87,10 +87,8 @@ leaves a note. Publishing a change requires a separate action.
 See the [agent guide](../../plugins/heiko-skills/skills/heiko-agents/SKILL.md)
 for the tool arguments and handling changed or interrupted work.
 
-Choose **Review** on the Inbox proposal for a completed change. This
-opens the review screen and leaves the proposal unanswered. You can
-also open the issue, find **Runs**, select the run marked **working**
-and choose **Review** when it is idle.
+Open the run of the completed change to see its changes beside its
+session. The issue lists it under **Runs**.
 
 Choose **Prepare review** and check the changes before selecting
 **Save bookmark** for a local folder
@@ -101,7 +99,7 @@ or **Open pull request** for a GitHub clone. For pull requests you also
 
 A clone from the built-in GitHub connection offers two write permissions
 in **Agent settings**. Both start off for each agent and repository.
-Enable only the action you want and request it in the agent’s Inbox.
+Enable only the action you want and request it in the agent’s chat.
 The agent can act without asking again.
 
 - **Open pull requests** lets the agent prepare a proposal, push that
@@ -134,8 +132,8 @@ remote name and works without a checkout. Turn it off here to revoke it,
 even if you already removed a local clone. **Local changes**, **Open pull
 requests** and **Merge pull requests** are separate permissions.
 
-Ask in the agent's Inbox. Give it the repository, the number and whether
-you mean an issue or a pull request. The Inbox tools use exact names from
+Ask in the agent's chat. Give it the repository, the number and whether
+you mean an issue or a pull request. The tools use exact names from
 `tools.agent_repositories({}).github`.
 
 ```luau

@@ -24,8 +24,7 @@ use heiko_ui_plugin::{
     UiPlugin,
     ViewCx,
     agents::management::AgentSection,
-    points::{self, AtApp, AtRun, InboxItem, InboxMark, InboxOpen},
-    tree::{self, Node},
+    points::{self, AtApp, AtRun},
 };
 use serde_json::Value;
 
@@ -182,7 +181,6 @@ impl UiPlugin for AgentsUi {
             .contribute(points::SIDEBAR_OWNER, |&owner, view| {
                 Some(keys_entry(view.data.owner(owner)?))
             })
-            .contribute_many(points::INBOX, inbox)
             .contribute(points::WAITING, |_: &AtApp, view| {
                 Some(crate::alert::waiting(view.data))
             })
@@ -208,39 +206,6 @@ pub fn wakes_entry(agent: &Agent) -> NavEntry {
 fn keys_entry(agent: &Agent) -> NavEntry {
     NavEntry::new("Keys", Icon::Key, AgentSection::Keys.link(agent.id))
         .detail(agent.secrets.len().to_string())
-}
-
-/// The id of an agent nothing wakes among its workspace's inbox items.
-pub const BROKEN_ITEM: &str = "broken";
-
-/// Problems starting a program belong in the agent’s inbox.
-pub fn inbox(
-    owner: &heiko_ui_plugin::OwnerId,
-    view: &mut ViewCx<'_, AgentsUi>,
-) -> Vec<InboxItem> {
-    view.data.owner(*owner).map(inbox_items).unwrap_or_default()
-}
-
-pub fn inbox_items(agent: &Agent) -> Vec<InboxItem> {
-    let Status::Broken { error, .. } = &agent.status else {
-        return Vec::new();
-    };
-    vec![InboxItem {
-        id: BROKEN_ITEM.into(),
-        mark: InboxMark::Status(tree::State::Stopped),
-        title: agent.name.clone(),
-        line: "Nothing wakes it".into(),
-        at: None,
-        run: None,
-        issue: None,
-        detail: Node::code(None, error.clone()),
-        prompt: String::new(),
-        actions: Vec::new(),
-        open: Some(InboxOpen {
-            label: "All agents".into(),
-            link: Link::page(OVERVIEW),
-        }),
-    }]
 }
 
 /// `/agent <purpose>`: the New agent form, filled in from what follows.

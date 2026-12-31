@@ -258,153 +258,6 @@ pub struct ComposerAnswer {
     pub args: serde_json::Value,
 }
 
-/// What a plugin puts in a workspace's inbox ([`INBOX`], ADR 0075): a
-/// thing that waits on the person, answered where it is listed. The
-/// plugin lists it while it waits, and stops once it is answered.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct InboxItem {
-    /// The plugin's own name for it, the same while it waits: `held-41`.
-    #[n(0)]
-    pub id: String,
-    /// What it is drawn with, before its title.
-    #[n(1)]
-    #[serde(default)]
-    pub mark: InboxMark,
-    /// Whose it is: `Constitution`.
-    #[n(2)]
-    #[serde(default)]
-    pub title: String,
-    /// One line under the title: `Rule R6 holds a final answer`.
-    #[n(3)]
-    #[serde(default)]
-    pub line: String,
-    /// When it started to wait, in seconds since the epoch.
-    #[n(4)]
-    #[serde(default)]
-    pub at: Option<i64>,
-    /// The run it holds, when it holds one: then it is that run's one
-    /// item, in place of what the run would wait for otherwise.
-    #[n(5)]
-    #[serde(default)]
-    pub run: Option<RunId>,
-    /// The id of the issue it is about: what Enter opens, with no run.
-    #[n(6)]
-    #[serde(default)]
-    pub issue: Option<String>,
-    /// What it is about, drawn beside the list over its answers.
-    #[n(7)]
-    #[serde(default = "nothing")]
-    pub detail: Node,
-    /// What the card of answers says: `This final answer is held`.
-    #[n(8)]
-    #[serde(default)]
-    pub prompt: String,
-    /// The person's answers, in order.
-    #[n(9)]
-    #[serde(default)]
-    pub actions: Vec<InboxAction>,
-    /// The way to the rest of it, in the detail's bar: `All rules`.
-    #[n(10)]
-    #[serde(default)]
-    pub open: Option<InboxOpen>,
-}
-
-fn nothing() -> Node {
-    Node::empty()
-}
-
-/// What an [`InboxItem`] is drawn with: one of the interface's icons,
-/// or the icon of a state.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum InboxMark {
-    #[n(0)]
-    Icon(#[n(0)] heiko_ui_data::assets::Icon),
-    #[n(1)]
-    Status(#[n(0)] crate::tree::State),
-}
-
-impl Default for InboxMark {
-    fn default() -> Self {
-        Self::Icon(heiko_ui_data::assets::Icon::Note)
-    }
-}
-
-/// One of the person's answers to an [`InboxItem`]: a button that
-/// carries out one of the plugin's actions.
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct InboxAction {
-    /// `Send it back`.
-    #[n(0)]
-    #[serde(default)]
-    pub label: String,
-    /// The plugin's action, as a button of its workspace page
-    /// carries it out.
-    #[n(1)]
-    #[serde(default)]
-    pub action: String,
-    #[cbor(n(2), with = "heiko_cbor_json")]
-    #[serde(default)]
-    pub args: serde_json::Value,
-    /// The answer the card leads with.
-    #[n(3)]
-    #[serde(default)]
-    pub primary: bool,
-    /// What Done says of the item once this answered it: `You sent it
-    /// back`. Empty says the label.
-    #[n(4)]
-    #[serde(default)]
-    pub said: String,
-}
-
-/// The way from an [`InboxItem`] to the page it is part of.
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct InboxOpen {
-    /// `All rules`.
-    #[n(0)]
-    pub label: String,
-    #[n(1)]
-    #[serde(default)]
-    pub link: crate::Link,
-}
-
 /// The owner's issues ([`ISSUES`], ADR 0075), as the plugin that keeps
 /// them gives them: core knows an issue as an id on a run, and reads the
 /// rest here.
@@ -823,36 +676,6 @@ pub struct MoveAnswer {
 }
 
 /// An item in a run's transcript, at a plugin's anchor.
-/// Project an existing decision into the inbox. The board and the inbox
-/// dispatch the same actions with the same proposal identifier.
-impl From<ProposedMove> for InboxItem {
-    fn from(proposed: ProposedMove) -> Self {
-        let answer = |a: MoveAnswer, primary| InboxAction {
-            label: a.label,
-            action: a.action,
-            args: a.args,
-            primary,
-            said: String::new(),
-        };
-        Self {
-            id: format!("move/{}", proposed.id),
-            mark: InboxMark::default(),
-            title: proposed.title,
-            line: proposed.line,
-            at: None,
-            run: proposed.run,
-            issue: Some(proposed.issue),
-            detail: Node::empty(),
-            prompt: String::new(),
-            actions: vec![
-                answer(proposed.confirm, true),
-                answer(proposed.refuse, false),
-            ],
-            open: None,
-        }
-    }
-}
-
 pub const TRANSCRIPT: Point<AtAnchor> = Point::new("heiko.run.transcript");
 /// Under the inspector's context meter.
 pub const CONTEXT: Point<AtRun> = Point::new("heiko.run.context");
@@ -893,8 +716,6 @@ pub const OWNER_APPS: Point<OwnerId, NavEntry> = Point::new("heiko.owner.apps");
 /// Navigation entries for the selected owner.
 pub const SIDEBAR_OWNER: Point<OwnerId, NavEntry> =
     Point::new("heiko.sidebar.owner");
-/// Open questions and notices from this owner's plugins.
-pub const INBOX: Point<OwnerId, InboxItem> = Point::new("heiko.owner.inbox");
 /// A section of the Models screen.
 pub const MODELS: Point<AtApp> = Point::new("heiko.models.section");
 /// Hits search offers besides the navigation's entries.
@@ -934,7 +755,7 @@ pub const SETUP: Point<AtSetup, SetupView> = Point::new("heiko.setup.step");
 pub const PANE: Point<AtRun, PaneView> = Point::new("heiko.run.pane");
 
 /// Every point `heiko-ui` declares.
-pub const ALL: [&str; 25] = [
+pub const ALL: [&str; 24] = [
     CARD.name,
     CARD_STAT.name,
     WAITING.name,
@@ -950,7 +771,6 @@ pub const ALL: [&str; 25] = [
     EVERYWHERE.name,
     OWNER_APPS.name,
     SIDEBAR_OWNER.name,
-    INBOX.name,
     MODELS.name,
     SEARCH.name,
     COMPOSER.name,

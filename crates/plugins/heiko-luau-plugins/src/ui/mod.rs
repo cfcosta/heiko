@@ -38,7 +38,6 @@ use actions::kernel_action;
 use chrome::setup_step;
 use chrome::{
     composer_hint,
-    inbox_items,
     issue_book,
     models_section,
     nav_entries,
@@ -315,10 +314,6 @@ impl UiPlugin for LuauPluginsUi {
             // Active plugins that ask for a sidebar entry.
             .contribute_many(points::SIDEBAR, |_: &AtApp, view| {
                 nav_entries(view.data).collect()
-            })
-            // What each plugin puts in the workspace's inbox (ADR 0075).
-            .contribute_many(points::INBOX, |&owner, view| {
-                inbox_items(view.data, view.owner_data(owner), owner)
             })
             // The new run's composer: the first plugin's suggestion for the
             // owner (ADR 0063).

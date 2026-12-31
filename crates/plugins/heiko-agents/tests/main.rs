@@ -6,7 +6,6 @@
 mod agents;
 mod alert;
 mod common;
-mod inbox;
 #[cfg(feature = "host")]
 mod registry;
 #[cfg(feature = "host")]

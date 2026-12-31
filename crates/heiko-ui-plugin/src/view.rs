@@ -109,9 +109,8 @@ pub struct NavEntry {
     pub label: String,
     #[n(1)]
     pub icon: Icon,
-    /// A count beside the label, or small print: `12 notes`. What of
-    /// it waits on the person is an item of the inbox
-    /// ([`crate::points::INBOX`]), never a mark here (ADR 0075).
+    /// A count beside the label, or small print: `12 notes`. Never a
+    /// mark that asks for attention (ADR 0075).
     #[n(2)]
     pub detail: Option<String>,
     #[n(3)]
@@ -152,67 +151,6 @@ pub struct PluginStatus {
     pub state: String,
     #[n(2)]
     pub tone: Tone,
-}
-
-/// What a plugin adds to a run's row in the sidebar: a line under its
-/// title, and small print at its end.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct RowNote {
-    /// Under the title in the sidebar.
-    #[n(0)]
-    pub line: Option<String>,
-    /// Under the title in a phone's list, which has room for more.
-    #[n(1)]
-    pub phone_line: Option<String>,
-    /// At the row's end, after its icon.
-    #[n(2)]
-    pub count: Option<String>,
-    #[n(3)]
-    pub icon: Icon,
-    #[n(4)]
-    pub tone: Tone,
-    /// What the plugin says of the run's item in the inbox, while the
-    /// run waits there (ADR 0075): a goal's.
-    #[n(5)]
-    #[serde(default)]
-    pub waits: Option<RowWaits>,
-}
-
-/// What a plugin says of a run's item in the inbox ([`RowNote::waits`]):
-/// the item is the run's own, and the plugin words it.
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct RowWaits {
-    /// The item's line: `The goal is not met, 2 of 2 continuations
-    /// used`.
-    #[n(0)]
-    pub line: String,
-    /// What the card the run ends on says, for a run that stopped: `The
-    /// goal is not met`. Empty leaves the card heiko's own words.
-    #[n(1)]
-    #[serde(default)]
-    pub prompt: String,
-    /// The plugin's answer on that card, before heiko's own: `Continue,
-    /// 2 more`. One of its actions, carried out on the run.
-    #[n(2)]
-    #[serde(default)]
-    pub answer: Option<crate::points::InboxAction>,
 }
 
 /// What waits on the person among the plugin's things, as the interface
