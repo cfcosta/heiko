@@ -13,7 +13,7 @@ use heiko_ui_plugin::{
     NavEntry,
     UiPlugin,
     ViewCx,
-    points::{self, AtApp},
+    points,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -359,7 +359,7 @@ impl UiPlugin for McpUi {
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new()
             .listed_commands(|servers, _, _| servers.commands(), run_prompt)
-            .contribute(points::SEARCH, |_: &AtApp, _| {
+            .contribute(points::SIDEBAR_OWNER, |_, _| {
                 Some(NavEntry::new(
                     "MCP servers",
                     Icon::Plug,

@@ -311,7 +311,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
     }
 
     // App-level plugin navigation and search contributions (e.g. Manage team /
-    // Agents, Add agent, MCP servers).
+    // Agents, Add agent).
     for (plugin, entry) in contributions_by(s, points::EVERYWHERE, &AtApp)
         .into_iter()
         .chain(contributions_by(s, points::SIDEBAR, &AtApp))
@@ -499,13 +499,21 @@ mod tests {
             }
 
             fn manifest(&self) -> Manifest<Self> {
-                Manifest::new().contribute(points::SEARCH, |_: &AtApp, _| {
-                    Some(NavEntry::new(
-                        "MCP servers",
-                        Icon::Plug,
-                        Link::page("servers"),
-                    ))
-                })
+                Manifest::new()
+                    .contribute(points::SIDEBAR_OWNER, |_, _| {
+                        Some(NavEntry::new(
+                            "MCP servers",
+                            Icon::Plug,
+                            Link::page("servers"),
+                        ))
+                    })
+                    .contribute(points::SEARCH, |_: &AtApp, _| {
+                        Some(NavEntry::new(
+                            "MCP tools",
+                            Icon::Plug,
+                            Link::page("tools"),
+                        ))
+                    })
             }
         }
 
@@ -522,6 +530,7 @@ mod tests {
         assert!(labels.contains(&"Manage team"), "labels: {labels:?}");
         assert!(labels.contains(&"Add agent"), "labels: {labels:?}");
         assert!(labels.contains(&"MCP servers"), "labels: {labels:?}");
+        assert!(labels.contains(&"MCP tools"), "labels: {labels:?}");
 
         state.search_input.text = "Agents".into();
         state.search_revision += 1;

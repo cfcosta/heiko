@@ -154,9 +154,6 @@ pub(crate) fn phone_back(s: &mut RuneShellState) -> bool {
 }
 
 fn format_plugin_route_title(plugin: &str, page: &str) -> String {
-    if plugin == "heiko-mcp" && page == "servers" {
-        return "MCP servers".to_owned();
-    }
     let raw = if matches!(page, "" | "index" | "home" | "main") {
         plugin.strip_prefix("heiko-").unwrap_or(plugin)
     } else {

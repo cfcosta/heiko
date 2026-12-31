@@ -576,15 +576,6 @@ fn menu(
         Extra,
         contributions_by(state, points::SIDEBAR_OWNER, &owner),
     );
-    if mcp_nav_enabled(state) {
-        m.extensions(
-            Extra,
-            contributions_by(state, points::SEARCH, &AtApp)
-                .into_iter()
-                .filter(|(plugin, _)| *plugin == "heiko-mcp")
-                .collect(),
-        );
-    }
     m.link(
         Footer,
         "nav-plugins",
@@ -645,28 +636,6 @@ pub(in crate::shell::luau_root) fn destination(
     menu(state, state.active_owner(), phone_layout(state), 0)
         .actions
         .remove(row)
-}
-
-fn mcp_nav_enabled(state: &RuneShellState) -> bool {
-    state.with_workspace(|ws| {
-        if super::super::plugin_helpers::plugin_scope_denied(
-            state,
-            ws,
-            "heiko-mcp",
-        ) {
-            return false;
-        }
-        let catalog = &ws.synced.catalog;
-        if catalog.plugins.is_empty() && catalog.packages().is_empty() {
-            return true;
-        }
-        catalog.plugins.iter().any(|p| p.name == "heiko-mcp")
-            || catalog
-                .packages()
-                .iter()
-                .any(|p| p.name == "heiko-mcp" && p.enabled())
-            || catalog.plugin_data.contains_key("heiko-mcp")
-    })
 }
 
 fn format_plugin_slug(raw: &str) -> String {
@@ -1151,8 +1120,40 @@ mod tests {
         assert_eq!(library["page"], "library");
     }
 
+    /// A plugin whose page's slug is not the name its entry gives it.
+    struct Pages;
+    impl heiko_ui_plugin::UiPlugin for Pages {
+        type State = ();
+        type Data = ();
+        type Settings = ();
+
+        fn name(&self) -> &'static str {
+            "heiko-mcp"
+        }
+
+        fn declaration(&self) -> heiko_ui_plugin::Declaration {
+            heiko_ui_plugin::Declaration::default()
+        }
+
+        fn manifest(&self) -> heiko_ui_plugin::Manifest<Self> {
+            heiko_ui_plugin::Manifest::new().contribute(
+                points::SIDEBAR_OWNER,
+                |_, _| {
+                    Some(heiko_ui_plugin::NavEntry::new(
+                        "MCP servers",
+                        Icon::Plug,
+                        heiko_ui_plugin::Link::page("servers"),
+                    ))
+                },
+            )
+        }
+    }
+
     #[test]
     fn phone_plugin_page_titles_and_tabs_are_accurate() {
+        heiko_ui_state::plugins::install_if_unset(|| {
+            heiko_ui_plugin::Registry::new().with(Pages)
+        });
         let mut state = phone_state();
 
         state.navigate_workspace(Route::Plugin {
