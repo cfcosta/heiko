@@ -169,14 +169,8 @@ fn client_nav_ownership_journey_matches_state_focus_and_actions() {
 /// What `state` sends the client at `size`.
 fn sent(state: &RuneShellState, size: (f32, f32)) -> serde_json::Value {
     serde_json::to_value(
-        super::super::ui_state::capture(
-            state,
-            size,
-            false,
-            Default::default(),
-            None,
-        )
-        .snapshot,
+        super::super::ui_state::capture(state, size, false, Default::default())
+            .snapshot,
     )
     .expect("ui_state")
 }
@@ -233,7 +227,7 @@ fn inbox_badges_follow_live_agent_notices_across_issues_and_owner_changes() {
         state.apply_host_update(&catalog(false), 1);
         state.select_owner(milo.scope());
         state.navigate_workspace(Route::board());
-        let baseline = state.plugin_inbox_items().len();
+        let baseline = 0usize;
         let check = |state: &RuneShellState, count: usize| {
             let view = sent(state, size);
             let phone = size.0 < 720.;
@@ -252,7 +246,6 @@ fn inbox_badges_follow_live_agent_notices_across_issues_and_owner_changes() {
             };
             assert_eq!(detail("Milo"), count);
             assert_eq!(detail("Ada"), 1);
-            assert_eq!(detail("Inbox"), baseline + count);
             if phone {
                 assert_eq!(
                     view["phone_navigation"]["attention"],
@@ -262,9 +255,7 @@ fn inbox_badges_follow_live_agent_notices_across_issues_and_owner_changes() {
         };
         state.apply_host_update(&catalog(true), 2);
         check(&state, 1);
-        state.navigate_workspace(Route::inbox());
-        let inbox = sent(&state, size);
-        assert_eq!(inbox["inbox_list"]["waiting"], baseline + 1);
+        state.navigate_workspace(Route::Home);
         assert_eq!(
             super::management_ownership::agent_page(&state)["notices"]
                 .as_array()
@@ -273,10 +264,7 @@ fn inbox_badges_follow_live_agent_notices_across_issues_and_owner_changes() {
             1
         );
         state.select_owner(OwnerId::Personal);
-        assert_eq!(
-            state.attention_count(),
-            state.plugin_inbox_items().len() + 2
-        );
+        assert_eq!(state.attention_count(), 2);
         state.select_owner(milo.scope());
         state.navigate_workspace(Route::board());
         state.apply_host_update(&catalog(false), 3);
@@ -337,238 +325,6 @@ fn a_finished_run_is_the_same_word_on_every_list() {
     phone.navigate_workspace(Route::Conversations);
     let ui = sent(&phone, (390.0, 844.0));
     assert_eq!(row_statuses(&ui["conversations"]["rows"]), expected);
-}
-
-// The provider is installed process-wide. Count only this test's captures.
-thread_local! {
-    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-fn inbox_with_notices() -> RuneShellState {
-    use heiko_ui_plugin::{
-        Declaration,
-        Manifest,
-        Registry,
-        UiPlugin,
-        points::INBOX,
-    };
-    use serde_json::json;
-    struct Notices(&'static str);
-    impl UiPlugin for Notices {
-        type State = ();
-        type Data = ();
-        type Settings = ();
-        fn name(&self) -> &'static str {
-            self.0
-        }
-        fn declaration(&self) -> Declaration {
-            Declaration::default()
-        }
-        fn on_action(
-            &self,
-            action: &str,
-            _: &serde_json::Value,
-            view: &mut heiko_ui_plugin::ViewCx<'_, Self>,
-        ) {
-            view.handle.act(json!({"by":self.0,"action":action}));
-        }
-        fn manifest(&self) -> Manifest<Self> {
-            let by = self.0;
-            Manifest::new().contribute_many(INBOX, move |_, _| {
-                READS.set(READS.get() + 1);
-                let mut notices =
-                    vec![json!({"id":"local","title":by,"run":(by=="a").then_some("run-a"), "actions":[{"label":format!("Yes {by}"),"action":"accept"}]})];
-                if by == "a" {
-                    notices.extend([
-                        json!({"id":"duplicate","title":"one"}),
-                        json!({"id":"duplicate","title":"two"}),
-                        json!({"id":"proposal","issue":"is-2","run":"missing","title":"Proposed move",
-                    "open":{"label":"Review issue","link":{"plugin":null,"page":"issues","params":{"issue":"is-2"}}}}),
-                        json!({"id":"peer","run":"run-b"}),
-                    ]);
-                }
-                notices
-                    .into_iter()
-                    .map(|item| serde_json::from_value(item).unwrap())
-                    .collect()
-            })
-        }
-    }
-    heiko_ui_state::plugins::install_if_unset(|| {
-        Registry::new().with(Notices("a")).with(Notices("b"))
-    });
-    workspace(1280.)
-}
-
-#[test]
-fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
-    let mut state = inbox_with_notices();
-    let items = state.plugin_inbox_items();
-    assert_eq!(
-        items
-            .iter()
-            .map(|notice| (
-                notice.provider,
-                notice.item.id.as_str(),
-                notice.item.run.as_ref().map(|id| id.0.as_ref())
-            ))
-            .collect::<Vec<_>>(),
-        [
-            ("a", "local", Some("run-a")),
-            ("a", "proposal", None),
-            ("b", "local", None),
-        ]
-    );
-    assert_eq!(state.attention_count(), 3);
-    state.apply(crate::state::ShellAction::SelectInboxItem(
-        heiko_ui_client::route::InboxSelection::notice("a", "duplicate"),
-    ));
-    let data = sent(&state, (1280., 820.));
-    assert_eq!(data["inbox_list"]["waiting"], 3);
-    assert!(data["inbox_preview"].is_null());
-    let answer_id = |state: &mut RuneShellState| {
-        state.navigate_workspace(Route::Inbox {
-            done: false,
-            item: Some(heiko_ui_client::route::InboxSelection::notice(
-                "b", "local",
-            )),
-        });
-        sent(state, (1280., 820.))["inbox_preview"]["answers"][0]["id"]
-            .as_str()
-            .expect("visible answer")
-            .to_owned()
-    };
-    let personal = answer_id(&mut state);
-    for (width, height) in [(1280., 820.), (390., 840.)] {
-        state.window_size = (width, height);
-        READS.set(0);
-        let input = super::super::Input::capture(
-            heiko_ui_state::plugins::registry(),
-            &state,
-            (width, height),
-            false,
-            Default::default(),
-        );
-        assert!(input.inbox_preview_slot.is_some());
-        assert_eq!(READS.get(), 2, "one read per provider at {width}");
-    }
-
-    state.select_owner(
-        "agent-0199b283-f06a-722b-8c75-476700ee1002"
-            .parse()
-            .unwrap(),
-    );
-    assert_ne!(
-        personal,
-        answer_id(&mut state),
-        "a retained button cannot answer a peer's item"
-    );
-}
-
-#[test]
-fn inbox_rows_bind_the_provider_and_ignore_a_click_after_navigation() {
-    let mut roots = Roots::default();
-    let root = Choice::Installed(register_default_root(&mut roots));
-    let mut runner = RuneScreenRunner::with_root(
-        inbox_with_notices(),
-        (1280., 840.),
-        &roots,
-        &root,
-    )
-    .unwrap();
-    runner.settle();
-    let key = |label| button_by_label(&runner, label).unwrap().key.unwrap();
-    let a = key("Yes a");
-    let b = key("Yes b");
-    assert_ne!(a, b);
-    let [x, y, w, h] = button_by_label(&runner, "Yes b").unwrap().rect;
-    runner.state_mut().navigate_workspace(Route::Inbox {
-        done: false,
-        item: Some(heiko_ui_client::route::InboxSelection::notice(
-            "a", "local",
-        )),
-    });
-    runner.state_mut().take_workspace_events();
-    // Deliver the pointer before redraw. A key lookup would render first.
-    runner.click_xy(x + w / 2., y + h / 2.);
-    let actions = |runner: &mut RuneScreenRunner| {
-        runner
-            .state_mut()
-            .take_workspace_events()
-            .into_iter()
-            .filter_map(|e| match e {
-                heiko_ui_state::workspace::WorkspaceEvent::Command(
-                    heiko_ui_state::workspace::HostCommand::PluginAct {
-                        plugin,
-                        action,
-                        ..
-                    },
-                ) => Some((plugin, action)),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    };
-    let stale = actions(&mut runner);
-    assert!(stale.is_empty(), "{stale:?}");
-    runner.settle();
-    runner.click(&b).unwrap();
-    assert_eq!(
-        actions(&mut runner),
-        [(
-            "b".to_string(),
-            serde_json::json!({"by":"b","action":"accept"})
-        )]
-    );
-}
-
-#[test]
-fn inbox_links_open_the_contributor_page_without_answering() {
-    let mut roots = Roots::default();
-    let root = Choice::Installed(register_default_root(&mut roots));
-    let mut runner = RuneScreenRunner::with_root(
-        inbox_with_notices(),
-        (1280., 840.),
-        &roots,
-        &root,
-    )
-    .unwrap();
-    runner.settle();
-    let row = button_by_label(&runner, "Proposed move")
-        .unwrap()
-        .key
-        .unwrap();
-    runner.click(&row).unwrap();
-    runner.state_mut().take_workspace_events();
-    click(&mut runner, "Review issue");
-    let Route::Plugin {
-        plugin,
-        page,
-        params,
-    } = route(runner.state())
-    else {
-        panic!("inbox link did not open")
-    };
-    assert_eq!(
-        (plugin.as_str(), page.as_str(), params["issue"].as_str()),
-        ("a", "issues", "is-2")
-    );
-    assert!(!runner.state_mut().take_workspace_events().iter().any(
-        |e| matches!(
-            e,
-            heiko_ui_state::workspace::WorkspaceEvent::Command(
-                heiko_ui_state::workspace::HostCommand::PluginAct { .. }
-            )
-        )
-    ));
-    assert!(
-        runner
-            .state()
-            .done_inbox_entries_with(&[])
-            .iter()
-            .all(|entry| entry.id
-                != heiko_ui_client::route::InboxSelection::notice(
-                    "a", "proposal"
-                ))
-    );
 }
 
 mod plugin_manager {
@@ -740,49 +496,6 @@ mod plugin_manager {
             ((), vec![])
         });
         assert_eq!(select(&mut state, choice), before);
-    }
-}
-
-#[test]
-fn cold_start_inbox_empty_state_has_primary_new_run_action() {
-    let mut roots = Roots::default();
-    let installed = register_default_root(&mut roots);
-
-    for (width, height, phone) in [(1280., 800., false), (390., 844., true)] {
-        let mut state = workspace(width);
-        state.window_size = (width, height);
-        state.set_phone_preview(phone);
-        state.apply_host_update(&HostUpdate::History(vec![]), 0);
-        state.select_owner(heiko_ui_plugin::OwnerId::Personal);
-        state.navigate_workspace(Route::inbox());
-        state.take_workspace_events();
-
-        let mut runner = RuneScreenRunner::with_root(
-            state,
-            (width, height),
-            &roots,
-            &Choice::Installed(installed.clone()),
-        )
-        .unwrap();
-        runner.settle();
-
-        assert!(has_text(&runner, "All caught up"));
-        assert!(has_text_substr(
-            &runner,
-            "Runs waiting for your input and completed updates appear here."
-        ));
-        let cta = runner
-            .elements()
-            .into_iter()
-            .rfind(|el| {
-                !el.exiting
-                    && el.role == "button"
-                    && el.label.as_deref() == Some("New run")
-            })
-            .expect("empty inbox primary New run button");
-        runner.click(cta.key.as_deref().unwrap()).unwrap();
-        runner.settle();
-        assert_eq!(runner.state().route(), Route::NewRun);
     }
 }
 

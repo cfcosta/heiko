@@ -33,7 +33,7 @@ for _, mode in { "desktop", "phone" } do
 	t.screen(mode .. " creates and edits local issues without opening chat", function(app)
 		local min_x = if mode == "desktop" then 244 else nil
 		app[mode](app)
-		app:open("client-inbox")
+		app:open("client-home")
 		app:open("issues-board")
 		app:take_events()
 		ui.click_button(app, "New issue", min_x)

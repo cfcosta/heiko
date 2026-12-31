@@ -20,7 +20,7 @@ fn palette() -> RuneScreenRunner {
     let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([8; 16]));
     ws.apply(&HostUpdate::Catalog(Box::new(catalog())), 1);
     ws.apply(&started("retry-run", None), 2);
-    ws.navigate(Route::inbox());
+    ws.navigate(Route::board());
     let mut state = RuneShellState::from_workspace(ws, DESKTOP.0);
     install_default_root(&mut state);
     let mut runner = RuneScreenRunner::new(state, DESKTOP);

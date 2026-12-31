@@ -87,7 +87,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		function(app)
 			app[mode](app)
 			local min_x = mode == "desktop" and 244 or nil
-			app:open("client-inbox-unloaded")
+			app:open("client-unloaded")
 			app:open("client-active")
 			seed_cross_owner(app)
 			app:take_events()
@@ -137,7 +137,7 @@ end
 
 t.screen("client_active_work close and late status update do not resurrect closed rows", function(app)
 	app:desktop()
-	app:open("client-inbox-unloaded")
+	app:open("client-unloaded")
 	app:open("client-active")
 	seed_cross_owner(app)
 	app:take_events()
@@ -181,7 +181,7 @@ end)
 
 t.screen("client_active_work opens directly on bundled client root and preserves empty state", function(app)
 	app:desktop()
-	app:open("client-inbox-unloaded")
+	app:open("client-unloaded")
 	app:open("client-active")
 	app:host_update(make_catalog({
 		{ id = "personal", name = "heiko" },

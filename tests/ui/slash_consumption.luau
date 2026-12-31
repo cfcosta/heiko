@@ -25,7 +25,7 @@ local function consume(app, phone, command, token, keyboard)
 	else
 		app:assert_route("NewRun")
 		t.equal(draft(app), "")
-		ui.click_button(app, "Inbox")
+		ui.click_button(app, "Issues")
 	end
 	ui.click_button(app, "New run")
 	app:assert_route("NewRun")
@@ -55,25 +55,14 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen("slash_submission_target " .. mode .. " forwards one command with the exact prompt", function(app)
 		app[mode](app)
 		local target
-		if mode == "desktop" then
-			local fixtures = require("fixtures")
-			fixtures.seed_alpha(app)
-			app:host_update({ History = json.decode("[]") })
-			app:open("client-inbox")
-			target = "command-target"
-			fixtures.seed_waiting(app, target, "Command target", "Show next steps")
-			ui.click_button(app, "Command target", 244)
-			app:assert_route('Inbox { done: false, item: Some(Run { id: "command-target" }) }')
-		else
-			app:open("run")
-			target = string.match(app:route(), '^Run%(RunId%("(.-)"%)%)$')
-		end
+		app:open("run")
+		target = string.match(app:route(), '^Run%(RunId%("(.-)"%)%)$')
 		t.equal(type(target), "string")
 		local prompt = "/plan  preserve café"
 		app:click("composer-input")
 		app:type(prompt)
 		app:take_events()
-		if mode == "desktop" then
+		if false then
 			ui.click_button(app, "Send", 244)
 		else
 			app:key("enter")

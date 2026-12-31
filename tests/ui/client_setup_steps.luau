@@ -16,7 +16,7 @@ t.screen("client_setup_steps switches providers without opening the repository p
 		app:take_events()
 		click(app, "Get started")
 		if app:root().platform == "phone" then
-			app:assert_route("Inbox { done: false, item: None }")
+			app:assert_route("Issues { view: Board, column: None, filters: {} }")
 			t.equal(#app:take_events(), 0)
 			quiet(app)
 		else
@@ -52,7 +52,7 @@ t.screen("client_setup_steps switches providers without opening the repository p
 			click(app, "OpenRouter")
 			provider(app, "heiko-openrouter", "sign-in")
 			click(app, "Skip for now")
-			owner(app, "Inbox { done: false, item: None }")
+			owner(app, "Issues { view: Board, column: None, filters: {} }")
 			for _, event in app:take_events() do assert(event ~= "RefreshRepos") end
 			quiet(app)
 		end
@@ -68,7 +68,7 @@ t.screen("client_setup_steps recovers from a removed step and leaves clipboard u
 		app:assert_text("This setup step is unavailable.")
 		quiet(app)
 		click(app, "Continue")
-		owner(app, "Inbox { done: false, item: None }")
+		owner(app, "Issues { view: Board, column: None, filters: {} }")
 		t.equal(ui.find_by_id(app, "composer-input"), nil)
 		t.equal(#app:take_events(), 0)
 		quiet(app)

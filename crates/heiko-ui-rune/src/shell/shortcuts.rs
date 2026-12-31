@@ -257,7 +257,7 @@ mod tests {
             0,
         );
         state.select_owner(heiko_ui_plugin::OwnerId::Personal);
-        state.navigate_workspace(heiko_ui_state::route::Route::inbox());
+        state.navigate_workspace(heiko_ui_state::route::Route::board());
         state.take_workspace_events();
         state
     }
@@ -828,11 +828,11 @@ return h.ui.stack(items)
             })
         };
 
-        // 1. Ctrl+N on an agent stays in that agent, navigates to inbox, and
+        // 1. Ctrl+N on an agent stays in that agent, navigates to Agent Home, and
         // focuses team-message instead of jumping to hidden Personal NewRun.
         window.send_key(press('n', false));
         assert_eq!(window.state().active_owner(), ceo_owner);
-        assert_eq!(window.state().route(), Route::inbox());
+        assert_eq!(window.state().route(), Route::Home);
         assert!(
             team_message_focused(&window),
             "Ctrl+N on an agent must focus team-message on desktop"
@@ -847,7 +847,7 @@ return h.ui.stack(items)
         }
         window.send_key(key(Key::Enter));
         assert_eq!(window.state().active_owner(), ceo_owner);
-        assert_eq!(window.state().route(), Route::inbox());
+        assert_eq!(window.state().route(), Route::Home);
         assert!(
             team_message_focused(&window),
             "Ctrl+K -> New run on an agent must focus team-message on desktop"

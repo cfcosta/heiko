@@ -125,20 +125,11 @@ local function first_request(view: View, children: heiko.RootChildren): heiko.Pi
     return ui.style(welcome, { spacing = "large", max_width = 640 })
 end
 
--- An unread reply needs the preview pane. On phones even the list
--- fills the screen. Only build the links in the slot that can show them.
-local function apps(window: heiko.Window, children: heiko.RootChildren, slot: "inline" | "picker"): heiko.Piece?
+local function apps(window: heiko.Window, _children: heiko.RootChildren, slot: "inline" | "picker"): heiko.Piece?
     local state = window.state
     local view: View? = state.agent_team
-    local inbox = state.inbox_list
-    if not view or not view.apps or not inbox or inbox.showing_done then return nil end
-    local notices, env = state.agents and state.agents.notices, state.direnv_contributions
-    local occupied = state.inbox_preview ~= nil or (window.viewport.width < 720 and (
-        #inbox.rows > 0 or children["native/inbox-plugin-rows"] ~= nil
-        or notices ~= nil or (env ~= nil and #env.inbox_pending > 0)
-    ))
-    if slot ~= (if occupied then "picker" else "inline") then return nil end
-    local compact = occupied or window.viewport.width < 1280
+    if not view or not view.apps or state.route == nil or state.route.route ~= "home" or slot ~= "inline" then return nil end
+    local compact = window.viewport.width < 1280
     local cards = { kit.heading(view.name .. "’s apps") }
     for _, app in view.apps do
         local function link(tab: Tab, first: boolean): heiko.Piece
@@ -187,12 +178,11 @@ end
 local function wrap(
     view: View, content: heiko.Piece, window: heiko.Window, children: heiko.RootChildren, overlays: { heiko.Overlay }
 ): heiko.Piece
-    local inbox = window.state.inbox_list
+    local is_home = window.state.route ~= nil and window.state.route.route == "home"
     local has_notices = window.state.agents ~= nil
         and window.state.agents.notices ~= nil
         and #window.state.agents.notices > 0
-    if view.first_request and inbox and inbox.waiting == 0 and inbox.done == 0 and not inbox.showing_done
-        and not window.state.inbox_preview and not children["native/inbox-plugin-rows"] and not has_notices then
+    if view.first_request and is_home and not has_notices then
         return first_request(view, children)
     end
     local size = width(window)
@@ -209,7 +199,9 @@ local function wrap(
             { variant = "secondary", badge = tostring(#orders) })
     end
     local tools: { heiko.Piece } = {}
-    if inbox then table.insert(tools, settings(view)) end
+    if is_home or window.state.issues_board or window.state.agent_app then
+        table.insert(tools, settings(view))
+    end
     local links = apps(window, children, "picker")
     if links then table.insert(tools, app_picker(view, links, overlays)) end
     if handoffs then table.insert(tools, handoffs) end

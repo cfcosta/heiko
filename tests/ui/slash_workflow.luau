@@ -14,6 +14,9 @@ local function choose_owner(model, owner)
 	else
 		ui.click_button(app, label)
 	end
+	if owner ~= "personal" and not model.phone then
+		ui.click_button(app, "Personal")
+	end
 	ui.click_button(app, "New run")
 	model.owner = owner
 	model.open = false
@@ -35,7 +38,7 @@ for _, viewport in ipairs({ "desktop", "phone" }) do
 		app:click_xy(5, 5)
 		t.equal(element(app, "slash-popover"), nil)
 		t.equal(#app:take_events(), 0)
-		ui.click_button(app, "Inbox")
+		ui.click_button(app, "Issues")
 		ui.click_button(app, "New run")
 		t.equal(element(app, "composer-input").text, "keep café")
 	end)

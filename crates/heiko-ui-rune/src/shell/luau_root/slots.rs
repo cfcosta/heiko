@@ -87,12 +87,6 @@ impl Live {
                     frame.layout,
                 )
             }
-            native_slots::inbox::PLUGIN_ROWS => Some(
-                input?
-                    .inbox_slot
-                    .as_ref()?
-                    .draw_plugins(self.installation, frame.theme),
-            ),
             ui_state::models::models_page::ACCOUNTS => {
                 Some(native_slots::models::draw_accounts(
                     input?.models.accounts.as_ref()?,
@@ -147,7 +141,6 @@ impl Live {
                 native_slots::setup::SLOT => setup_provider_slot.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::SetupProvider)?),
                 native_slots::phones_management::PAIRING_SLOT => phones_pairing_slot.draw(state, child_frame),
                 native_slots::plugin_details::PLUGIN_DETAILS_SETTINGS_SLOT => plugin_details_settings.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::PluginDetailsSettings)?),
-                native_slots::inbox::BODY => inbox_preview_slot.draw_body(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::InboxPreview)),
                 native_slots::inbox::TEAM_CHAT_BODY => team_chat_slot.draw(state, child_frame),
                 native_slots::settings::SLOT => settings_slot.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::Settings)?),
             ),

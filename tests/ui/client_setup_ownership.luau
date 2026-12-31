@@ -29,7 +29,7 @@ t.screen("client_setup_ownership_empty_home_providers_repos_to_ready", function(
 	app:root()
 	app:assert_layout_clean()
 	ui.click(app, "Back to repositories")
-	app:assert_route("Inbox { done: false, item: None }")
+	app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	app:root()
 
 	app:open("models")
@@ -72,7 +72,7 @@ t.screen("client_setup_ownership_unpaired_phone_synthetic_pairing", function(app
 	app:assert_layout_clean()
 
 	ui.click(app, "Done")
-	app:assert_route("Inbox { done: false, item: None }")
+	app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	t.equal(#app:take_events(), 0, "Done from Paired emits zero stray events")
 	app:root()
 end)

@@ -105,7 +105,7 @@ t.screen("client_phones_management_enables_renders_single_qr_and_revokes_duplica
 		app:fresh()
 		app:resize(width, 900)
 		local min_x = width >= 960 and 244 or nil
-		app:open("client-inbox")
+		app:open("client-home")
 		app:open("phones")
 		app:host_update(make_phones_catalog({
 			state = "off",
@@ -184,7 +184,7 @@ t.screen("client_phones_management_hides_expired_codes_and_blocks_phone_reach", 
 
 	if app:root().platform == "phone" then
 		app:resize(390, 844)
-		app:open("client-inbox")
+		app:open("client-home")
 		app:open("phones")
 		app:host_update(make_phones_catalog({
 			state = "listening",
@@ -199,7 +199,7 @@ t.screen("client_phones_management_hides_expired_codes_and_blocks_phone_reach", 
 
 	app:fresh()
 	app:resize(1440, 900)
-	app:open("client-inbox")
+	app:open("client-home")
 	app:open("phones")
 	app:host_update(make_phones_catalog({
 		state = "listening",

@@ -44,7 +44,7 @@ t.screen("client_search keeps a result by identity when paging, resizing and edi
 	app:type(" nonexistent")
 	app:assert_text('No matches for "palette match nonexistent"')
 	app:key("enter")
-	t.equal(app:route(), "Inbox { done: false, item: None }")
+	t.equal(app:route(), "Issues { view: Board, column: None, filters: {} }")
 	for _ = 1, #" nonexistent" do app:key("backspace") end
 	app:assert_hittable(visible_button(app, "Palette match 27"))
 	app:key("enter")
@@ -62,7 +62,7 @@ t.screen("client_search opens the exact repository action and excludes first-run
 	app:type("setup")
 	app:assert_text('No matches for "setup"')
 	app:key("enter")
-	t.equal(app:route(), "Inbox { done: false, item: None }")
+	t.equal(app:route(), "Issues { view: Board, column: None, filters: {} }")
 	app:key("escape")
 
 	search(app)

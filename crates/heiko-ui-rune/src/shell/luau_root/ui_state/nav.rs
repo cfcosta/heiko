@@ -236,7 +236,7 @@ fn capture_conversations(
                 title: display(&run.title, 120),
                 subtitle: match &run.checkout {
                     Some(id) => display(catalog.checkout_name(id), 160),
-                    None if run.owner.agent().is_some() => "Inbox".into(),
+                    None if run.owner.agent().is_some() => "Chat".into(),
                     None => "Personal".into(),
                 },
                 status: RunDisplay::of(run).word(),
@@ -315,9 +315,6 @@ impl Menu<'_> {
             ),
             SidebarTarget::Route(route) => {
                 let selected = match route {
-                    Route::Inbox { .. } => {
-                        matches!(self.route, Route::Inbox { .. })
-                    }
                     Route::Issues { .. } => matches!(
                         self.route,
                         Route::Issues { .. } | Route::Issue { .. }
@@ -514,14 +511,7 @@ fn menu(
     m.extensions(Team, contributions_by(state, points::SIDEBAR, &AtApp));
     m.heading(Main, "heading-owner", "Workspace");
     m.extensions(Apps, contributions_by(state, points::OWNER_APPS, &owner));
-    m.link(
-        Main,
-        "nav-inbox",
-        "Inbox",
-        Icon::Target,
-        Go(Route::inbox()),
-        count_opt(attention),
-    );
+    let _ = attention;
     m.link(
         Main,
         "nav-issues",
@@ -756,8 +746,7 @@ fn capture_phone_navigation(
                 .map(|owner| owner.name.clone());
             (
                 ws.route().clone(),
-                ws.can_go_back()
-                    || matches!(ws.route(), Route::Inbox { item: Some(_), .. }),
+                ws.can_go_back(),
                 name,
                 ws.pairing.unsent.len(),
                 active,
@@ -1411,11 +1400,11 @@ mod tests {
             .iter()
             .find(|r| r.label == "Analyst")
             .expect("Analyst sidebar row");
-        let inbox_row = idle_sidebar
+        let issues_row = idle_sidebar
             .rows
             .iter()
-            .find(|r| r.id == "nav-inbox")
-            .expect("Inbox sidebar row");
+            .find(|r| r.id == "nav-issues")
+            .expect("Issues sidebar row");
 
         // Team rows use the exact same Link row kind as Workspace rows.
         assert_eq!(ceo_row.kind, SidebarRowKind::Link { icon: "agent" });
@@ -1423,7 +1412,7 @@ mod tests {
         assert_eq!(peer_row.kind, SidebarRowKind::Link { icon: "agent" });
         assert!(!peer_row.selected);
         assert_eq!(peer_row.detail.as_deref(), Some("1"));
-        assert!(matches!(inbox_row.kind, SidebarRowKind::Link { .. }));
+        assert!(matches!(issues_row.kind, SidebarRowKind::Link { .. }));
 
         // When an agent is working (via Overview Status::Working), its icon
         // switches to "spinner" and the sidebar revision updates.

@@ -7,7 +7,7 @@ local events_of = ui.pick
 t.screen("client_composer_context_issue_pick_answer_and_goal_band", function(app)
 	-- 1. New run issue picker: pick an active-local issue and verify NewRun.issue.
 	app:desktop()
-	app:open("client-inbox")
+	app:open("client-home")
 	app:open("new-run")
 	app:take_events()
 
@@ -38,7 +38,7 @@ t.screen("client_composer_context_issue_pick_answer_and_goal_band", function(app
 	t.equal(started[1].issue, expected_issue_id, "NewRun carries the picked issue id")
 
 	-- 2. Contributed COMPOSER_ANSWER (heiko-ask): routes to PluginAct, not plain Say.
-	app:open("client-inbox")
+	app:open("client-home")
 	app:open("ask")
 	app:take_events()
 	app:assert_visible("composer-input")
@@ -60,7 +60,7 @@ t.screen("client_composer_context_reorder_remove_resolved_and_run_switch", funct
 	-- Open the issue picker on NewRun, switch away to a run, and verify no
 	-- stale issue selection or stray workspace event is emitted.
 	app:desktop()
-	app:open("client-inbox")
+	app:open("client-home")
 	app:open("new-run")
 	app:take_events()
 

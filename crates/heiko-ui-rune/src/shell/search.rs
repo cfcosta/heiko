@@ -294,7 +294,6 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
     let phones_target =
         SearchTarget::Route(super::phones_route(layout.is_phone()));
     let routes = [
-        ("Inbox", SearchTarget::Route(Route::inbox())),
         ("New run", SearchTarget::Route(Route::NewRun)),
         ("Issues", SearchTarget::Route(Route::board())),
         ("Conversations", SearchTarget::Route(Route::Conversations)),

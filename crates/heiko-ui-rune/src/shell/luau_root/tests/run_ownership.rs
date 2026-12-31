@@ -140,7 +140,6 @@ fn identical_messages_keep_distinct_ids_across_overlapping_windows() {
             (1280., 800.),
             false,
             Reading { first },
-            None,
         )
         .snapshot;
         let page = snapshot.get("transcript_page").unwrap();
@@ -435,125 +434,6 @@ fn clipboard_images_belong_to_one_draft_and_only_the_remaining_bytes_are_sent()
         .collect();
     assert_eq!(sent, vec![(RunId("run-a".into()), vec![expected])]);
     assert_eq!(runner.state().active_composer_image_count(), 0);
-}
-
-#[test]
-fn a_click_on_one_inbox_preview_cannot_follow_a_new_arrival() {
-    use heiko_ui_client::activation::Effect;
-    use heiko_ui_state::view::Item;
-
-    use super::super::ui_dispatch::apply;
-    let mut runner = run_composer();
-    runner.state_mut().update_workspace(|ws| {
-        let run = ws
-            .synced
-            .runs
-            .iter_mut()
-            .find(|run| run.id.0.as_ref() == "run-a")
-            .unwrap();
-        run.items.push(Item::Text("First".into()));
-        ((), vec![])
-    });
-    runner.open(Route::inbox());
-    let action = |kind: &str| {
-        let live = live_root(&runner);
-        let live = live.lock().unwrap();
-        live.rendered
-            .as_ref()
-            .unwrap()
-            .frame
-            .targets
-            .values()
-            .find_map(|effect| match effect {
-                Effect::Dispatch(value) if value["kind"] == kind => {
-                    Some(value.clone())
-                }
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("missing {kind}"))
-    };
-    let send = serde_json::json!({
-        "kind": "inbox_preview_send",
-        "run": "run-a",
-    });
-    let open = action("inbox_preview_open_run");
-    let state = runner.state_mut();
-    state.update_workspace(|ws| {
-        assert_eq!(ws.inbox_preview_run().unwrap().id.0.as_ref(), "run-a");
-        let mut new =
-            RunView::new(RunId("other".into()), "Other", "coder", "model");
-        new.owner = ws.owner;
-        new.items.push(Item::Text("New arrival".into()));
-        ws.synced.runs.insert(0, new);
-        assert_eq!(ws.inbox_preview_run().unwrap().id.0.as_ref(), "other");
-        ((), vec![])
-    });
-    state.set_composer_text("private draft");
-    state.take_workspace_events();
-    apply(state, send);
-    assert_eq!(state.composer_text(), "private draft");
-    assert!(state.take_workspace_events().is_empty());
-    apply(state, open);
-    assert_eq!(state.route(), Route::inbox());
-}
-
-#[test]
-fn a_done_answer_never_previews_another_owners_transcript() {
-    use heiko_ui_state::view::Item;
-
-    use crate::state::ResolvedInboxItem;
-    let mut runner = run_composer();
-    let id = heiko_ui_client::route::InboxSelection::notice("check", "answer");
-    let state = runner.state_mut();
-    let peer =
-        state.with_workspace(|ws| ws.synced.catalog.owners().nth(1).unwrap().0);
-    let mut run =
-        RunView::new(RunId("private-chat".into()), "Private", "coder", "m");
-    run.owner = peer;
-    run.items.push(Item::User("private-text-from-peer".into()));
-    state.apply_host_update(&HostUpdate::Run(Box::new(run)), 5);
-    state.record_resolved_inbox(ResolvedInboxItem {
-        id: id.clone(),
-        run_id: Some(RunId("private-chat".into())),
-        title: "Question".into(),
-        summary: String::new(),
-        resolution: "Decision here".into(),
-    });
-    for width in [390., 1280.] {
-        runner.resize(width, 844.);
-        runner.open(Route::Inbox {
-            done: true,
-            item: None,
-        });
-        let key = runner
-            .elements()
-            .into_iter()
-            .find(|element| {
-                !element.exiting
-                    && element.role == "button"
-                    && (element.label.as_deref() == Some("Question")
-                        || element.text.as_deref() == Some("Question"))
-            })
-            .and_then(|element| element.key)
-            .unwrap_or_else(|| {
-                panic!("resolved notice is unreachable at {width}")
-            });
-        runner.click(&key).unwrap();
-        assert_eq!(
-            runner.state().route(),
-            Route::Inbox {
-                done: true,
-                item: Some(id.clone())
-            }
-        );
-        assert!(has_text_substr(&runner, "Decision here"));
-        assert!(!has_text_substr(&runner, "private-text-from-peer"));
-        assert!(
-            !runner.elements().iter().any(|element| !element.exiting
-                && element.label.as_deref() == Some("Open the run")),
-            "no cross-owner action at {width}"
-        );
-    }
 }
 
 #[test]
@@ -955,62 +835,5 @@ fn event_cards_show_actual_event_descriptions_in_transcript_inspector_and_inbox(
     assert!(
         has_text(&runner, "+ 2 more"),
         "multi-event card must show '+ N more' for omitted events"
-    );
-
-    // 2. Native inbox preview transcript (same renderer as TeamChatTranscript)
-    let mut inbox_state = seeded_run_state(1280., 800., false);
-    let waiting_id = RunId("run-a".into());
-    inbox_state.update_workspace(|ws| {
-        let run = ws
-            .synced
-            .runs
-            .iter_mut()
-            .find(|r| r.id == waiting_id)
-            .unwrap();
-        run.status = RunStatus::Finished(heiko_agent::event::StopReason::Stop);
-        run.items = vec![single, multi];
-        ((), vec![])
-    });
-    inbox_state.navigate_workspace(Route::Inbox {
-        done: true,
-        item: Some(heiko_ui_state::route::InboxSelection::run(&*waiting_id.0)),
-    });
-
-    let mut inbox_runner = RuneScreenRunner::with_root(
-        inbox_state,
-        (1280., 800.),
-        &roots,
-        &Choice::Installed(installed),
-    )
-    .unwrap();
-    inbox_runner.settle();
-
-    assert!(
-        has_text(&inbox_runner, "Message from a teammate"),
-        "native inbox/team-chat single-event row must show the event summary"
-    );
-    assert!(
-        has_text(&inbox_runner, "13:05:31"),
-        "native inbox/team-chat single-event row must keep the timestamp"
-    );
-    assert!(
-        !has_text(&inbox_runner, "1 event"),
-        "native inbox/team-chat single-event row must not render generic '1 event'"
-    );
-    assert!(
-        has_text(&inbox_runner, "4 events"),
-        "native inbox/team-chat multi-event row must show total event count"
-    );
-    assert!(
-        has_text(&inbox_runner, "Scheduled check · morning"),
-        "native inbox/team-chat multi-event row must list first event summary"
-    );
-    assert!(
-        has_text(&inbox_runner, "Command · triage"),
-        "native inbox/team-chat multi-event row must list second event summary"
-    );
-    assert!(
-        has_text(&inbox_runner, "+ 2 more"),
-        "native inbox/team-chat multi-event row must show '+ N more' for omitted events"
     );
 }

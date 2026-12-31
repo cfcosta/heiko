@@ -1,6 +1,6 @@
 //! Direct-bridge dispatch handler for Nav, Lists & Discovery screens:
-//! `active_work`, `conversations`, `sidebar`, `phone_navigation`, `inbox_list`,
-//! `inbox_preview`, and `plugin_directory`.
+//! `active_work`, `conversations`, `sidebar`, `phone_navigation`, and
+//! `plugin_directory`.
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::{NavCommand as NavDispatch, PhoneAction};
@@ -17,7 +17,6 @@ use crate::{
         plugin_roles,
     },
     shell::luau_root::{
-        inbox::{InboxPage, InboxPreview},
         phone_layout,
         ui_state::nav::{SidebarTarget, destination, directory_target},
     },
@@ -75,46 +74,6 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
         NavDispatch::SidebarOpen { row } => apply_sidebar(state, &row),
         NavDispatch::PhoneNav { action } => apply_phone_nav(state, action),
         NavDispatch::PhoneTab { tab } => state.switch_workspace_tab(tab),
-        NavDispatch::InboxTab { done } => {
-            state.apply(ShellAction::SetInboxDone(done));
-        }
-        NavDispatch::InboxNewRun => {
-            state.apply(ShellAction::Navigate(Route::NewRun));
-        }
-        NavDispatch::InboxSelect { row } => apply_inbox_row(state, &row, false),
-        NavDispatch::InboxPreview { row } => apply_inbox_row(state, &row, true),
-
-        NavDispatch::InboxPreviewOpenRun { run } => {
-            if let Some(preview) =
-                InboxPreview::capture(state, phone_layout(state))
-                && let Some(target) = preview.open_run()
-                && target.0.as_ref() == run
-            {
-                state.apply(ShellAction::Navigate(Route::Run(target.clone())));
-            }
-        }
-        NavDispatch::InboxPreviewSend { run } => {
-            if let Some(preview) =
-                InboxPreview::capture(state, phone_layout(state))
-                && let Some(target) = preview.waiting_run()
-                && target.0.as_ref() == run
-                && state.with_workspace(|ws| {
-                    ws.composer_target()
-                        .and_then(|target| target.run())
-                        .is_some_and(|row| &row.id == target)
-                })
-            {
-                state.apply(ShellAction::SubmitPrompt);
-            }
-        }
-        NavDispatch::InboxPreviewAnswer { id } => {
-            if let Some(preview) =
-                InboxPreview::capture(state, phone_layout(state))
-            {
-                preview.answer(state, &id);
-            }
-        }
-
         NavDispatch::PluginDirectoryOpen { package, revision } => {
             if let Some(route) = state.with_workspace(|ws| {
                 directory_target(ws, &package, &revision, |route, _| route)
@@ -219,22 +178,5 @@ fn apply_phone_nav(state: &mut RuneShellState, action: PhoneAction) {
             }
         }
         PhoneAction::Details => {}
-    }
-}
-
-fn apply_inbox_row(state: &mut RuneShellState, row_id: &str, preview: bool) {
-    let compact = phone_layout(state);
-    let Some(row) = InboxPage::capture(state, compact, None).and_then(|page| {
-        page.list.rows.into_iter().find(|row| row.id == row_id)
-    }) else {
-        return;
-    };
-    if compact
-        && !preview
-        && let Some(run) = row.run
-    {
-        state.apply(ShellAction::Navigate(Route::run_id(run)));
-    } else {
-        state.apply(ShellAction::SelectInboxItem(row.item));
     }
 }

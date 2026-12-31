@@ -15,7 +15,6 @@ use heiko_ui_client_luau::root::{Frame, Root};
 use super::{
     Input,
     PHONE_DRAWER,
-    inbox,
     mounts::{NavigationList, SliceMounts, navigation_lists},
     native_slots,
     overlays,
@@ -59,7 +58,6 @@ pub(crate) struct Live {
 pub(super) enum ScopedMountKey {
     Settings,
     SetupProvider,
-    InboxPreview,
     PluginDetailsSettings,
     InspectorPanel(String),
 }
@@ -240,17 +238,6 @@ impl Live {
             input
                 .and_then(|i| i.setup_provider_slot.as_ref())
                 .and_then(native_slots::setup::SetupProviderSlot::mount_spec),
-            state,
-            inst,
-        );
-        let has_inbox = self.has_native_slot(native_slots::inbox::BODY);
-        plugin_helpers::reconcile_scoped_mount(
-            &mut self.scoped_mounts,
-            ScopedMountKey::InboxPreview,
-            has_inbox,
-            input
-                .and_then(|i| i.inbox_preview_slot.as_ref())
-                .and_then(inbox::InboxPreview::mount_spec),
             state,
             inst,
         );

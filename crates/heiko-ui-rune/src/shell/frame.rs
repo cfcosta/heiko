@@ -300,7 +300,7 @@ mod tests {
                 (width, 900.0),
             );
             for route in [
-                Route::inbox(),
+                Route::board(),
                 Route::Run(run.clone()),
                 Route::Setup(SetupStep::Welcome),
             ] {
@@ -629,7 +629,7 @@ return ui.root {{
             )),
             0,
         );
-        workspace.navigate(Route::inbox());
+        workspace.navigate(Route::board());
         let mut roots = Roots::default();
         let above = root("above");
         let below = root("below");
@@ -694,7 +694,7 @@ return ui.root {{
             runner
                 .state()
                 .with_workspace(|workspace| workspace.route().clone()),
-            Route::inbox()
+            Route::board()
         );
 
         runner
@@ -704,7 +704,7 @@ return ui.root {{
         runner.settle();
         assert_eq!(runner.root(), Choice::Installed(below.clone()));
         let _ = navigation(&runner.elements());
-        runner.state_mut().navigate_workspace(Route::inbox());
+        runner.state_mut().navigate_workspace(Route::board());
         runner.invalidate();
         runner.settle();
         assert_eq!(runner.root(), Choice::Installed(below));

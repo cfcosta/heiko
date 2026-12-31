@@ -554,7 +554,7 @@ fn team_chat_enter_submits_and_shift_enter_inserts_newline() {
     );
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
     state.select_owner(owner);
-    state.navigate_workspace(Route::inbox());
+    state.navigate_workspace(Route::Home);
     state.take_workspace_events();
 
     let mut runner = RuneScreenRunner::with_root(
@@ -667,7 +667,7 @@ fn agent_free_text_notice_enter_submits_answer() {
     );
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
     state.select_owner(owner);
-    state.navigate_workspace(Route::inbox());
+    state.navigate_workspace(Route::Home);
     state.take_workspace_events();
 
     let mut runner = RuneScreenRunner::with_root(

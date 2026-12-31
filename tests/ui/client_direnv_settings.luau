@@ -36,7 +36,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				["repo-beta-1"] = false,
 			}
 
-			app:open("client-inbox")
+			app:open("client-home")
 			app:open("page:heiko-direnv/settings")
 			app:host_update(make_catalog(repos, decisions))
 			app:take_events()
@@ -63,7 +63,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			-- Persist decision, leave and reopen pane -> saved state persists, sibling unchanged.
 			decisions["repo-service-1"] = true
 			app:host_update(make_catalog(repos, decisions))
-			app:open("client-inbox")
+			app:open("client-home")
 			app:open("page:heiko-direnv/settings")
 			app:take_events()
 			require_client_root(app)
@@ -101,7 +101,7 @@ t.screen("client_direnv_settings renders empty and missing-loader states without
 	app:desktop()
 	local min_x = 244
 
-	app:open("client-inbox")
+	app:open("client-home")
 	app:open("page:heiko-direnv/settings")
 	app:host_update(make_catalog({
 		{ id = "repo-a", name = "alpha" },

@@ -26,28 +26,6 @@ fn seed(shell: &mut RuneShellState, owner: usize) {
     }
 }
 
-#[test]
-fn restoring_a_read_preview_after_its_sibling_does_not_send_the_draft() {
-    let mut shell = RuneShellState::new_workspace(1440.0);
-    seed(&mut shell, 0);
-    navigate(&mut shell, 0, Surface::Run(1));
-    shell.update_workspace(|ws| {
-        ws.synced.runs.clear();
-        ((), Vec::new())
-    });
-    navigate(&mut shell, 0, Surface::Preview(1));
-    seed(&mut shell, 0);
-    shell.take_workspace_events();
-    shell.set_composer_text("/plan keep this");
-    shell.apply(ShellAction::SubmitPrompt);
-    assert_eq!(shell.composer_text(), "/plan keep this");
-    assert!(!shell.take_workspace_events().iter().any(|event| matches!(
-        event,
-        WorkspaceEvent::Command(HostCommand::Say { .. })
-            | WorkspaceEvent::Command(HostCommand::NewRun { .. })
-    )));
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Target {
     Run(String),
@@ -64,19 +42,12 @@ struct Submission {
 #[derive(Debug, Clone, Copy, hegel::PrettyPrintable)]
 enum Surface {
     Run(usize),
-    Preview(usize),
     NewRun,
 }
 
 fn navigate(shell: &mut RuneShellState, owner: usize, surface: Surface) {
     let route = match surface {
         Surface::Run(slot) => Route::Run(RunId(RUNS[owner][slot].into())),
-        Surface::Preview(slot) => Route::Inbox {
-            done: false,
-            item: Some(heiko_ui_state::route::InboxSelection::run(
-                RUNS[owner][slot],
-            )),
-        },
         Surface::NewRun => Route::NewRun,
     };
     shell.navigate_workspace(route);
@@ -145,50 +116,11 @@ enum Step {
     SwitchOwner,
     Open(Surface),
     ChangeModel,
-    DropPreviews,
+    DropRuns,
     Restore,
     Submit,
     Drain,
     Retry,
-}
-
-#[test]
-fn a_read_preview_does_not_redirect_a_submission_to_the_next_unread_session() {
-    let mut shell = RuneShellState::new_workspace(1440.0);
-    let catalog = Catalog {
-        owners: Some(OwnerCatalog::new([(OwnerId::Personal, "first")])),
-        ..Catalog::default()
-    };
-    shell.apply_host_update(&HostUpdate::catalog(catalog), 0);
-    seed(&mut shell, 0);
-    navigate(&mut shell, 0, Surface::Run(0));
-    navigate(&mut shell, 0, Surface::Preview(0));
-    shell.set_composer_text("/plan only for a");
-    shell.apply(ShellAction::SubmitPrompt);
-    assert_eq!(shell.composer_text(), "/plan only for a");
-    assert!(!shell.take_workspace_events().iter().any(|event| matches!(
-        event,
-        WorkspaceEvent::Command(HostCommand::Say { .. })
-            | WorkspaceEvent::Command(HostCommand::NewRun { .. })
-    )));
-    navigate(&mut shell, 0, Surface::Preview(1));
-    assert_eq!(
-        shell.with_workspace(|ws| ws
-            .composer_target()
-            .and_then(|t| t.run())
-            .map(|r| r.id.clone())),
-        Some(RunId("b".into()))
-    );
-}
-
-#[test]
-fn preview_after_new_run_uses_the_personal_inbox() {
-    check_submissions([
-        Step::SwitchOwner,
-        Step::Open(Surface::NewRun),
-        Step::Open(Surface::Preview(0)),
-        Step::Submit,
-    ]);
 }
 
 #[hegel::test(test_cases = 250)]
@@ -199,11 +131,9 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
             SwitchOwner,
             Open(Surface::Run(0)),
             Open(Surface::Run(1)),
-            Open(Surface::Preview(0)),
-            Open(Surface::Preview(1)),
             Open(Surface::NewRun),
             ChangeModel,
-            DropPreviews,
+            DropRuns,
             Restore,
             Submit,
             Drain,
@@ -230,9 +160,8 @@ fn check_submissions(steps: impl IntoIterator<Item = Step>) {
     seed(&mut shell, 1);
     let mut owner = PERSONAL;
     shell.select_owner(OWNERS[owner].parse().unwrap());
-    let mut surface = Surface::Preview(0);
+    let mut surface = Surface::Run(0);
     let mut present = [true; 2];
-    let mut unread = [[true; 2]; 2];
     let mut model = "one";
     let mut submissions = Vec::new();
     let mut clears = Vec::new();
@@ -253,7 +182,7 @@ fn check_submissions(steps: impl IntoIterator<Item = Step>) {
                 model = if model == "one" { "two" } else { "one" };
                 shell.apply(ShellAction::ActivateModel(model.into()));
             }
-            DropPreviews => {
+            DropRuns => {
                 present[owner] = false;
                 shell.update_workspace(|ws| {
                     ws.synced
@@ -261,7 +190,7 @@ fn check_submissions(steps: impl IntoIterator<Item = Step>) {
                         .retain(|run| run.owner.to_string() != OWNERS[owner]);
                     ((), Vec::new())
                 });
-                surface = Surface::Preview(0);
+                surface = Surface::Run(0);
                 navigate(&mut shell, owner, surface);
             }
             Restore => {
@@ -274,11 +203,6 @@ fn check_submissions(steps: impl IntoIterator<Item = Step>) {
             Submit => {
                 let target = match surface {
                     Surface::Run(slot) if present[owner] => {
-                        Some(Target::Run(RUNS[owner][slot].into()))
-                    }
-                    Surface::Preview(slot)
-                        if present[owner] && unread[owner][slot] =>
-                    {
                         Some(Target::Run(RUNS[owner][slot].into()))
                     }
                     Surface::NewRun => Some(Target::New),
@@ -330,8 +254,7 @@ fn check_submissions(steps: impl IntoIterator<Item = Step>) {
         }
         match surface {
             Surface::NewRun => owner = PERSONAL,
-            Surface::Run(slot) if present[owner] => unread[owner][slot] = false,
-            Surface::Run(_) | Surface::Preview(_) => {}
+            Surface::Run(_) => {}
         }
         assert_eq!(
             shell.with_workspace(|ws| ws.owner),

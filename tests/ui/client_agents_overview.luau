@@ -89,7 +89,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		function(app)
 			app[mode](app)
 			local min_x = mode == "desktop" and 244 or nil
-			app:open("client-inbox")
+			app:open("client-home")
 			app:open("agents")
 			publish(app, seed_owners(), {
 				agent_entry(
@@ -178,8 +178,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				writes[1].action,
 				{ act = "for", agent = fixtures.actor("triage-bot-alpha"), operation = { configure = { field = "effort", value = "high" } } }
 			)
-			app:click("Inbox")
-			app:assert_route("Inbox { done: false, item: None }")
+			app:click("Issues")
+			app:assert_route("Issues { view: Board, column: None, filters: {} }")
 			t.equal(app:active_owner(), fixtures.scope("triage-bot-alpha"))
 		end
 	)
@@ -187,7 +187,7 @@ end
 
 t.screen("client_agents_overview renders empty state and omits removed agent without leaking keys", function(app)
 	app:desktop()
-	app:open("client-inbox")
+	app:open("client-home")
 	app:open("agents")
 	publish(app, { { id = "personal", name = "Home" } }, empty)
 	app:take_events()

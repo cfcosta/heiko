@@ -61,7 +61,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		"client_mcp_contributions_" .. mode .. "_tools_status_inbox_and_servers_deep_link",
 		function(app)
 			app[mode](app)
-			app:open("client-inbox")
+			app:open("client-home")
 			require_client_root(app)
 			app:take_events()
 
@@ -155,7 +155,7 @@ t.screen(
 	"client_mcp_contributions_withdrawn_server_late_response_no_transfer_and_no_secret_leak",
 	function(app)
 		app:desktop()
-		app:open("client-inbox")
+		app:open("client-home")
 		require_client_root(app)
 		app:take_events()
 

@@ -137,16 +137,16 @@ fn a_reply_after_switching_owners_does_not_steal_focus() {
             ),
         )
     });
-    a.state_mut().navigate_workspace(Route::inbox());
+    a.state_mut().navigate_workspace(Route::Home);
     a.invalidate();
     a.settle();
     assert!(
         !has_live_text(&a, "prompt A"),
-        "a pending personal request cannot appear in an agent inbox"
+        "a pending personal request cannot appear in an agent home"
     );
     a.state_mut()
         .apply_host_update(&started("run-a", Some(&ra)), 10);
-    assert_eq!(route(&a), Route::inbox());
+    assert_eq!(route(&a), Route::Home);
 }
 
 fn failed(request: &RequestId) -> HostUpdate {

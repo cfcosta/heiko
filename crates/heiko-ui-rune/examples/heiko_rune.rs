@@ -164,8 +164,8 @@ fn default_window_size() -> (f32, f32) {
 fn main() {
     let spec = with_heiko_fonts(AppSpec::<RuneShellState> {
         scenes: &[
-            ("inbox", |s| {
-                s.apply(ShellAction::Navigate(Route::inbox()));
+            ("issues", |s| {
+                s.apply(ShellAction::Navigate(Route::board()));
             }),
             ("new_run", |s| {
                 s.apply(ShellAction::Navigate(Route::NewRun));
@@ -175,7 +175,7 @@ fn main() {
             }),
             ("phone", |s| {
                 s.apply(ShellAction::Resize(390.0));
-                s.apply(ShellAction::Navigate(Route::inbox()));
+                s.apply(ShellAction::Navigate(Route::board()));
             }),
             ("search", |s| {
                 s.apply(ShellAction::OpenSearch);

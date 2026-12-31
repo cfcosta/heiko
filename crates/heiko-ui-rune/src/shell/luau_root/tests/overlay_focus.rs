@@ -165,13 +165,13 @@ fn client_overlay_focus_tracks_its_anchor_and_dismisses_one_layer() {
             None,
         );
         replay(&mut runner, &live, under);
-        assert_eq!(route(runner.state()), Route::inbox());
+        assert_eq!(route(runner.state()), Route::board());
 
         desktop_escape(&mut runner);
         assert!(find(&runner, "client-overlay-review").is_none());
         assert!(button(&runner, "Review draft").focused);
         replay(&mut runner, &live, old);
-        assert_eq!(route(runner.state()), Route::inbox());
+        assert_eq!(route(runner.state()), Route::board());
         click(&mut runner, "Review draft");
         click(&mut runner, "Close review");
         assert!(find(&runner, "client-overlay-review").is_none());
@@ -181,7 +181,7 @@ fn client_overlay_focus_tracks_its_anchor_and_dismisses_one_layer() {
         runner.click_xy(under[0] + under[2] / 2.0, under[1] + under[3] / 2.0);
         assert!(find(&runner, "client-overlay-review").is_none());
         dialog(&runner, "options", "Options");
-        assert_eq!(route(runner.state()), Route::inbox());
+        assert_eq!(route(runner.state()), Route::board());
 
         // Rune's Android host dispatches Back as an unmodified logical Escape.
         keypress(&mut runner, Key::Escape);
@@ -204,7 +204,7 @@ fn client_overlay_focus_expires_handles_on_opener_loss_and_native_permission() {
         keypress(&mut runner, Key::Tab);
         assert!(button(&runner, "Underlying route").focused);
         replay(&mut runner, &live, child);
-        assert_eq!(route(runner.state()), Route::inbox());
+        assert_eq!(route(runner.state()), Route::board());
         assert!(runner.state_mut().take_workspace_events().is_empty());
     }
 }

@@ -47,7 +47,7 @@ local function row_piece(entry: Row, key_prefix: string?, compact: boolean?): he
 				style.kbd = string.lower(keys)
 			end
 			trailing_detail = nil
-		elseif trailing_detail and (entry.id == "nav-inbox" or string.sub(entry.id, 1, 10) == "nav-owner-") then
+		elseif trailing_detail and string.sub(entry.id, 1, 10) == "nav-owner-" then
 			style.badge = trailing_detail
 			trailing_detail = nil
 		end

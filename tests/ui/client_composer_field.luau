@@ -32,27 +32,22 @@ t.screen("client_composer_field mounts real editor across preview, run, and new 
 	app:desktop()
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-home")
 	t.equal(app:root().owner.package, "heiko-default-root")
 
 	seed_waiting(app, "run-a", "Alpha question", "What next?")
 	seed_waiting(app, "run-b", "Beta question", "Other?")
+	click_button(app, "Conversations")
 	click_button(app, "Alpha question", 244)
-	app:assert_route('Inbox { done: false, item: Some(Run { id: "run-a" }) }')
+	app:assert_route('Run(RunId("run-a"))')
 
-	-- 1. Preview mode: single composer-input, Unicode text, Send integrated in composer.
-	t.equal(count_composer_inputs(app), 1, "preview mounts exactly one composer-input")
+	-- 1. Existing run mode: single composer-input, Unicode text, Send integrated in composer.
+	t.equal(count_composer_inputs(app), 1, "existing run mounts exactly one composer-input")
 	app:assert_visible("composer-submit")
 	app:click("composer-input")
 	app:type("héllo 並行")
 	t.equal(composer_text(app), "héllo 並行")
-	t.equal(#say_or_new_run(app:take_events()), 0, "typing in preview must not auto-submit")
-
-	-- 2. Existing run mode: opening the run shares the exact draft and keeps separate mounts.
-	click_button(app, "Open the run")
-	app:assert_route('Run(RunId("run-a"))')
-	t.equal(count_composer_inputs(app), 1, "existing run mounts exactly one composer-input")
-	t.equal(composer_text(app), "héllo 並行", "shared draft carries from preview to run")
+	t.equal(#say_or_new_run(app:take_events()), 0, "typing in run must not auto-submit")
 	app:assert_visible("composer-model-picker")
 	app:assert_visible("composer-slash-btn")
 	app:assert_visible("composer-submit")
@@ -69,7 +64,7 @@ t.screen("client_composer_field mounts real editor across preview, run, and new 
 
 	-- 3. New run mode: isolated draft namespace and clean layout.
 	app:desktop()
-	app:open("client-inbox")
+	app:open("client-home")
 	click_button(app, "New run")
 	app:assert_route("NewRun")
 	t.equal(count_composer_inputs(app), 1, "new run mounts exactly one composer-input")

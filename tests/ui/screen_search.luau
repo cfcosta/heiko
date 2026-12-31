@@ -42,7 +42,7 @@ end
 
 t.screen("search palette opens, closes on Escape, and navigates on click", function(app)
 	app:desktop()
-	app:open("inbox")
+	app:open("issues")
 
 	open_search(app)
 	app:assert_layout_clean()
@@ -59,12 +59,12 @@ end)
 
 t.screen("search palette autofocuses input, filters, submits on Enter, and shows empty state", function(app)
 	app:desktop()
-	app:open("inbox")
+	app:open("issues")
 
 	-- Open search and verify results are actually visible with positive height.
 	open_search(app)
 	app:assert_visible("search-input")
-	assert_palette_hittable(app, "Inbox")
+	assert_palette_hittable(app, "Issues")
 	assert_palette_hittable(app, "Issues")
 	app:assert_layout_clean()
 
@@ -110,7 +110,7 @@ end)
 
 t.screen("search palette works on phone layout", function(app)
 	app:phone()
-	app:open("inbox")
+	app:open("issues")
 
 	open_search(app)
 	assert_palette_hittable(app, "Conversations")
@@ -123,7 +123,7 @@ end)
 
 t.screen("search palette includes plugin SEARCH entries and navigates cleanly", function(app)
 	app:desktop()
-	app:open("inbox")
+	app:open("issues")
 	open_search(app)
 	app:assert_layout_clean()
 
@@ -134,7 +134,7 @@ end)
 t.screen_property("editing search resets the active result and scroll position", function(draw, app)
 	local g = t.gen
 	app[draw(g.sampled_from({ "desktop", "phone" }))](app)
-	app:open("inbox")
+	app:open("issues")
 	open_search(app)
 	for _ = 1, draw(g.integers({ min = 15, max = 25 })) do
 		app:key("down")
@@ -148,7 +148,7 @@ t.screen_property("editing search resets the active result and scroll position",
 	app:key("enter")
 	app:assert_route(origin)
 	for _ = 1, 3 do app:key("backspace") end
-	assert_palette_hittable(app, "Inbox")
+	assert_palette_hittable(app, "Issues")
 
 	local query = draw(g.sampled_from({ "accounts", "a" }))
 	app:type(query)
@@ -219,7 +219,7 @@ end
 
 t.screen("repository search reveals an offscreen row and drops its actions when removed", function(app)
 	app:phone()
-	app:open("inbox")
+	app:open("issues")
 	local repos = {}
 	for n = 1, 28 do repos[n] = { name = "repo-" .. n } end
 	app:seed_catalog({ owners = fixtures.owners({ { id = "personal" } }), repos = repos })
@@ -242,7 +242,7 @@ end)
 -- Reach a known run using the keyboard, then follow the same control by ID.
 local function resize_selected(app, phone, repeats, width, height, expand)
 	if phone then app:phone() else app:desktop() end
-	app:open("inbox")
+	app:open("issues")
 	open_search(app)
 	local inside, steps, target = false, 0, nil
 	for _, el in app:elements() do
@@ -290,7 +290,7 @@ end, { cases = 16 })
 
 t.screen("search reflows an empty result list and restores keyboard selection", function(app)
 	app:desktop()
-	app:open("inbox")
+	app:open("issues")
 	open_search(app)
 	for _ = 1, 22 do app:key("down") end
 	app:type("zz-no-matches")
@@ -300,7 +300,7 @@ t.screen("search reflows an empty result list and restores keyboard selection", 
 	app:key("enter")
 	app:assert_route(origin)
 	for _ = 1, #"zz-no-matches" do app:key("backspace") end
-	assert_palette_hittable(app, "Inbox")
+	assert_palette_hittable(app, "Issues")
 	app:key("enter")
-	app:assert_route(origin)
+	app:assert_route("NewRun")
 end)

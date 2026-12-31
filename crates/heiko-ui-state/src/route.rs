@@ -2,7 +2,7 @@
 //! bar and on the phone's tab bar.
 
 use heiko_agent::tool::RunId;
-pub use heiko_ui_client::route::{InboxSelection, IssuesView, Tab};
+pub use heiko_ui_client::route::{IssuesView, Tab};
 use heiko_ui_client::{
     ContractError,
     ContributionId,
@@ -18,15 +18,8 @@ pub const OWNER_PARAM: &str = "owner";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
-    /// The active owner's waiting or resolved items.
-    Inbox {
-        /// The Done tab, not Waiting.
-        done: bool,
-        /// The row that is selected, by its item's id. None is the
-        /// first on a desktop, and the list alone on a phone, where an
-        /// item opens to its answer.
-        item: Option<InboxSelection>,
-    },
+    /// An agent workspace's home screen when it has no apps yet.
+    Home,
     Run(RunId),
     /// A new run's composer.
     NewRun,
@@ -77,11 +70,16 @@ pub enum Route {
 }
 
 impl Route {
-    /// The open workspace's inbox, on what waits.
-    pub fn inbox() -> Self {
-        Self::Inbox {
-            done: false,
-            item: None,
+    /// An agent workspace's home screen.
+    pub fn home() -> Self {
+        Self::Home
+    }
+
+    /// Default landing route for a workspace owner.
+    pub fn default_for(owner: heiko_ui_plugin::OwnerId) -> Self {
+        match owner {
+            heiko_ui_plugin::OwnerId::Personal => Self::board(),
+            heiko_ui_plugin::OwnerId::Agent(_) => Self::Home,
         }
     }
 
@@ -148,7 +146,7 @@ impl Route {
                 .then(|| Self::plugin_page(plugin, page.trim()));
         }
         match trimmed {
-            "inbox" => Some(Self::inbox()),
+            "home" => Some(Self::Home),
             "issues" => Some(Self::board()),
             "conversations" => Some(Self::Conversations),
             "more" => Some(Self::More),
@@ -166,7 +164,7 @@ impl Route {
     /// Canonical slug string for CLI flags, serialization, and testing.
     pub fn slug(&self) -> String {
         match self {
-            Self::Inbox { .. } => "inbox".to_owned(),
+            Self::Home => "home".to_owned(),
             Self::Issues { .. } => "issues".to_owned(),
             Self::Issue { issue } => format!("issue:{issue}"),
             Self::Conversations => "conversations".to_owned(),
@@ -196,7 +194,7 @@ impl Route {
 impl From<Tab> for Route {
     fn from(tab: Tab) -> Self {
         match tab {
-            Tab::Inbox => Self::inbox(),
+            Tab::Active => Self::Active,
             Tab::Issues => Self::board(),
             Tab::Chats => Self::Conversations,
             Tab::More => Self::More,
@@ -228,8 +226,10 @@ impl Route {
     /// The tab a screen belongs under.
     pub fn tab(&self) -> Tab {
         match self {
-            Self::Inbox { .. } => Tab::Inbox,
-            Self::Issues { .. } | Self::Issue { .. } => Tab::Issues,
+            Self::Active => Tab::Active,
+            Self::Home | Self::Issues { .. } | Self::Issue { .. } => {
+                Tab::Issues
+            }
             Self::Run(_)
             | Self::NewRun
             | Self::PullRequest(_)
@@ -238,7 +238,6 @@ impl Route {
             | Self::Models
             | Self::Accounts
             | Self::More
-            | Self::Active
             | Self::Plugin { .. }
             | Self::Repositories
             | Self::Setup(_)
@@ -249,7 +248,7 @@ impl Route {
     /// The screen's name in the title bar.
     pub fn title(&self) -> &'static str {
         match self {
-            Self::Inbox { .. } => "Inbox",
+            Self::Home => "Home",
             Self::Run(_) => "Run",
             Self::NewRun => "New run",
             Self::Conversations => "Conversations",
@@ -281,13 +280,13 @@ impl Route {
         }
     }
 
-    /// Top-level screens get the phone's bar of places: the inbox's
-    /// list, the board, conversations and More. An item of the inbox opened
-    /// on a phone is under its list.
+    /// Top-level screens get the phone's bar of places: the board, active
+    /// work, conversations and More.
     pub fn is_top_level(&self) -> bool {
         matches!(
             self,
-            Self::Inbox { item: None, .. }
+            Self::Home
+                | Self::Active
                 | Self::Conversations
                 | Self::More
                 | Self::Issues { .. }
@@ -298,10 +297,7 @@ impl Route {
 impl From<&Route> for client::Route {
     fn from(route: &Route) -> Self {
         match route {
-            Route::Inbox { done, item } => Self::Inbox {
-                done: *done,
-                item: item.clone(),
-            },
+            Route::Home => Self::Home,
             Route::Run(run) => Self::Run {
                 run: run.0.to_string(),
             },
@@ -387,19 +383,7 @@ impl Route {
             Ok::<_, ContractError>(RunId(value.into()))
         };
         Ok(match route {
-            client::Route::Inbox { done, item } => {
-                match &item {
-                    Some(InboxSelection::Run { id: run }) => {
-                        id(run, "item.id")?
-                    }
-                    Some(InboxSelection::Notice { provider, id: item }) => {
-                        id(provider, "item.provider")?;
-                        id(item, "item.id")?;
-                    }
-                    None => {}
-                }
-                Self::Inbox { done, item }
-            }
+            client::Route::Home => Self::Home,
             client::Route::Run { run } => Self::Run(run_id(run, "run")?),
             client::Route::NewRun => Self::NewRun,
             client::Route::Conversations => Self::Conversations,
@@ -497,17 +481,9 @@ mod tests {
         let suffix = tc.draw(gs::integers::<u64>());
         let identifier = format!("réunion-中-{suffix}");
         let run = RunId(identifier.clone().into());
-        let item = match tc.draw(gs::integers::<u8>().max_value(2)) {
-            0 => None,
-            1 => Some(InboxSelection::run(&identifier)),
-            _ => Some(InboxSelection::notice("owner/inbox", &identifier)),
-        };
         let column = tc.draw(gs::booleans()).then(|| "未完了".to_owned());
         let mut routes = vec![
-            Route::Inbox {
-                done: tc.draw(gs::booleans()),
-                item,
-            },
+            Route::Home,
             Route::Run(run.clone()),
             Route::NewRun,
             Route::Conversations,
@@ -578,18 +554,6 @@ mod tests {
             );
         }
         for (wire, path) in [
-            (
-                r#"{"route":"inbox","done":true,"item":{"kind":"run","id":"  "}}"#,
-                "item.id",
-            ),
-            (
-                r#"{"route":"inbox","done":true,"item":{"kind":"notice","provider":"","id":"a"}}"#,
-                "item.provider",
-            ),
-            (
-                r#"{"route":"inbox","done":false,"item":{"kind":"notice","provider":"p","id":""}}"#,
-                "item.id",
-            ),
             (
                 r#"{"route":"setup","step":{"kind":"plugin","package":"forge","step":"unknown"}}"#,
                 "step.step",

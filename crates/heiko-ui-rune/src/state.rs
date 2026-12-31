@@ -20,13 +20,11 @@ use heiko_agent::event::{RequestId, RunEvent};
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_client::bridge::state::run::RunControls;
 use heiko_ui_plugin::{OwnerId, RepoId};
-pub(crate) use heiko_ui_shell::WaitingInboxRun;
 pub use heiko_ui_shell::{
     ComposerImage,
     DesktopAction,
     FetchedTreeCache,
     PendingSteer,
-    ResolvedInboxItem,
     RunAlert,
     RunId,
     ShellAction,
@@ -37,8 +35,7 @@ pub use heiko_ui_shell::{
 use heiko_ui_state::{
     models::{InferenceOverride, InferenceTarget, ModelChoice, Speed},
     pull_request::{ChangeReview, DraftId},
-    route::{InboxSelection, Route},
-    run_display::RunDisplay,
+    route::Route,
     update::HostUpdate,
     view::RunView,
     workspace::{HostCommand, WorkspaceEvent, headless::HeadlessWorkspace},
@@ -52,7 +49,6 @@ use crate::{
         oauth_adapter,
         secret_slot,
         ui_dispatch::issues,
-        ui_state::review::can_start_review,
     },
 };
 
@@ -187,25 +183,6 @@ pub(crate) enum ShipRequest {
     Updating { id: DraftId, revision: String },
     Merging,
     Failed(String),
-}
-
-/// One scoped offer, shared by the row and the preview. Only the
-/// tracker projection can contribute a link to a review.
-#[derive(Clone, PartialEq)]
-pub(crate) struct InboxNotice {
-    pub provider: &'static str,
-    pub item: heiko_ui_plugin::points::InboxItem,
-    review: Option<heiko_agent::tool::RunId>,
-}
-
-impl InboxNotice {
-    pub(crate) fn review(&self) -> Option<&heiko_agent::tool::RunId> {
-        self.review.as_ref()
-    }
-
-    pub(crate) fn selection(&self) -> InboxSelection {
-        InboxSelection::notice(self.provider, &self.item.id)
-    }
 }
 
 #[derive(Default)]
@@ -360,7 +337,6 @@ pub struct RuneShellState {
     /// Mutually exclusive full-shell overlay (`Search`, `PhoneDrawer`, or `Inspector`).
     pub overlay: ShellOverlay,
     pub inspector_open: bool,
-    resolved_inbox: HashMap<OwnerId, Vec<ResolvedInboxItem>>,
     pub composer: TextEdit,
     /// Draft-keyed composer media store backing `Point::Composer` attachments.
     pub(crate) draft_media: crate::composer::media::DraftMediaStore,
@@ -470,7 +446,6 @@ impl RuneShellState {
             focus_plugin_composer: false,
             overlay: ShellOverlay::None,
             inspector_open: true,
-            resolved_inbox: HashMap::new(),
             composer: TextEdit::default(),
             draft_media: crate::composer::media::DraftMediaStore::default(),
             oauth_signins: Default::default(),
@@ -595,17 +570,17 @@ impl RuneShellState {
         self.overlay.dismiss();
     }
 
-    /// Opens the "New run" entry point (`Ctrl+N`, search palette, sidebar, or
-    /// inbox button) for the active workspace owner and returns the control key
-    /// to focus once shown.
+    /// Opens the "New run" entry point (`Ctrl+N`, search palette, or sidebar)
+    /// for the active workspace owner and returns the control key to focus once
+    /// shown.
     ///
     /// When the active owner is an agent, stays within that agent workspace by
-    /// navigating to its inbox and focusing `"team-message"` on desktop. When
+    /// navigating to Agent Home and focusing `"team-message"` on desktop. When
     /// the active owner is `OwnerId::Personal`, preserves `Route::NewRun` and
     /// focuses `"composer-input"`.
     pub(crate) fn open_new_work(&mut self) -> Option<&'static str> {
         if self.active_owner().agent().is_some() {
-            self.apply(ShellAction::Navigate(Route::inbox()));
+            self.apply(ShellAction::Navigate(Route::Home));
             (!self.is_compact()).then_some("team-message")
         } else {
             self.apply(ShellAction::Navigate(Route::NewRun));
@@ -1511,16 +1486,6 @@ impl RuneShellState {
             ShellAction::ToggleInspectorEvents => {
                 self.inspector_events_open = !self.inspector_events_open;
             }
-            ShellAction::SelectInboxItem(item_id) => {
-                let done = self.is_inbox_done_tab();
-                self.navigate_workspace(Route::Inbox {
-                    done,
-                    item: Some(item_id),
-                });
-            }
-            ShellAction::SetInboxDone(done) => {
-                self.navigate_workspace(Route::Inbox { done, item: None });
-            }
         }
     }
 
@@ -1603,173 +1568,17 @@ impl RuneShellState {
             && (self.phone_preview() || self.layout().is_phone())
     }
 
-    /// Whether the Inbox is currently on the Done tab.
-    pub fn is_inbox_done_tab(&self) -> bool {
-        self.with_workspace(|ws| {
-            matches!(ws.route(), Route::Inbox { done: true, .. })
-        })
-    }
-
-    /// Waiting run items in the Inbox computed directly from [`HeadlessWorkspace`].
-    pub(crate) fn waiting_inbox_runs(&self) -> Vec<WaitingInboxRun> {
-        self.with_workspace(|ws| {
-            ws.synced
-                .runs
-                .iter()
-                .filter(|run| ws.run_in_inbox(run))
-                .map(|run| {
-                    let display = RunDisplay::of(run);
-                    let unread = ws.unread(run);
-                    WaitingInboxRun {
-                        run_id: run.id.clone(),
-                        title: run.title.clone(),
-                        summary: display.summary(unread),
-                        display,
-                    }
-                })
-                .collect()
-        })
-    }
-
-    /// Owner-scoped plugin items waiting in `points::INBOX`.
-    pub(crate) fn plugin_inbox_items(&self) -> Vec<InboxNotice> {
-        use heiko_ui_plugin::points::{INBOX, ISSUES};
-        let at = self.active_owner();
-        let mut items: Vec<_> =
-            crate::plugins::contributions_by(self, INBOX, &at)
-                .into_iter()
-                .map(|(provider, item)| InboxNotice {
-                    provider,
-                    item,
-                    review: None,
-                })
-                .collect();
-        if let Some((provider, book)) =
-            crate::plugins::contributions_by(self, ISSUES, &at)
-                .into_iter()
-                .next()
-        {
-            self.with_workspace(|ws| {
-                for proposal in book.moves {
-                    // A chat can propose a move too. Only the issue's own
-                    // checkout can offer a shortcut to review.
-                    let review = proposal
-                        .run
-                        .as_ref()
-                        .and_then(|id| ws.owned_run(id))
-                        .filter(|run| {
-                            at.agent().is_some()
-                                && proposal.to == "in_review"
-                                && run.issue.as_ref() == Some(&proposal.issue)
-                                && can_start_review(run)
-                                && book.issues.iter().any(|head| {
-                                    head.id == proposal.issue
-                                        && head.runs.contains(&run.id)
-                                })
-                        })
-                        .map(|run| run.id.clone());
-                    items.push(InboxNotice {
-                        provider,
-                        item: proposal.into(),
-                        review,
-                    });
-                }
-            });
-        }
-
-        // A provider and id must identify one answer. A collision retires
-        // both rows, including any preview still open on the old route.
-        let mut first = HashMap::new();
-        let mut ambiguous = HashSet::new();
-        for (index, notice) in items.iter().enumerate() {
-            let key = (notice.provider, &notice.item.id);
-            if let Some(previous) = first.insert(key, index) {
-                ambiguous.extend([index, previous]);
-            }
-        }
-        self.with_workspace(|ws| {
-            items
-                .into_iter()
-                .enumerate()
-                .filter_map(|(index, mut notice)| {
-                    let item = &mut notice.item;
-                    if ambiguous.contains(&index) {
-                        return None;
-                    }
-                    if let Some(id) = &item.run {
-                        match ws.synced.runs.iter().find(|run| &run.id == id) {
-                            Some(run) if ws.run_in_active_owner(run) => {}
-                            // An issue can outlive its proposing session.
-                            None if item.issue.is_some() => item.run = None,
-                            _ => return None,
-                        }
-                    }
-                    Some(notice)
-                })
-                .collect()
-        })
-    }
-
-    /// Records a resolved Inbox item (e.g. after clicking a plugin approval)
-    /// so it appears under Done once it leaves Waiting.
-    pub(crate) fn record_resolved_inbox(&mut self, item: ResolvedInboxItem) {
-        let owner = self.active_owner();
-        let history = self.resolved_inbox.entry(owner).or_default();
-        history.retain(|existing| existing.id != item.id);
-        history.insert(0, item);
-    }
-
-    pub(crate) fn done_inbox_entries_with(
-        &self,
-        plugin_items: &[InboxNotice],
-    ) -> Vec<ResolvedInboxItem> {
-        let pending: HashSet<_> =
-            plugin_items.iter().map(InboxNotice::selection).collect();
-        self.with_workspace(|ws| {
-            let answers = self
-                .resolved_inbox
-                .get(&ws.owner)
-                .into_iter()
-                .flatten()
-                .filter(|answer| !pending.contains(&answer.id))
-                .cloned()
-                .map(|mut answer| {
-                    answer.run_id =
-                        answer.run_id.filter(|id| ws.owned_run(id).is_some());
-                    answer
-                });
-            let sessions = ws
-                .synced
-                .runs
-                .iter()
-                .filter(|run| ws.run_in_inbox_done(run))
-                .map(|run| {
-                    let display = RunDisplay::of(run);
-                    ResolvedInboxItem {
-                        id: InboxSelection::run(&run.id),
-                        run_id: Some(run.id.clone()),
-                        title: run.title.clone(),
-                        summary: display.summary(0),
-                        resolution: display.word().to_owned(),
-                    }
-                });
-            answers.chain(sessions).collect()
-        })
-    }
-
-    /// Number of items currently requiring attention in the active workspace's
-    /// Inbox (waiting runs, plugin items and agent notices).
+    /// Number of items currently requiring attention in the active workspace
+    /// (unread runs and pending agent notices).
     pub fn attention_count(&self) -> usize {
         let waiting_runs = self.with_workspace(|ws| {
             ws.synced
                 .runs
                 .iter()
-                .filter(|run| ws.run_in_inbox(run))
+                .filter(|run| ws.run_needs_attention(run))
                 .count()
         });
-        waiting_runs
-            + self.plugin_inbox_items().len()
-            + self.inbox_notice_count()
+        waiting_runs + self.notice_count()
     }
 
     /// Sets the composer text directly (used by slash commands, plugin actions,
@@ -2071,9 +1880,7 @@ impl RuneShellState {
     pub(crate) fn put_plugin_composer_text(&mut self, mut text: String) {
         let has_composer = self.with_workspace(|ws| {
             matches!(ws.route(), Route::Issue { .. })
-                || (ws.composer_target().is_some()
-                    && (!self.is_compact()
-                        || !matches!(ws.route(), Route::Inbox { .. })))
+                || ws.composer_target().is_some()
         });
         if !has_composer {
             self.apply(ShellAction::Navigate(Route::NewRun));
@@ -2153,45 +1960,8 @@ mod resolution_tests {
 
     use super::*;
 
-    fn record(state: &mut RuneShellState, text: &str) {
-        state.record_resolved_inbox(ResolvedInboxItem {
-            id: InboxSelection::notice("issues", "is-1"),
-            run_id: None,
-            title: "A local issue".to_owned(),
-            summary: String::new(),
-            resolution: text.to_owned(),
-        });
-    }
-
-    fn answers(state: &RuneShellState) -> Vec<String> {
-        state
-            .done_inbox_entries_with(&[])
-            .into_iter()
-            .filter(|entry| {
-                entry.id == InboxSelection::notice("issues", "is-1")
-            })
-            .map(|item| item.resolution)
-            .collect()
-    }
-
     #[test]
-    fn identical_inbox_item_ids_have_separate_answers_per_owner() {
-        let mut state = RuneShellState::sample();
-        let peer = state
-            .with_workspace(|ws| ws.synced.catalog.owners().nth(1).unwrap().0);
-        state.select_owner(OwnerId::Personal);
-        record(&mut state, "private");
-        state.select_owner(peer);
-        assert!(answers(&state).is_empty());
-        record(&mut state, "agent");
-        record(&mut state, "revised");
-        assert_eq!(answers(&state), ["revised"]);
-        state.select_owner(OwnerId::Personal);
-        assert_eq!(answers(&state), ["private"]);
-    }
-
-    #[test]
-    fn a_phone_never_replays_another_computers_personal_answers() {
+    fn a_phone_never_replays_another_computers_composer_images() {
         let mut state = RuneShellState::sample();
         let scope = |key| {
             Some(ClientScope {
@@ -2207,13 +1977,10 @@ mod resolution_tests {
             &[1, 2],
             None,
         ));
-        record(&mut state, "private");
         state.bind_client(scope(1));
-        assert_eq!(answers(&state), ["private"]);
         assert_eq!(state.active_composer_image_count(), 1);
         state.bind_client(scope(2));
         assert_eq!(state.active_composer_image_count(), 0);
-        assert!(answers(&state).is_empty());
     }
 }
 

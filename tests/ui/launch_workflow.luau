@@ -36,7 +36,7 @@ local function check(m)
 	if m.state == "opened" then
 		app:assert_route('Run(RunId("' .. m.run .. '"))')
 	elseif m.state == "away" or m.state == "finishedAway" then
-		app:assert_route("Inbox { done: false, item: None }")
+		app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	else
 		app:assert_route("NewRun")
 		if m.state == "pending" then
@@ -80,7 +80,7 @@ local function step(m, action)
 	elseif action == "dismiss" then
 		app:click("Dismiss")
 	elseif action == "leave" then
-		app:click("Inbox")
+		app:click("Issues")
 	elseif action == "compose" then
 		app:click("New run")
 	elseif action == "answer" or action == "peer" then

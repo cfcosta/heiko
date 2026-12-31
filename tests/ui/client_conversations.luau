@@ -37,7 +37,7 @@ end
 
 t.screen("client_conversations desktop opens exact repeated-title run and preserves selection through Back", function(app)
 	app:desktop()
-	app:open("client-inbox")
+	app:open("client-home")
 	seed_owners_and_runs(app)
 
 	click_button(app, "Conversations")
@@ -69,7 +69,7 @@ end)
 
 t.screen("client_conversations phone opens conversations from Chats and returns through Back", function(app)
 	app:phone()
-	app:open("client-inbox")
+	app:open("client-home")
 	seed_owners_and_runs(app)
 
 	click_button(app, "Chats")
@@ -96,7 +96,7 @@ end)
 
 t.screen("client_conversations renders empty state when scoped owner has no runs", function(app)
 	app:desktop()
-	app:open("client-inbox")
+	app:open("client-home")
 	app:seed_catalog({
 		owners = fixtures.owners({
 			{ id = "personal", name = "Personal" },
@@ -124,7 +124,7 @@ end)
 
 t.screen("Back keeps the session visible after history grows past a full viewport", function(app)
 	app:desktop()
-	app:open("client-inbox")
+	app:open("client-home")
 	seed_owners_and_runs(app)
 	local function add(n)
 		app:seed_run({

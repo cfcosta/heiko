@@ -73,7 +73,7 @@ local function render(data: View, _nav: heiko.Navigation, children: heiko.RootCh
 			body_items,
 			kit.stack({
 				kit.style(kit.body("Connected to your computer"), { mark = "done" }),
-				kit.caption("Your runs and inbox will stay in sync."),
+				kit.caption("Your workspaces and conversations will stay in sync."),
 			}, "small")
 		)
 		if native then

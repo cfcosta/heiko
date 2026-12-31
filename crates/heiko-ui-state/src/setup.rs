@@ -669,14 +669,14 @@ mod tests {
         // Signing in during onboarding does not hijack into the repo picker.
         assert!(ws.forge_signed_in().is_empty());
         assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[0].page)));
-        // Skipping GitHub advances to Extension, then Inbox.
+        // Skipping GitHub advances to Extension, then default workspace route.
         assert!(ws.skip_plugin_setup_step("github", &pages).is_empty());
         assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[3].page)));
         ws.skip_plugin_setup_step("ext", &pages);
-        assert_eq!(ws.route(), &Route::inbox());
+        assert_eq!(ws.route(), &Route::board());
         assert!(ws.back_stack().next().is_none());
 
-        // Connecting GitHub during onboarding also advances to Extension -> Inbox
+        // Connecting GitHub during onboarding also advances to Extension -> default route
         // without opening Repos.
         ws.start_setup(SetupStep::Welcome);
         ws.start_setup_steps(&pages);
@@ -715,11 +715,11 @@ mod tests {
         assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[2].page)));
         assert!(ws.plugin_setup_step_done("github", &pages).is_empty());
         ws.plugin_setup_step_done("provider", &pages);
-        assert_eq!(ws.route(), &Route::inbox());
+        assert_eq!(ws.route(), &Route::board());
         assert!(ws.back_stack().next().is_none());
         ws.start_setup(SetupStep::Welcome);
         ws.start_setup_steps(&pages[..2]);
-        assert_eq!(ws.route(), &Route::inbox());
+        assert_eq!(ws.route(), &Route::board());
     }
 
     struct SetupModel {

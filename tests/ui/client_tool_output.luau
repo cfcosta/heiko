@@ -49,7 +49,7 @@ end
 local function open_run(app, id, title)
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-conversations")
 	t.equal(app:root().owner.package, "heiko-default-root")
 	app:seed_run({
 		id = id,
@@ -59,7 +59,6 @@ local function open_run(app, id, title)
 		prompt = title,
 	})
 	click_button(app, title, 244)
-	click_button(app, "Open the run", 244)
 	app:assert_route('Run(RunId("' .. id .. '"))')
 	t.equal(app:root().owner.package, "heiko-default-root")
 	app:take_events()

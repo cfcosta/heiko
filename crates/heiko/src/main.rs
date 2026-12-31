@@ -1027,10 +1027,7 @@ fn build_rich_demo_state(
     });
 
     if state.is_compact() {
-        state.navigate_workspace(Route::Inbox {
-            done: false,
-            item: None,
-        });
+        state.navigate_workspace(Route::board());
     } else {
         state.navigate_workspace(Route::Run(heiko_demo::run_id()));
     }
@@ -1154,10 +1151,7 @@ fn build_demo_state(
     };
     host.init(&mut state, now_nanos())?;
     if state.is_compact() {
-        state.navigate_workspace(Route::Inbox {
-            done: false,
-            item: None,
-        });
+        state.navigate_workspace(Route::board());
     }
     if let Some(screen) = args.open.as_deref()
         && !apply_shell_open(&mut state, screen)
@@ -1218,8 +1212,8 @@ fn desktop_app_spec(viewport: (f32, f32)) -> AppSpec<RuneShellState> {
     with_heiko_fonts(AppSpec::<RuneShellState> {
         min_size: Some(MIN_WINDOW_SIZE),
         scenes: &[
-            ("inbox", |s| {
-                s.apply(ShellAction::Navigate(Route::inbox()));
+            ("issues", |s| {
+                s.apply(ShellAction::Navigate(Route::board()));
             }),
             ("new_run", |s| {
                 s.apply(ShellAction::Navigate(Route::NewRun));
@@ -1599,18 +1593,9 @@ mod tests {
             run.items.push(Item::Text("Waiting for an answer.".into()));
             state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
         }
-        // An inbox preview is scoped to the explicitly selected workspace.
         state.select_owner(OwnerId::Personal);
         assert_eq!(state.active_owner(), OwnerId::Personal);
         for (route, prompt, via_key) in [
-            (
-                Route::Inbox {
-                    done: false,
-                    item: Some(heiko_ui_state::route::InboxSelection::run("a")),
-                },
-                "/plan preview",
-                false,
-            ),
             (Route::Run(AgentRunId("a".into())), "/plan  switch", true),
             (Route::Run(AgentRunId("a".into())), "ordinary", false),
         ] {
@@ -1750,7 +1735,7 @@ mod tests {
     fn signed_in_people_can_start_without_a_repository() {
         let args = Args::default();
         for (args, catalog, signed_in, expected) in [
-            (&args, Some(Catalog::default()), true, Route::inbox()),
+            (&args, Some(Catalog::default()), true, Route::board()),
             (
                 &args,
                 Some(Catalog::default()),

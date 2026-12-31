@@ -79,9 +79,6 @@ t.screen("pull request screens show branch context on desktop and phone", functi
 	app:assert_text("Review & ship")
 	app:assert_layout_clean()
 
-	app:open("inbox-pr")
-	app:assert_layout_clean()
-
 	-- Verify PR screens at phone width too.
 	app:phone()
 	app:open("pr")

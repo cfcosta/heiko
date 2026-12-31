@@ -27,7 +27,7 @@ end
 local function seed_vcs_run(app, mode, run_id)
 	fixtures.seed_alpha(app)
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-conversations")
 	require_client_root(app)
 	app:seed_run({
 		id = run_id,
@@ -41,7 +41,6 @@ local function seed_vcs_run(app, mode, run_id)
 		click_button(app, "VCS cards run")
 	else
 		click_button(app, "VCS cards run", 244)
-		click_button(app, "Open the run", 244)
 	end
 	app:assert_route('Run(RunId("' .. run_id .. '"))')
 	app:take_events()

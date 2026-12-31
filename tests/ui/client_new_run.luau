@@ -116,11 +116,11 @@ t.screen(
 		app:assert_text("Scoped owner launch")
 		app:assert_text("network down")
 
-		-- Switching away to Inbox and answering the launch does not steal focus.
-		click_button(app, "Inbox")
-		app:assert_route("Inbox { done: false, item: None }")
+		-- Switching away to Issues and answering the launch does not steal focus.
+		click_button(app, "Issues")
+		app:assert_route("Issues { view: Board, column: None, filters: {} }")
 		seed_launch_reply(app, ask, "run-settled-away")
-		app:assert_route("Inbox { done: false, item: None }")
+		app:assert_route("Issues { view: Board, column: None, filters: {} }")
 		t.equal(#ui.events(app, "NewRun"), 0, "late answer while away emits no NewRun")
 
 		-- Return to New run: settled launch row is gone and layout is clean.

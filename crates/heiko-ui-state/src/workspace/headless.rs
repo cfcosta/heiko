@@ -35,7 +35,7 @@ use crate::{
     launch::{Launch, LaunchAsk, Launches, Source},
     pairing::{PairRequest, PairStep, Pairing, PairingUpdate},
     phones::PhoneUp,
-    route::{InboxSelection, Route, Tab},
+    route::{Route, Tab},
     setup::{Setup, SetupPage, SetupStep, SetupUpdate},
     update::HostUpdate,
     view::RunView,
@@ -289,7 +289,6 @@ pub struct HeadlessWorkspace {
     merkle_session: Option<ClassBReconcileSession>,
     /// Highest host Class B generation confirmed/published on this replica.
     confirmed_generation: u64,
-    inbox_history_loaded: bool,
     /// The new runs this interface asked for that the host has not
     /// started (issue #102).
     pub launches: Launches,
@@ -306,10 +305,10 @@ struct NewWork {
 }
 
 impl HeadlessWorkspace {
-    /// A workspace on the inbox, with nothing from the host yet, whose
-    /// Class A edits carry `replica`.
+    /// A workspace on the default personal board, with nothing from the host
+    /// yet, whose Class A edits carry `replica`.
     pub fn new(replica: ReplicaId) -> Self {
-        Self::at(replica, Route::inbox())
+        Self::at(replica, Route::board())
     }
 
     fn at(replica: ReplicaId, route: Route) -> Self {
@@ -328,7 +327,6 @@ impl HeadlessWorkspace {
             composer_draft_key_loaded: None,
             merkle_session: None,
             confirmed_generation: 0,
-            inbox_history_loaded: false,
             launches: Launches::default(),
             composer_launch_to_open: None,
             new_work: None,
@@ -395,7 +393,7 @@ impl HeadlessWorkspace {
         let route = if matches!(self.route, Route::NewRun) {
             Route::NewRun
         } else {
-            Route::inbox()
+            Route::board()
         };
         *self = Self::at(ReplicaId::random(), route);
     }
@@ -621,8 +619,8 @@ impl HeadlessWorkspace {
         run.owner == self.owner
     }
 
-    /// Whether `run` currently appears in the active workspace's Waiting inbox.
-    pub fn run_in_inbox(&self, run: &RunView) -> bool {
+    /// Whether `run` has unread replies waiting for attention in the active workspace.
+    pub fn run_needs_attention(&self, run: &RunView) -> bool {
         if self.synced.is_closed(&run.id) {
             return false;
         }
@@ -632,44 +630,10 @@ impl HeadlessWorkspace {
         self.unread(run) > 0
     }
 
-    /// Whether `run` appears in the active workspace's Done inbox tab (resolved
-    /// and no longer waiting on you).
-    pub fn run_in_inbox_done(&self, run: &RunView) -> bool {
-        if !self.run_in_active_owner(run) || self.run_in_inbox(run) {
-            return false;
-        }
-        !run.status.is_live() || run.ending.is_some()
-    }
-
-    /// Empty tabs are authoritative after history or a coherent replica arrived.
-    pub fn inbox_history_available(&self) -> bool {
-        self.inbox_history_loaded || self.confirmed_generation > 0
-    }
-
-    /// Resolves the run currently previewed by [`Route::Inbox`], if any.
-    ///
-    /// An implicit desktop preview follows the first waiting run. A
-    /// notice may link to a session, but cannot acquire its draft.
-    pub fn inbox_preview_run(&self) -> Option<&RunView> {
-        let Route::Inbox { done: false, item } = &self.route else {
-            return None;
-        };
-        match item {
-            Some(InboxSelection::Notice { .. }) => None,
-            Some(InboxSelection::Run { id }) => {
-                self.synced.runs.iter().find(|run| {
-                    run.id.0.as_ref() == id && self.run_in_inbox(run)
-                })
-            }
-            None => self.synced.runs.iter().find(|run| self.run_in_inbox(run)),
-        }
-    }
-
     /// A run route grants access only while that run belongs to this workspace.
     fn composer_run(&self) -> Option<&RunView> {
         match self.route() {
             Route::Run(_) => self.selected_client_run(),
-            Route::Inbox { .. } => self.inbox_preview_run(),
             _ => None,
         }
     }
@@ -736,14 +700,12 @@ impl HeadlessWorkspace {
                 events.extend(self.reconcile_owner());
             }
             HostUpdate::History(_) => {
-                self.inbox_history_loaded = true;
                 // What happened while heiko was closed is not news.
                 for run in self.synced.runs.iter().skip(known_runs) {
                     self.seen_replies.insert(run.id.clone(), replies(run));
                 }
             }
             HostUpdate::Snapshot(_) => {
-                self.inbox_history_loaded = true;
                 events.extend(self.reconcile_owner());
             }
             HostUpdate::Launched { request, view } => {
@@ -950,7 +912,7 @@ impl HeadlessWorkspace {
     fn settle_replaced_runs(&mut self) -> Vec<WorkspaceEvent> {
         if self.route.run().is_some_and(|id| self.run(id).is_none()) {
             self.back_stack.clear();
-            self.route = Route::inbox();
+            self.route = Route::default_for(self.owner);
             return self.entered();
         }
         Vec::new()
@@ -997,13 +959,13 @@ impl HeadlessWorkspace {
 
     fn pop_route(&mut self) -> Route {
         let Some(previous) = self.back_stack.pop() else {
-            return Route::inbox();
+            return Route::default_for(self.owner);
         };
         self.owner = previous.owner;
         previous.route
     }
 
-    /// Returns to the previous screen, or to the inbox.
+    /// Returns to the previous screen, or to the workspace's default route.
     pub fn go_back(&mut self) -> Vec<WorkspaceEvent> {
         self.route = self.pop_route();
         self.entered()
@@ -1117,6 +1079,9 @@ impl HeadlessWorkspace {
             && !owners.agents.is_empty()
         {
             self.owner = owners.default_owner();
+            if self.route == Route::board() {
+                self.route = Route::default_for(self.owner);
+            }
             return Vec::new();
         }
         if owners.get(owner).is_some() {
@@ -1125,7 +1090,7 @@ impl HeadlessWorkspace {
         }
         // An issue under a retired identity is never another workspace's issue.
         self.owner = owners.default_owner();
-        self.route = Route::inbox();
+        self.route = Route::default_for(self.owner);
         self.entered()
     }
 
@@ -1172,12 +1137,15 @@ impl HeadlessWorkspace {
             self.sync_composer_draft();
             return Vec::new();
         }
-        if matches!(self.route, Route::Inbox { .. }) {
+        let default = Route::default_for(id);
+        if self.route == Route::Home
+            || matches!(self.route, Route::Issues { .. })
+        {
             self.owner = id;
-            self.route = Route::inbox();
+            self.route = default;
             self.entered()
         } else {
-            self.push_route(Route::inbox(), id)
+            self.push_route(default, id)
         }
     }
 
@@ -1237,7 +1205,7 @@ impl HeadlessWorkspace {
             return self.navigate(Route::Setup(SetupStep::Plugin(page)));
         }
         self.back_stack.clear();
-        self.route = Route::inbox();
+        self.route = Route::default_for(self.owner);
         self.entered()
     }
 
@@ -1382,13 +1350,12 @@ impl HeadlessWorkspace {
     /// ([`crate::class_a::ClassAState::drafts`]); `None` where the
     /// composer does not show.
     ///
-    /// - `Route::Run(run)` and `Route::Inbox` (for its previewed run) share
-    ///   `draft.run.<run>`.
+    /// - `Route::Run(run)` uses `draft.run.<run>`.
     /// - `Route::NewRun` uses `draft.new.personal`.
     /// - `Route::Issue { issue }` uses `draft.issue.<owner>.<issue>`.
     pub fn composer_draft_key(&self) -> Option<String> {
         match &self.route {
-            Route::Run(_) | Route::Inbox { .. } => self
+            Route::Run(_) => self
                 .composer_run()
                 .map(|run| format!("draft.run.{}", run.id)),
             Route::NewRun => Some("draft.new.personal".into()),
@@ -1709,7 +1676,7 @@ mod inbox_scope_tests {
         ws.edit_composer(3, |f| f.set_text("agent draft")).unwrap();
         ws.go_back();
         assert_eq!(ws.owner, docbert());
-        assert_eq!(ws.route(), &Route::inbox());
+        assert_eq!(ws.route(), &Route::Home);
         assert_eq!(ws.fields.composer.text(), "");
         ws.go_back();
         assert_eq!(ws.route(), &Route::issue("is-7"));
@@ -1721,6 +1688,7 @@ mod inbox_scope_tests {
     fn opening_a_peer_run_preserves_the_owner_of_active_work_in_history() {
         let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
+        ws.select_owner(OwnerId::Personal);
         ws.apply(
             &HostUpdate::Run(Box::new(waiting_run("peer", docbert(), None))),
             2,
@@ -1759,9 +1727,9 @@ mod inbox_scope_tests {
         without_agent.owners.as_mut().unwrap().agents.clear();
         ws.apply(&HostUpdate::catalog(without_agent), 2);
         assert_eq!(ws.owner, OwnerId::Personal);
-        assert_eq!(ws.route(), &Route::inbox());
+        assert_eq!(ws.route(), &Route::board());
         ws.go_back();
-        assert_eq!(ws.route(), &Route::inbox());
+        assert_eq!(ws.route(), &Route::board());
     }
 
     #[test]
@@ -1784,74 +1752,7 @@ mod inbox_scope_tests {
     }
 
     #[test]
-    fn opaque_run_names_and_plugin_notices_do_not_alias_drafts() {
-        let mut ws = HeadlessWorkspace::new(replica(1));
-        ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
-        let ids = ["a", "inbox-a", "inbox-plugin/alpha/request"];
-        for id in ids {
-            ws.apply(
-                &HostUpdate::Run(Box::new(waiting_run(
-                    id,
-                    OwnerId::Personal,
-                    None,
-                ))),
-                2,
-            );
-        }
-        for id in ids {
-            ws.navigate(Route::Inbox {
-                done: false,
-                item: Some(InboxSelection::run(id)),
-            });
-            assert_eq!(ws.inbox_preview_run().unwrap().id, run_id(id));
-            assert_eq!(
-                ws.composer_draft_key(),
-                Some(format!("draft.run.{id}"))
-            );
-        }
-        ws.navigate(Route::Inbox {
-            done: false,
-            item: Some(InboxSelection::notice("alpha", "request")),
-        });
-        assert!(ws.inbox_preview_run().is_none());
-        assert!(ws.composer_target().is_none());
-        assert!(ws.composer_draft_key().is_none());
-        assert_ne!(
-            InboxSelection::notice("a", "b/c"),
-            InboxSelection::notice("a/b", "c")
-        );
-    }
-
-    #[test]
-    fn receiving_a_run_before_the_catalog_never_selects_a_peer() {
-        let mut ws = HeadlessWorkspace::new(replica(1));
-        ws.apply(
-            &HostUpdate::Run(Box::new(waiting_run(
-                "peer-run",
-                docbert(),
-                None,
-            ))),
-            1,
-        );
-        assert_eq!(ws.inbox_preview_run().map(|run| run.id.clone()), None);
-        assert_eq!(
-            ws.composer_target()
-                .and_then(|t| t.run())
-                .map(|r| r.id.clone()),
-            None
-        );
-        let catalog = catalog_two_owners();
-        ws.apply(&HostUpdate::Catalog(Box::new(catalog)), 2);
-        assert_eq!(ws.owner, OwnerId::Personal);
-        ws.select_owner(docbert());
-        assert_eq!(
-            ws.inbox_preview_run().map(|run| run.id.clone()),
-            Some(run_id("peer-run"))
-        );
-    }
-
-    #[test]
-    fn sharing_a_repository_does_not_share_an_inbox() {
+    fn sharing_a_repository_does_not_share_attention_counts() {
         let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_owners())), 1);
         ws.apply(
@@ -1876,50 +1777,24 @@ mod inbox_scope_tests {
             .synced
             .runs
             .iter()
-            .filter(|r| ws.run_in_inbox(r))
+            .filter(|r| ws.run_needs_attention(r))
             .map(|r| r.id.0.as_ref())
             .collect();
         assert_eq!(waiting, vec!["heiko-run"]);
-        assert_eq!(
-            ws.inbox_preview_run().map(|run| run.id.clone()),
-            Some(RunId("heiko-run".into()))
-        );
-        assert_eq!(
-            ws.composer_target()
-                .and_then(|t| t.run())
-                .map(|r| r.id.clone()),
-            Some(RunId("heiko-run".into()))
-        );
 
-        // Select an explicit item in Heiko, then switch to Docbert: preview & composer
-        // target must switch to Docbert and never silently target Heiko.
-        ws.navigate(Route::Inbox {
-            done: false,
-            item: Some(InboxSelection::run("heiko-run")),
-        });
         ws.select_owner(docbert());
         let waiting: Vec<&str> = ws
             .synced
             .runs
             .iter()
-            .filter(|r| ws.run_in_inbox(r))
+            .filter(|r| ws.run_needs_attention(r))
             .map(|r| r.id.0.as_ref())
             .collect();
         assert_eq!(waiting, vec!["docbert-run"]);
-        assert_eq!(
-            ws.inbox_preview_run().map(|run| run.id.clone()),
-            Some(RunId("docbert-run".into()))
-        );
-        assert_eq!(
-            ws.composer_target()
-                .and_then(|t| t.run())
-                .map(|r| r.id.clone()),
-            Some(RunId("docbert-run".into()))
-        );
     }
 
     #[hegel::test(test_cases = 100)]
-    fn owner_scoped_inbox_never_leaks_across_owners(tc: TestCase) {
+    fn owner_scoped_attention_never_leaks_across_owners(tc: TestCase) {
         let mut ws = HeadlessWorkspace::new(replica(2));
         ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_owners())), 1);
         let heiko_has_run = tc.draw(gs::booleans());
@@ -1947,49 +1822,17 @@ mod inbox_scope_tests {
 
         let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(12));
         for _ in 0..steps {
-            let action = tc.draw(gs::integers::<u8>().max_value(3));
-            match action {
-                0 => {
-                    ws.select_owner(OwnerId::Personal);
-                }
-                1 => {
-                    ws.select_owner(docbert());
-                }
-                2 => {
-                    let target =
-                        tc.draw(gs::sampled_from(vec!["r-heiko", "r-docbert"]));
-                    ws.navigate(Route::Inbox {
-                        done: false,
-                        item: Some(InboxSelection::run(target)),
-                    });
-                }
-                _ => {
-                    let done = tc.draw(gs::booleans());
-                    ws.navigate(Route::Inbox { done, item: None });
-                }
+            if tc.draw(gs::booleans()) {
+                ws.select_owner(OwnerId::Personal);
+            } else {
+                ws.select_owner(docbert());
             }
 
             let active = ws.owner;
             for run in &ws.synced.runs {
-                if ws.run_in_inbox(run) {
+                if ws.run_needs_attention(run) {
                     assert_eq!(run.owner, active);
                 }
-                if ws.run_in_inbox_done(run) {
-                    assert_eq!(run.owner, active);
-                    assert!(!ws.run_in_inbox(run));
-                }
-            }
-            if let Some(preview) = ws.inbox_preview_run() {
-                assert_eq!(preview.owner, active);
-                assert!(ws.run_in_inbox(preview));
-            }
-            if matches!(ws.route(), Route::Inbox { .. }) {
-                assert_eq!(
-                    ws.composer_target()
-                        .and_then(|t| t.run())
-                        .map(|r| r.id.clone()),
-                    ws.inbox_preview_run().map(|r| r.id.clone())
-                );
             }
         }
     }
@@ -2105,11 +1948,11 @@ mod plugin_ui_tests {
         run.items.push(Item::TurnEnd { turn: 1 });
         ws.apply(&HostUpdate::Run(Box::new(run)), 1);
         assert_eq!(ws.unread(&ws.synced.runs[0]), 1);
-        assert!(ws.run_in_inbox(&ws.synced.runs[0]));
+        assert!(ws.run_needs_attention(&ws.synced.runs[0]));
 
         ws.mark_run_seen(&RunId("milo-chat".into()));
         assert_eq!(ws.unread(&ws.synced.runs[0]), 0);
-        assert!(!ws.run_in_inbox(&ws.synced.runs[0]));
+        assert!(!ws.run_needs_attention(&ws.synced.runs[0]));
 
         // A later reply makes it unread again until seen.
         ws.synced.runs[0]
@@ -2117,7 +1960,7 @@ mod plugin_ui_tests {
             .push(Item::Text("Second reply".into()));
         ws.synced.runs[0].items.push(Item::TurnEnd { turn: 2 });
         assert_eq!(ws.unread(&ws.synced.runs[0]), 1);
-        assert!(ws.run_in_inbox(&ws.synced.runs[0]));
+        assert!(ws.run_needs_attention(&ws.synced.runs[0]));
     }
 
     #[hegel::test(test_cases = 100)]
@@ -2146,7 +1989,10 @@ mod plugin_ui_tests {
             }
             let expected = total_replies.saturating_sub(seen);
             assert_eq!(ws.unread(&ws.synced.runs[0]), expected);
-            assert_eq!(ws.run_in_inbox(&ws.synced.runs[0]), expected > 0);
+            assert_eq!(
+                ws.run_needs_attention(&ws.synced.runs[0]),
+                expected > 0
+            );
         }
     }
 

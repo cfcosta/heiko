@@ -219,12 +219,11 @@ t.screen("a reset run stops again", function(app)
 	end
 end)
 
-t.screen("inbox, chat, review, and history render their expected controls", function(app)
+t.screen("home, issues, chat, review, and history render their expected controls", function(app)
 	app:desktop()
 	for _, screen in ipairs({
-		"inbox",
-		"inbox-ask",
-		"inbox-move",
+		"issues",
+		"home",
 		"run",
 		"ask",
 		"pr",
@@ -260,7 +259,7 @@ t.screen("phone issue detail opens and neighboring screens render without overfl
 	app:assert_route('Issue { issue: "is-14cd" }')
 	assert_screen(app)
 
-	for _, name in ipairs({ "inbox", "conversations", "ask", "models", "plugins" }) do
+	for _, name in ipairs({ "issues", "conversations", "ask", "models", "plugins" }) do
 		app:open(name)
 		assert_screen(app)
 	end

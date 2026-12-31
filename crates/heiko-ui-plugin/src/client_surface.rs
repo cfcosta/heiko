@@ -200,9 +200,7 @@ impl ClientSurfaceOutput {
 /// Toolkit-free projection of the current shell route.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SurfaceRoute {
-    Inbox {
-        done: bool,
-    },
+    Home,
     Issues,
     Run(RunId),
     PullRequest(RunId),

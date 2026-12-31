@@ -22,7 +22,7 @@ end
 
 t.screen("desktop sidebar navigates cleanly across every core route", function(app)
 	app:resize(1440, 1400)
-	app:open("inbox")
+	app:open("issues")
 
 	local cases = {
 		{ label = "New run", route = "NewRun" },
@@ -32,18 +32,9 @@ t.screen("desktop sidebar navigates cleanly across every core route", function(a
 		{ label = "Conversations", route = "Conversations" },
 		{ label = "Phones", prefix = 'Plugin { plugin: "heiko-phones"' },
 		{ label = "Models and accounts", route = "Models" },
-		{ label = "Inbox", prefix = "Inbox" },
 	}
 	for _, c in ipairs(cases) do
 		local btn = rail_button(app, c.label)
-		if btn == nil and c.label == "Inbox" then
-			for _, el in ipairs(app:elements()) do
-				if el.kind == "button" and el.x < 244 and string.sub(el.text, 1, 5) == "Inbox" then
-					btn = el
-					break
-				end
-			end
-		end
 		t.equal(btn ~= nil, true, "sidebar has button " .. c.label)
 		app:assert_hittable(btn.id)
 		app:click(btn.id)
@@ -66,7 +57,7 @@ t.screen("sidebar plugin workspace entries open their plugin pages", function(ap
 	-- Tall enough that the scrolling sidebar shows every plugin entry
 	-- above its footer: a click lands where a person would see the row.
 	app:resize(1440, 1400)
-	app:open("inbox")
+	app:open("issues")
 
 	local plugin_labels = { "Agents", "MCP servers", "Memory", "Constitution" }
 	local plugin_buttons = {}
@@ -93,7 +84,7 @@ end)
 
 t.screen("desktop sidebar switches workspaces without a workspace dialog", function(app)
 	app:desktop()
-	app:open("inbox")
+	app:open("issues")
 	click_rail_button(app, "docbert")
 	local peer = app:active_owner()
 	app:assert_layout_clean()
@@ -105,7 +96,7 @@ end)
 
 t.screen("phone navigation uses drawer, bottom tabs, and back button", function(app)
 	app:phone()
-	app:open("inbox")
+	app:open("issues")
 	app:assert_layout_clean()
 
 	-- Open phone drawer via More tab, open More options, and navigate to Models.
@@ -128,9 +119,9 @@ t.screen("phone navigation uses drawer, bottom tabs, and back button", function(
 	t.equal(app:route(), "More", "Back button returns to More")
 	app:assert_layout_clean()
 
-	-- Bottom tab Inbox returns to Inbox.
-	ui.click_button(app, "Inbox")
-	t.equal(string.sub(app:route(), 1, 5), "Inbox", "Inbox tab returns to Inbox")
+	-- Bottom tab Active returns to Active.
+	ui.click_button(app, "Active")
+	t.equal(app:route(), "Active", "Active tab returns to Active")
 	app:assert_layout_clean()
 
 	-- Phone top-bar `+` ("New run") opens NewRun.
@@ -142,7 +133,7 @@ end)
 
 t.screen("sidebar renders Issues exactly once and Phones opens desktop heiko-phones page", function(app)
 	app:resize(1440, 1400)
-	app:open("inbox")
+	app:open("issues")
 
 	local issues_count = 0
 	for _, el in ipairs(app:elements()) do
@@ -189,7 +180,7 @@ t.screen("independent sidebar runs open their own conversations", function(app)
 		status = "done",
 	})
 	app:resize(1440, 1400)
-	app:open("inbox")
+	app:open("issues")
 	app:assert_layout_clean()
 
 	local orig = rail_button(app, "Review input")
@@ -332,8 +323,8 @@ t.screen("client_phone_navigation keeps cached owners, tabs and nested Back on t
 	t.equal(app:active_owner(), fixtures.scope("beta"))
 	t.equal(#app:take_events(), 0)
 
-	press_phone_nav(app, "Inbox")
-	t.equal(app:route(), "Inbox { done: false, item: None }")
+	press_phone_nav(app, "Active")
+	t.equal(app:route(), "Active")
 	press_phone_nav(app, "Issues")
 	assert(app:route():find("^Issues"))
 	press_phone_nav(app, "Chats")
@@ -371,7 +362,7 @@ t.screen("client_phone_navigation composes compact preview and switches cleanly 
 	press_phone_nav(app, "More")
 	app:assert_visible("Navigation menu")
 	press_phone_nav(app, "Close menu")
-	t.equal(app:route(), "Inbox { done: false, item: None }")
+	t.equal(app:route(), "Issues { view: Board, column: None, filters: {} }")
 	t.equal(app:root().owner.contribution, "window")
 end)
 
@@ -429,7 +420,7 @@ t.screen("client_phone_lists opens the exact More destinations and updates owner
 		press_phone_nav(app, "Back")
 	end
 	app:open("client-phone-lists-other-owner")
-	t.equal(app:route(), "Inbox { done: false, item: None }")
+	t.equal(app:route(), "Home")
 	press_phone_nav(app, "More")
 	press_phone_nav(app, "More options")
 	t.equal(app:route(), "More")

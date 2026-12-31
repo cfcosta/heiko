@@ -39,7 +39,6 @@ pub(super) struct Captured {
     pub transcript: Option<run::transcript::Native>,
     pub snapshot: UiStateSnapshot,
     pub models: models::Panels,
-    pub inbox: Option<super::inbox::InboxPage>,
     pub editor: Option<super::issue_editor::Editor>,
 }
 
@@ -48,9 +47,7 @@ pub(super) fn capture(
     viewport: (f32, f32),
     inspector_drawer_open: bool,
     position: run::TranscriptPosition,
-    hidden_chat: Option<&heiko_agent::tool::RunId>,
 ) -> Captured {
-    let compact = super::phone_layout(state);
     let mut enabled_plugins_opt: Option<Vec<String>> = None;
     let (route, owner, owners) = state.with_workspace(|ws| {
         let catalog = &ws.synced.catalog;
@@ -112,19 +109,8 @@ pub(super) fn capture(
     }
     setup::populate(state, &mut map);
 
-    let inbox = super::inbox::InboxPage::capture(state, compact, hidden_chat);
-    let attention = inbox
-        .as_ref()
-        .map_or_else(|| state.attention_count(), |page| page.list.waiting);
+    let attention = state.attention_count();
     nav::populate(&mut map, state, &route, owner.id, attention);
-    if let Some(page) = &inbox {
-        insert_view(&mut map, "inbox_list", &page.list);
-        insert_opt(
-            &mut map,
-            "inbox_preview",
-            page.preview.as_ref().map(|p| p.view()),
-        );
-    }
 
     let (transcript, inspector_slot) =
         run::insert(&mut map, state, viewport, inspector_drawer_open, position);
@@ -143,7 +129,6 @@ pub(super) fn capture(
             search: None,
             domains,
         },
-        inbox,
         editor,
     }
 }
@@ -164,7 +149,7 @@ mod tests {
     fn capture_omits_enabled_plugins_when_catalog_empty() {
         let state = RuneShellState::default();
         let captured =
-            capture(&state, (1280.0, 800.0), false, Default::default(), None)
+            capture(&state, (1280.0, 800.0), false, Default::default())
                 .snapshot;
         assert!(
             captured.enabled_plugins.is_none(),
@@ -208,7 +193,7 @@ mod tests {
             .insert("heiko-issues".into(), PluginValue::from_json(json!({})));
         state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
         let captured =
-            capture(&state, (1280.0, 800.0), false, Default::default(), None)
+            capture(&state, (1280.0, 800.0), false, Default::default())
                 .snapshot;
         assert_eq!(
             captured.enabled_plugins,

@@ -32,7 +32,7 @@ end
 
 t.screen("client_run_ownership_inbox_item_b_run_inspector_draft_layout_new_run_back", function(app)
 	app:desktop()
-	app:open("inbox")
+	app:open("issues")
 	fixtures.seed_alpha_beta(app)
 	app:host_update({ History = empty })
 	app:seed_run({
@@ -51,16 +51,13 @@ t.screen("client_run_ownership_inbox_item_b_run_inspector_draft_layout_new_run_b
 	})
 	app:take_events()
 
-	-- 1. Inbox on desktop: select item B and open its Run.
-	app:assert_route("Inbox { done: false, item: None }")
+	-- 1. Issues on desktop: open run-b via Conversations.
+	app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	ui.assert_default_root(app)
 	app:assert_layout_clean()
 
+	app:click("Conversations")
 	app:click("Inbox item B")
-	ui.assert_default_root(app)
-	if app:route() ~= 'Run(RunId("run-b"))' then
-		app:click("Open the run")
-	end
 	app:assert_route('Run(RunId("run-b"))')
 	ui.assert_default_root(app)
 	app:assert_layout_clean()
@@ -121,12 +118,12 @@ t.screen("client_run_ownership_inbox_item_b_run_inspector_draft_layout_new_run_b
 	ui.assert_default_root(app)
 	app:assert_layout_clean()
 
-	-- 6. Back history returns from NewRun -> Run(run-b) -> Inbox.
+	-- 6. Back history returns from NewRun -> Run(run-b) -> Conversations.
 	app:key("alt+left")
 	app:assert_route('Run(RunId("run-b"))')
 	ui.assert_default_root(app)
 	app:key("alt+left")
-	t.equal(string.sub(app:route(), 1, 5), "Inbox", "second Back returns to Inbox")
+	app:assert_route("Conversations")
 	ui.assert_default_root(app)
 end)
 

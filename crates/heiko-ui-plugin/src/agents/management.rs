@@ -49,7 +49,7 @@ pub enum AgentPage {
     Overview {
         notices: OwnerId,
     },
-    Inbox(OwnerId),
+    Workspace(OwnerId),
     Panel(AgentId),
     Section {
         agent: AgentId,
@@ -75,8 +75,8 @@ impl AgentPage {
             return None;
         }
         Some(match host.route() {
-            SurfaceRoute::Inbox { done: false } => {
-                Self::Inbox(host.active_owner())
+            SurfaceRoute::Home | SurfaceRoute::Issues => {
+                Self::Workspace(host.active_owner())
             }
             SurfaceRoute::Run(run) => {
                 let active = host.active_owner();
@@ -107,6 +107,7 @@ impl AgentPage {
                     _ => return None,
                 }
             }
+            SurfaceRoute::Plugin { .. } => Self::Workspace(host.active_owner()),
             _ => return None,
         })
     }
@@ -128,7 +129,7 @@ impl AgentPage {
 
     pub fn notice_scope(self) -> Option<OwnerId> {
         match self {
-            Self::Inbox(owner) | Self::Overview { notices: owner } => {
+            Self::Workspace(owner) | Self::Overview { notices: owner } => {
                 Some(owner)
             }
             Self::Panel(agent) => Some(agent.scope()),

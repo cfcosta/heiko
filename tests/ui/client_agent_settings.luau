@@ -63,7 +63,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				window_secs = 30,
 			}
 
-			app:open("client-inbox")
+			app:open("client-home")
 			app:open("page:heiko-agents/settings")
 			app:host_update(make_catalog(models, "gpt-6-luna", stored, nil))
 			app:take_events()
@@ -154,7 +154,7 @@ t.screen("client_agent_settings grants and revokes one agent's repository access
 
 	local initial = "8b984bd1-2325-4f28-a310-d6c26507c4fc"
 	local granted = "14afd492-a059-4b88-8225-c4ec08278bdc"
-	app:open("client-inbox")
+	app:open("client-home")
 	refresh(initial, {})
 	app:open("page:heiko-agents/settings?owner=" .. fixtures.scope("alpha"))
 	app:take_events()
@@ -218,7 +218,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		local read_id = "042917ca-3a22-4a6e-953f-f6370977b82b"
 		local initial = "8b984bd1-2325-4f28-a310-d6c26507c4fc"
 		local granted = "14afd492-a059-4b88-8225-c4ec08278bdc"
-		app:open("client-inbox")
+		app:open("client-home")
 		local no_clone = make_catalog({ settings.model }, settings.model, settings, settings)
 		app:host_update(no_clone)
 		app:open("page:heiko-agents/settings?owner=" .. fixtures.scope("alpha"))
@@ -309,7 +309,7 @@ t.screen("client_agent_settings edits one agent and ignores stale failure for an
 		window_secs = 60,
 	}
 
-	app:open("client-inbox")
+	app:open("client-home")
 	app:host_update(make_catalog(models, "gpt-6-luna", global_settings, person))
 	app:open("page:heiko-agents/settings?owner=" .. fixtures.scope("alpha"))
 	app:take_events()

@@ -45,7 +45,7 @@ end
 
 t.screen("client_direnv_contributions_answers_one_review_per_repository_and_retries_failures", function(app)
 	app:desktop()
-	app:open("client-inbox")
+	app:open("client-home")
 	require_client_root(app)
 	app:take_events()
 
@@ -112,7 +112,7 @@ end)
 
 t.screen("client_direnv_contributions_binds_answers_to_the_current_preview", function(app)
 	app:desktop()
-	app:open("client-inbox")
+	app:open("client-home")
 	require_client_root(app)
 	app:take_events()
 

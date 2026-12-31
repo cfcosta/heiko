@@ -43,7 +43,7 @@ t.screen(
 	"client_outputs_destination: explicit host destination, confirm flow, offline block, reconnect, and desktop/phone layout",
 	function(app)
 		app:desktop()
-		app:open("client-inbox")
+		app:open("client-home")
 		app:open("outputs-page")
 
 		app:host_update(make_catalog({ fixtures.outputs_owner({
@@ -168,7 +168,7 @@ t.screen(
 	"client_outputs_destination: denied file grant, stale version isolation, and uncertain result needs review",
 	function(app)
 		app:desktop()
-		app:open("client-inbox")
+		app:open("client-home")
 		app:open("outputs-page")
 
 		-- 1. Denied file grant blocks Save immediately.

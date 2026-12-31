@@ -73,8 +73,8 @@ local function run_paired_and_unreachable_actions(app, mode)
 	app:click("Done")
 	t.equal(
 		app:route(),
-		"Inbox { done: false, item: None }",
-		mode .. ": Done navigates to Inbox"
+		"Issues { view: Board, column: None, filters: {} }",
+		mode .. ": Done navigates to Issues"
 	)
 	app:assert_layout_clean()
 

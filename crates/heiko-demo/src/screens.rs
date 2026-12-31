@@ -62,31 +62,8 @@ fn assistant_msg(model: impl Into<String>, body: &str) -> Message {
 
 /// Every named screen `--open` and `t.screen` support.
 pub static SCREENS: &[(&str, Screen)] = &[
-    // Inbox variants
-    ("inbox", open_inbox),
-    ("inbox-ask", |ws, host| {
-        open_inbox(ws, host);
-        ask_at(ws, "ask");
-        nav(ws, Route::inbox());
-    }),
-    ("inbox-move", |ws, host| {
-        propose_move(ws, host);
-        nav(ws, Route::inbox());
-    }),
-    ("inbox-pr", |ws, _| {
-        let review = rotation_jitter();
-        let _ = ws.apply(&HostUpdate::Run(Box::new(review)), 0);
-        nav(ws, Route::inbox());
-    }),
-    ("inbox-done", |ws, _| {
-        nav(
-            ws,
-            Route::Inbox {
-                done: true,
-                item: None,
-            },
-        );
-    }),
+    // Home & Issues
+    ("home", |ws, _| nav(ws, Route::Home)),
     // Phone top-level tabs & runs
     ("more", |ws, _| nav(ws, Route::More)),
     ("run", open_run),
@@ -333,22 +310,6 @@ fn propose_move(ws: &mut HeadlessWorkspace, host: &DemoHost) {
     host.propose_move();
     let catalog = host.catalog(crate::catalog());
     let _ = ws.apply(&HostUpdate::catalog(catalog), 0);
-}
-
-fn open_inbox(ws: &mut HeadlessWorkspace, _: &DemoHost) {
-    nav(ws, Route::inbox());
-    let id = rid("retry-review");
-    if !ws.synced.runs.iter().any(|r| r.id == id) {
-        let mut review = RunView::new(id, "Retry limits", "reviewer", MODEL)
-            .with_checkout(heiko_ui_plugin::RepoId("heiko-agent".into()));
-        review.status = RunStatus::Finished(StopReason::Stop);
-        review.push_user("Review the retry policy.");
-        review.items.push(heiko_ui_state::view::Item::Text("The client now respects Retry-After. Should the cap also apply to streamed responses?".into()));
-        review
-            .items
-            .push(heiko_ui_state::view::Item::TurnEnd { turn: 1 });
-        let _ = ws.apply(&HostUpdate::Run(Box::new(review)), 0);
-    }
 }
 
 fn open_run(ws: &mut HeadlessWorkspace, _: &DemoHost) {
@@ -927,7 +888,7 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
         AgentsAt::Overview => agent_page(heiko_agents::ui::OVERVIEW),
         AgentsAt::Conversation => Route::Run(main),
         AgentsAt::New => agent_page(heiko_agents::ui::NEW),
-        AgentsAt::Home => Route::inbox(),
+        AgentsAt::Home => Route::Home,
     };
     nav(ws, route);
 }

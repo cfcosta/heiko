@@ -28,7 +28,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		"client_issue_triage " .. mode .. " dispatches manual moves with reason and proposed-move decisions",
 		function(app)
 			app[mode](app)
-			app:open("client-inbox")
+			app:open("client-home")
 			app:open("issues-proposed")
 			app:take_events()
 			require_client_root(app)
@@ -114,7 +114,7 @@ end
 
 t.screen("client_issue_triage keeps failed move feedback when stale other-issue success arrives", function(app)
 	app:desktop()
-	app:open("client-inbox")
+	app:open("client-home")
 	app:open("issues-proposed")
 	require_client_root(app)
 

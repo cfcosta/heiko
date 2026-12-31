@@ -21,7 +21,6 @@ use heiko_ui_state::{
 use rune::{ClipboardContent, Env, Key, KeyEvent, Mods, Runtime, col};
 
 use crate::common::{
-    click_label,
     key_backspace,
     key_char,
     make_catalog,
@@ -363,130 +362,6 @@ fn issue_55_submit_and_slash_clear_shared_draft_across_peers() {
     assert_eq!(phone.state().composer_text(), "");
 }
 
-// ── Issue #56: Inbox preview replies and draft keys use the previewed run ──
-
-#[test]
-fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
-    let catalog = make_catalog(&[("personal", "Alpha")]);
-    let mut runner = make_workspace_runner(
-        30,
-        (1440.0, 900.0),
-        &catalog,
-        "personal",
-        Route::inbox(),
-    );
-
-    // Empty inbox: composer_draft_key is None, and SubmitPrompt never creates NewRun.
-    assert_eq!(
-        runner.state().with_workspace(|ws| ws.composer_draft_key()),
-        None
-    );
-    runner.state_mut().composer.replace_text("stray");
-    runner.state_mut().apply(ShellAction::SubmitPrompt);
-    let empty_events = runner.state_mut().take_workspace_events();
-    assert!(
-        !empty_events.iter().any(|ev| matches!(
-            ev,
-            WorkspaceEvent::Command(HostCommand::NewRun { .. })
-        )),
-        "empty Inbox must never emit NewRun, got {empty_events:?}"
-    );
-    runner.state_mut().composer.clear();
-
-    // Add two waiting runs (Synced prepends newer runs, so apply r-ask-2 first
-    // so r-ask-1 is the first waiting inbox item).
-    let run1 = make_waiting_run("r-ask-1", "First ask", "personal", "q1");
-    let run2 = make_waiting_run("r-ask-2", "Second ask", "personal", "q2");
-    runner
-        .state_mut()
-        .apply_host_update(&HostUpdate::Run(Box::new(run2)), 10);
-    runner
-        .state_mut()
-        .apply_host_update(&HostUpdate::Run(Box::new(run1)), 11);
-    runner.invalidate();
-    runner.settle();
-    runner.state_mut().take_workspace_events();
-
-    // Default preview resolves to first waiting run (r-ask-1).
-    assert_eq!(
-        runner.state().with_workspace(|ws| ws.composer_draft_key()),
-        Some("draft.run.r-ask-1".to_owned())
-    );
-    runner
-        .click("composer-input")
-        .expect("focus inbox preview composer");
-    type_str(&mut runner, "Reply to first");
-    let draft_events = runner.state_mut().take_workspace_events();
-    assert!(
-        has_causal_write(
-            &draft_events,
-            COMPOSER_DRAFT_PLUGIN,
-            "draft.run.r-ask-1",
-            Some("Reply to first"),
-        ),
-        "typing in Inbox preview must write draft.run.r-ask-1, got {draft_events:?}"
-    );
-
-    // Opening full Run(r-ask-1) shares the exact same draft.
-    runner
-        .state_mut()
-        .navigate_workspace(Route::Run(AgentRunId("r-ask-1".into())));
-    runner.invalidate();
-    runner.settle();
-    assert_eq!(runner.state().composer_text(), "Reply to first");
-
-    // Switching Inbox preview to r-ask-2 must NOT carry r-ask-1's text.
-    runner.state_mut().navigate_workspace(Route::Inbox {
-        done: false,
-        item: Some(heiko_ui_state::route::InboxSelection::run("r-ask-2")),
-    });
-    runner.invalidate();
-    runner.settle();
-    runner.state_mut().take_workspace_events();
-    assert_eq!(
-        runner.state().with_workspace(|ws| ws.composer_draft_key()),
-        Some("draft.run.r-ask-2".to_owned())
-    );
-    assert_eq!(
-        runner.state().composer_text(),
-        "",
-        "switching Inbox preview must not carry previous run's draft"
-    );
-
-    // Type a reply to r-ask-2 and click Send -> must emit Say(r-ask-2), NEVER NewRun!
-    runner
-        .click("composer-input")
-        .expect("focus inbox preview composer for r-ask-2");
-    type_str(&mut runner, "Answer for second");
-    runner.state_mut().take_workspace_events();
-    click_label(&mut runner, "Send");
-    let send_events = runner.state_mut().take_workspace_events();
-    assert!(
-        send_events.iter().any(|ev| matches!(
-            ev,
-            WorkspaceEvent::Command(HostCommand::Say { run, text, .. })
-                if run.0.as_ref() == "r-ask-2" && text == "Answer for second"
-        )),
-        "Inbox preview Send must emit Say for previewed run r-ask-2, got {send_events:?}"
-    );
-    assert!(
-        !send_events.iter().any(|ev| matches!(
-            ev,
-            WorkspaceEvent::Command(HostCommand::NewRun { .. })
-        )),
-        "Inbox preview Send must never emit NewRun, got {send_events:?}"
-    );
-    assert!(
-        has_causal_write(
-            &send_events,
-            COMPOSER_DRAFT_PLUGIN,
-            "draft.run.r-ask-2",
-            None,
-        ),
-        "Inbox preview Send must clear draft.run.r-ask-2"
-    );
-}
-
 #[test]
 fn personal_work_syncs_without_overwriting_local_agent_inbox_drafts() {
     let catalog = make_catalog(&[
@@ -790,7 +665,7 @@ fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
             .iter()
             .any(|el| el.key.as_deref() == Some(EDITOR_KEY))
     );
-    rt.state.navigate_workspace(Route::inbox());
+    rt.state.navigate_workspace(Route::board());
     rt.invalidate();
     settle_rt(&mut rt);
     assert_eq!(
@@ -1157,19 +1032,11 @@ impl LiveDraftSyncModel {
     #[rule(weight = 3)]
     fn navigate_route(&mut self, tc: hegel::TestCase) {
         let peer = tc.draw(hegel::generators::integers::<u8>().max_value(1));
-        let choice = tc.draw(hegel::generators::integers::<u8>().max_value(4));
+        let choice = tc.draw(hegel::generators::integers::<u8>().max_value(2));
         let route = match choice {
             0 => Route::NewRun,
             1 => Route::Run(AgentRunId("r-1".into())),
-            2 => Route::Run(AgentRunId("r-2".into())),
-            3 => Route::Inbox {
-                done: false,
-                item: Some(heiko_ui_state::route::InboxSelection::run("r-1")),
-            },
-            _ => Route::Inbox {
-                done: false,
-                item: Some(heiko_ui_state::route::InboxSelection::run("r-2")),
-            },
+            _ => Route::Run(AgentRunId("r-2".into())),
         };
         let s = self.peer_mut(peer);
         s.navigate_workspace(route);
@@ -1225,24 +1092,10 @@ impl LiveDraftSyncModel {
         let now = self.tick();
         let events = {
             let s = self.peer_mut(peer);
-            let on_inbox = s
-                .with_workspace(|ws| matches!(ws.route(), Route::Inbox { .. }));
             match action_kind {
                 0 => {
                     s.apply(ShellAction::SubmitPrompt);
-                    let evs = s.take_workspace_events();
-                    if on_inbox {
-                        assert!(
-                            !evs.iter().any(|e| matches!(
-                                e,
-                                WorkspaceEvent::Command(
-                                    HostCommand::NewRun { .. }
-                                )
-                            )),
-                            "Inbox submit must never emit NewRun"
-                        );
-                    }
-                    evs
+                    s.take_workspace_events()
                 }
                 _ => {
                     s.clear_composer_draft_in_workspace_at(now);

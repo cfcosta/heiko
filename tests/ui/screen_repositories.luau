@@ -18,7 +18,7 @@ local function find_repo_button(app, min_x)
 			and el.text ~= "New run"
 			and el.text ~= "Back"
 			and el.text ~= "Menu"
-			and el.text ~= "Inbox"
+			and el.text ~= "Issues"
 			and el.text ~= "Issues"
 			and el.text ~= "Runs"
 			and el.text ~= "More"

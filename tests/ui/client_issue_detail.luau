@@ -68,7 +68,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		"client_issue_detail " .. mode .. " opens B, follows dep to A, returns and launches scoped run once",
 		function(app)
 			app[mode](app)
-			app:open("client-inbox")
+			app:open("client-home")
 			app:open("issues-board")
 			app:take_events()
 			require_client_root(app)
@@ -130,7 +130,7 @@ end
 
 t.screen("client_issue_detail rejects removed issue, owner switch with same id, late A result, and preserves draft on failed launch", function(app)
 	app:desktop()
-	app:open("client-inbox")
+	app:open("client-home")
 	app:open("issues-board")
 	require_client_root(app)
 
@@ -194,7 +194,7 @@ end)
 for _, mode in { "desktop", "phone" } do
 	t.screen("client_agent_handoffs " .. mode .. " opens only the recipient’s issue", function(app)
 		app:desktop()
-		app:open("client-inbox")
+		app:open("client-home")
 		local catalog = make_issues_catalog({
 			make_issue_owner("alpha", { make_issue("42", "alpha") }),
 			make_issue_owner("beta", { make_issue("42", "beta"), make_issue("43", "beta") }),
@@ -261,7 +261,7 @@ for _, mode in { "desktop", "phone" } do
 
 	t.screen("client_agent_handoffs " .. mode .. " renders when issues board is unavailable", function(app)
 		app:desktop()
-		app:open("client-inbox")
+		app:open("client-home")
 		local alpha_id = fixtures.actor("alpha")
 		local beta_id = fixtures.actor("beta")
 		local catalog = fixtures.catalog({
@@ -304,66 +304,5 @@ for _, mode in { "desktop", "phone" } do
 		app:assert_text("Coordinate sprint")
 		app:assert_text("beta replied")
 		app:assert_layout_clean()
-	end)
-end
-
-for _, mode in { "desktop", "phone" } do
-	t.screen("client_inbox_review " .. mode .. " opens the proposed checkout without answering", function(app)
-		app:desktop()
-		app:open("client-inbox")
-		app:host_update({ History = empty })
-		local issue = make_issue("is-1", "beta")
-		issue.column = "in_progress"
-		issue.runs = { "work" }
-		local beta = make_issue_owner("beta", { issue })
-		local move = {
-			id = "mv-1", issue = issue.id, run = "work", to = "in_review",
-			title = "Ready for review", line = "Updated the report",
-			confirm = { label = "Move to In review", action = "confirm", args = { move = "mv-1" } },
-			refuse = { label = "Leave in In progress", action = "refuse", args = { move = "mv-1" } },
-		}
-		beta.data["heiko-issues"].issues.moves = { move }
-		local function publish()
-			app:host_update(make_issues_catalog({ beta }))
-		end
-		publish()
-		local run = fixtures.live_run("work", beta.id)
-		run.issue = issue.id
-		run.checkout = "api"
-		app:host_update({ Run = run })
-		click_button(app, "beta")
-		if mode == "phone" then app:phone() end
-		click_button(app, "Inbox")
-		app:assert_text("Ready for review")
-		t.equal(find_button(app, "Review"), nil, "the checkout is still running")
-
-		move.to = "done"
-		publish()
-		run.status = { Finished = "Stop" }
-		app:host_update({ Run = run })
-		t.equal(find_button(app, "Review"), nil, "a different proposal has no review shortcut")
-		move.to = "in_review"
-		issue.runs = { "other" }
-		publish()
-		t.equal(find_button(app, "Review"), nil, "the issue must still own this run")
-		issue.runs = { "work" }
-		publish()
-		app:assert_text("Move to In review")
-		app:assert_text("Leave in In progress")
-		if mode == "phone" then
-			click_button(app, "Ready for review")
-			app:assert_text("Open the run")
-			app:assert_hittable("Review")
-			move.to = "done"
-			publish()
-			t.equal(find_button(app, "Review"), nil, "a stale preview can't review another proposal")
-			move.to = "in_review"
-			publish()
-		end
-		app:assert_layout_clean()
-		app:take_events()
-		click_button(app, "Review")
-		app:assert_route('PullRequest(RunId("work"))')
-		t.equal(#app:take_events(), 0, "navigation neither answers the proposal nor prepares a draft")
 	end)
 end

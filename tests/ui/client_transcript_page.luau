@@ -11,7 +11,7 @@ t.screen("client_transcript_page renders windowed items, streams updates, and su
 	app:desktop()
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-conversations")
 	t.equal(app:root().owner.package, "heiko-default-root")
 
 	app:seed_run({
@@ -23,7 +23,6 @@ t.screen("client_transcript_page renders windowed items, streams updates, and su
 	})
 
 	click_button(app, "Transcript alpha", 244)
-	click_button(app, "Open the run", 244)
 	app:assert_route('Run(RunId("run-alpha"))')
 	t.equal(app:root().owner.package, "heiko-default-root")
 	t.equal(has_text(app, "Initial alpha prompt", 244), true, "initial transcript item renders")
@@ -74,7 +73,7 @@ t.screen("client_transcript_page isolates switched runs, replaces same-index ite
 	app:desktop()
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-conversations")
 	t.equal(app:root().owner.package, "heiko-default-root")
 
 	app:seed_run({
@@ -94,7 +93,6 @@ t.screen("client_transcript_page isolates switched runs, replaces same-index ite
 
 	-- Open run-one and verify its transcript item.
 	click_button(app, "Run One", 244)
-	click_button(app, "Open the run", 244)
 	app:assert_route('Run(RunId("run-one"))')
 	t.equal(has_text(app, "Prompt unique to run one", 244), true)
 	t.equal(has_text(app, "Prompt unique to run two", 244), false)

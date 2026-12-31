@@ -50,7 +50,7 @@ t.screen(
 
 		for _, size in { { 1440, 900 }, { 390, 844 } } do
 			app:resize(size[1], size[2])
-			app:open("client-inbox")
+			app:open("client-home")
 			app:open("plugins-yours")
 			publish(app, overview)
 			app:assert_layout_clean()
@@ -76,7 +76,7 @@ t.screen(
 	function(app)
 		local empty = json.decode("[]")
 		app:desktop()
-		app:open("client-inbox")
+		app:open("client-home")
 		app:open("plugins-yours")
 		publish(app, {
 			error = "failed reading /Users/alice/private/repo/heiko.toml\nlocal secret = \"sk-live-999\"\nreturn heiko.plugin {}",

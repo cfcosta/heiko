@@ -16,7 +16,7 @@ local function setup_run(app, run_id, title)
 		}),
 	})
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-conversations")
 	require_client_root(app)
 	app:seed_run({
 		id = run_id,
@@ -26,7 +26,6 @@ local function setup_run(app, run_id, title)
 		prompt = "Run codemode script",
 	})
 	click_button(app, title, 244)
-	click_button(app, "Open the run", 244)
 	app:assert_route('Run(RunId("' .. run_id .. '"))')
 	require_client_root(app)
 end

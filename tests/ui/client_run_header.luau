@@ -39,7 +39,7 @@ t.screen("client_run_header keeps the session title while review state changes",
 	app:desktop()
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-conversations")
 	t.equal(app:root().owner.package, "heiko-default-root")
 
 	-- Seed target run (done -> review eligible) and an unrelated run.
@@ -62,7 +62,6 @@ t.screen("client_run_header keeps the session title while review state changes",
 
 	-- Open run-a via inbox preview -> Open the run.
 	click_button(app, "Initial alpha run", 244)
-	click_button(app, "Open the run", 244)
 	app:assert_route('Run(RunId("run-a"))')
 	t.equal(app:root().owner.package, "heiko-default-root")
 
@@ -115,7 +114,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	app:desktop()
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-conversations")
 	t.equal(app:root().owner.package, "heiko-default-root")
 
 	app:seed_run({
@@ -127,7 +126,6 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 		prompt = "Waiting prompt",
 	})
 	click_button(app, "Waiting work", 244)
-	click_button(app, "Open the run", 244)
 	app:assert_route('Run(RunId("run-waiting"))')
 
 	-- Deliver a run alert and dismiss it through the client binding.
@@ -138,7 +136,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	t.equal(has_text(app, "Delivery warning", 244), false, "dismissed alert disappears")
 
 	-- Make review visible on a root run, then replace it with a running revision (ineligible for review).
-	app:open("client-inbox")
+	app:open("client-conversations")
 	app:seed_run({
 		id = "run-vanish",
 		title = "Soon replaced run",
@@ -148,7 +146,6 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 		prompt = "Prompt",
 	})
 	click_button(app, "Soon replaced run", 244)
-	click_button(app, "Open the run", 244)
 	app:assert_route('Run(RunId("run-vanish"))')
 	t.equal(has_text(app, "Review", 244), true)
 
@@ -178,7 +175,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 
 	-- Back navigation works from the missing-run fallback.
 	click_button(app, "Back", 244)
-	app:assert_route('Inbox { done: false, item: Some(Run { id: "run-vanish" }) }')
+	app:assert_route("Conversations")
 end)
 
 t.screen("client_run_header opens directly on bundled client root", function(app)

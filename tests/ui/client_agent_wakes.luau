@@ -142,7 +142,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		function(app)
 			app[mode](app)
 			local min_x = mode == "desktop" and 244 or nil
-			app:open("client-inbox")
+			app:open("client-home")
 			app:open("agents")
 			publish(app, {
 				agent_entry("alpha", "run-alpha", { trigger_entry("alpha-poll", "alpha-only", "10m") }, {
@@ -226,7 +226,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen("client_agent_wakes " .. mode .. " reaches the hundredth timer and cancels that exact ID", function(app)
 		app[mode](app)
 		local min_x = mode == "desktop" and 244 or nil
-		app:open("client-inbox")
+		app:open("client-home")
 		app:open("agents")
 		local entries = {}
 		for n = 1, 100 do
@@ -255,7 +255,7 @@ end
 t.screen("client_agent_wakes rejects stale confirmation and keeps item visible on rejection", function(app)
 	app:desktop()
 	local min_x = 244
-	app:open("client-inbox")
+	app:open("client-home")
 	app:open("agents")
 	publish(app, {
 		agent_entry("alpha", "run-alpha", empty, {

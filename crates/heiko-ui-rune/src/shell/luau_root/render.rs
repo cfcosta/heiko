@@ -369,7 +369,7 @@ impl Live {
         let controls = if is_default_root {
             controls.child(
                 pieces::btn(
-                    "Go to Inbox",
+                    "Go to Issues",
                     BtnKind::Secondary,
                     BtnSize::Medium,
                     theme,
@@ -381,7 +381,7 @@ impl Live {
                     {
                         state.local_plugin_ui.clear();
                         state.apply(crate::ShellAction::Navigate(
-                            heiko_ui_state::route::Route::inbox(),
+                            heiko_ui_state::route::Route::board(),
                         ));
                         let mut live = live.lock().expect("client root");
                         live.input = None;

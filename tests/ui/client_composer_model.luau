@@ -58,7 +58,7 @@ t.screen("client_composer_model_selection_submit_retry_and_resize", function(app
 		{ id = "gpt-6.2-luna", provider = "ChatGPT" },
 	})
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-home")
 	t.equal(app:root().owner.package, "heiko-default-root")
 	ui.click_button(app, "New run")
 	app:assert_route("NewRun")
@@ -129,7 +129,7 @@ t.screen("client_composer_model_default_effort_and_single_speed_visibility", fun
 		{ id = "gpt-6.2-sol", provider = "ChatGPT", speeds = { "fast", "ultrafast" } },
 	})
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-home")
 	t.equal(app:root().owner.package, "heiko-default-root")
 	ui.click_button(app, "New run")
 	app:assert_route("NewRun")
@@ -155,7 +155,7 @@ t.screen("client_composer_model_catalog_refresh_and_stale_event_rejected", funct
 		{ id = "gpt-6.2-removed", provider = "ChatGPT" },
 	})
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-home")
 	t.equal(app:root().owner.package, "heiko-default-root")
 	ui.click_button(app, "New run")
 	app:assert_route("NewRun")

@@ -16,7 +16,6 @@ use crate::RuneShellState;
 mod activation;
 pub(crate) mod agent_keys;
 pub(crate) mod client_surfaces;
-mod inbox;
 mod input;
 pub(crate) mod issue_editor;
 mod live;
@@ -115,7 +114,6 @@ const SCOPED_FETCH_PREFIXES: &[&str] = &[
     native_slots::settings::FETCH_PREFIX,
     native_slots::setup::FETCH_PREFIX,
     ui_state::models::models_page::FETCH_PREFIX,
-    native_slots::inbox::FETCH_PREFIX,
     native_slots::inspector::FETCH_PREFIX,
     native_slots::widgets::COMPOSER_CONTEXT_FETCH_PREFIX,
     native_slots::transcript_text::FETCH_PREFIX,

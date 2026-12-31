@@ -36,7 +36,7 @@ const KEY: &str = "agents";
 #[derive(Serialize)]
 #[serde(tag = "page", rename_all = "snake_case")]
 enum View<'a> {
-    Inbox {
+    Notices {
         notices: Vec<AgentNoticeRow<'a>>,
     },
     Overview {
@@ -305,8 +305,8 @@ impl ClientSurface for Management {
                 overview: overview::overview(host, data),
                 notices,
             },
-            AgentPage::Inbox(_) if !notices.is_empty() => {
-                View::Inbox { notices }
+            AgentPage::Workspace(_) if !notices.is_empty() => {
+                View::Notices { notices }
             }
             AgentPage::Panel(id) => {
                 let agent = data.owner(id.scope())?;

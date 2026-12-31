@@ -270,7 +270,7 @@ fn a_board_action_cannot_jump_to_another_owners_matching_issue() {
         runner.settle();
         if label == "Start a run" {
             click_label(&mut runner, "Ask agent");
-            assert_eq!(runner.state().route(), Route::inbox());
+            assert_eq!(runner.state().route(), Route::Home);
             assert_eq!(runner.state().active_owner(), peer);
         } else {
             click_label(&mut runner, label);
@@ -306,7 +306,7 @@ fn asking_an_agent_prepares_a_message_and_preserves_both_drafts() {
             open(&mut runner, "is-1");
             runner.state_mut().take_workspace_events();
             click_label(&mut runner, "Ask agent");
-            assert_eq!(runner.state().route(), Route::inbox());
+            assert_eq!(runner.state().route(), Route::Home);
             assert_eq!(runner.state().active_owner(), peer);
             let text = runner.state().plugin_input_draft(&key).unwrap();
             assert!(text.starts_with(

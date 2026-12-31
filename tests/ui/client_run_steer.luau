@@ -31,7 +31,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app[mode](app)
 			setup_catalog(app)
 			app:host_update({ History = json.decode("[]") })
-			app:open("client-inbox")
+			app:open("client-home")
 			t.equal(app:root().owner.package, "heiko-default-root")
 
 			local min_x = mode == "desktop" and 244 or nil
@@ -113,7 +113,7 @@ t.screen(
 		app:desktop()
 		setup_catalog(app)
 		app:host_update({ History = json.decode("[]") })
-		app:open("client-inbox")
+		app:open("client-home")
 		t.equal(app:root().owner.package, "heiko-default-root")
 
 		app:seed_run({

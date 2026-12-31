@@ -627,7 +627,7 @@ impl RuneSession {
                 "search" => {
                     self.runner
                         .state_mut()
-                        .apply(ShellAction::Navigate(Route::inbox()));
+                        .apply(ShellAction::Navigate(Route::board()));
                     true
                 }
                 "plugins-directory" => {
@@ -658,13 +658,24 @@ impl RuneSession {
                     state.navigate_workspace(WsRoute::Repositories);
                     true
                 }
-                "inbox" | "inbox-unloaded" => {
+                "home" => {
                     self.runner.state_mut().update_workspace(|ws| {
-                        if client == "inbox-unloaded" {
-                            *ws = HeadlessWorkspace::new(ws.replica());
-                        }
-                        ((), ws.navigate(WsRoute::inbox()))
+                        let route = WsRoute::default_for(ws.owner);
+                        ((), ws.navigate(route))
                     });
+                    true
+                }
+                "unloaded" => {
+                    self.runner.state_mut().update_workspace(|ws| {
+                        *ws = HeadlessWorkspace::new(ws.replica());
+                        ((), ws.navigate(WsRoute::board()))
+                    });
+                    true
+                }
+                "conversations" => {
+                    self.runner
+                        .state_mut()
+                        .navigate_workspace(WsRoute::Conversations);
                     true
                 }
                 "settings-compaction"
@@ -762,10 +773,10 @@ impl RuneSession {
             self.runner.state_mut().update_workspace(|ws| {
                 (crate::open(screen, ws, host), Vec::new())
             })
-        } else if screen == "inbox" {
+        } else if screen == "home" {
             self.runner
                 .state_mut()
-                .apply(ShellAction::Navigate(Route::inbox()));
+                .apply(ShellAction::Navigate(Route::Home));
             true
         } else {
             false

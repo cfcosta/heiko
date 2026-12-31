@@ -12,8 +12,15 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 	local function unavailable(): heiko.Piece
 		return heiko.ui.text("This page is unavailable.")
 	end
-	if state.inbox_list then
-		return require("./inbox-list").render(state.inbox_list, window, navigation, children)
+	if state.route ~= nil and state.route.route == "home" then
+		if state.agent_team then
+			return require("./agent-home").render(
+				state.agent_team,
+				require("./agent-team").apps(window, children, "inline"),
+				window
+			)
+		end
+		return unavailable()
 	elseif state.repository_rows then
 		return require("./repository-rows").render(state.repository_rows, window, navigation, children)
 	elseif state.models_page then
@@ -120,6 +127,28 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 	end
 	local overlays: { heiko.Overlay } = {}
 	local content = main(window, navigation, children, overlays)
+	local banners: { heiko.Piece } = {}
+	local agents: agent_panel.Page? = state.agents
+	if agents and agents.page == "notices" and kit.enabled(window, "heiko-agents") then
+		local notice_banner = require("./agents-notices").render(agents.notices, window, navigation, children)
+		if notice_banner ~= nil then
+			table.insert(banners, notice_banner)
+		end
+	end
+	if state.direnv_contributions and kit.enabled(window, "heiko-direnv") then
+		local env_banner = require("./direnv-contributions").render_inbox(
+			state.direnv_contributions,
+			navigation,
+			children
+		)
+		if env_banner ~= nil then
+			table.insert(banners, env_banner)
+		end
+	end
+	if #banners > 0 then
+		local banner = if #banners == 1 then banners[1] else kit.stack(banners, "small")
+		content = heiko.ui.with_header(banner, content)
+	end
 	if state.agent_team then
 		content = require("./agent-team").wrap(state.agent_team, content, window, children, overlays)
 	end

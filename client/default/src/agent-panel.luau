@@ -28,7 +28,7 @@ export type Panel = {
 }
 
 export type Page = { page: "overview", overview: overview.View, notices: notices.View? }
-	| { page: "inbox", notices: notices.View }
+	| { page: "notices", notices: notices.View }
 	| { page: "panel", panel: Panel, notices: notices.View?, wakes: heiko.AgentWakes }
 	| { page: "wakes", wakes: heiko.AgentWakes }
 

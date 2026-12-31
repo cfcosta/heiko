@@ -60,7 +60,7 @@ t.screen(
 		app:desktop()
 		setup_catalog(app)
 		app:host_update({ History = json.decode("[]") })
-		app:open("client-inbox")
+		app:open("client-conversations")
 		t.equal(app:root().owner.package, "heiko-default-root")
 
 		local long_url = "https://example.com/docs/very/long/transcript/path/segment/for/wrapping/check"
@@ -73,7 +73,6 @@ t.screen(
 		})
 
 		click_button(app, "Rich Markdown Run", 244)
-		click_button(app, "Open the run", 244)
 		app:assert_route('Run(RunId("run-rich-md"))')
 		t.equal(app:root().owner.package, "heiko-default-root")
 
@@ -131,7 +130,7 @@ t.screen("client_transcript_text blocks stale anchor revision and unsupported li
 	app:desktop()
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-conversations")
 	t.equal(app:root().owner.package, "heiko-default-root")
 
 	app:seed_run({
@@ -143,7 +142,6 @@ t.screen("client_transcript_text blocks stale anchor revision and unsupported li
 	})
 
 	click_button(app, "Unsafe Links Run", 244)
-	click_button(app, "Open the run", 244)
 	app:assert_route('Run(RunId("run-unsafe-links"))')
 	t.equal(app:root().owner.package, "heiko-default-root")
 

@@ -7,7 +7,6 @@ use heiko_ui_client::binding::MountId;
 use super::{
     agent_keys,
     client_surfaces,
-    inbox,
     issue_editor,
     mounts::SliceMounts,
     native_slots,
@@ -29,8 +28,6 @@ pub(super) struct Input {
     pub(super) models: ui_state::models::Panels,
     pub(super) issue_editor: Option<issue_editor::Editor>,
     pub(super) composer: Option<crate::composer::Slot>,
-    pub(super) inbox_slot: Option<inbox::PluginRows>,
-    pub(super) inbox_preview_slot: Option<inbox::InboxPreview>,
     pub(super) team_chat_slot: Option<native_slots::inbox::TeamChatTranscript>,
     pub(super) team_composer_slot:
         Option<native_slots::inbox::TeamChatComposer>,
@@ -145,8 +142,9 @@ impl Input {
                         .and_then(serde_json::Value::as_bool)
                         != Some(true)
             });
-        let visible_team_chat = visible_team_view
-            .and_then(|_| inbox::mark_active_agent_chat_seen(state));
+        let visible_team_chat = visible_team_view.and_then(|_| {
+            native_slots::inbox::mark_active_agent_chat_seen(state)
+        });
         let team_chat_slot =
             visible_team_chat.as_ref().and_then(|chat_run_id| {
                 let name = visible_team_view
@@ -175,18 +173,13 @@ impl Input {
             inspector_slot,
             transcript,
             models,
-            inbox,
             editor: issue_editor,
         } = ui_state::capture(
             state,
             viewport,
             inspector_drawer_open,
             transcript_position,
-            visible_team_chat.as_ref(),
         );
-        let (inbox_slot, inbox_preview_slot) = inbox
-            .map(|page| (page.notices, page.preview))
-            .unwrap_or_default();
         let phones_pairing_slot =
             native_slots::phones_management::capture(state, &mut ui_state);
         client_surfaces.populate_state(&mut ui_state);
@@ -229,14 +222,7 @@ impl Input {
             setup_provider_slot,
             models,
             issue_editor,
-            composer: crate::composer::Slot::capture(
-                state,
-                inbox_preview_slot
-                    .as_ref()
-                    .and_then(inbox::InboxPreview::waiting_run),
-            ),
-            inbox_slot,
-            inbox_preview_slot,
+            composer: crate::composer::Slot::capture(state),
             team_chat_slot,
             team_composer_slot,
             inspector_slot,
@@ -295,7 +281,6 @@ impl Input {
                 self.plugin_details_settings.is_some(),
                 native_slots::plugin_details::PLUGIN_DETAILS_SETTINGS_SLOT,
             ),
-            (self.inbox_preview_slot.is_some(), native_slots::inbox::BODY),
             (
                 self.team_chat_slot.is_some(),
                 native_slots::inbox::TEAM_CHAT_BODY,
@@ -304,7 +289,6 @@ impl Input {
                 self.team_composer_slot.is_some(),
                 native_slots::inbox::TEAM_CHAT_COMPOSER,
             ),
-            (self.inbox_slot.is_some(), native_slots::inbox::PLUGIN_ROWS),
             (self.composer.is_some(), crate::composer::SLOT),
             (
                 self.inspector_slot.is_some(),

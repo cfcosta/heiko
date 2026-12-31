@@ -147,7 +147,7 @@ t.screen(
 	"client_tool_artifacts_edits_images_unavailable_and_layout_switches",
 	function(app)
 		app:desktop()
-		app:open("client-inbox")
+		app:open("client-home")
 		require_client_root(app)
 		app:take_events()
 
@@ -196,7 +196,7 @@ t.screen(
 	"client_tool_artifacts_isolates_preview_error_and_drops_removed_artifact",
 	function(app)
 		app:desktop()
-		app:open("client-inbox")
+		app:open("client-home")
 		require_client_root(app)
 		app:take_events()
 

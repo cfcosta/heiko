@@ -61,7 +61,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		click(app, "composer-slash-btn")
 		app:assert_visible("slash-popover")
 		app:key("escape")
-		ui.click_button(app, "Inbox")
+		ui.click_button(app, "Issues")
 		ui.click_button(app, "New run")
 		t.equal(draft(app), "keep me")
 	end)
@@ -72,7 +72,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			click(app, "slash-" .. cmd)
 			if cmd == "clear" then
 				t.equal(draft(app), "")
-				ui.click_button(app, "Inbox")
+				ui.click_button(app, "Issues")
 			else
 				app:assert_route("Models")
 			end

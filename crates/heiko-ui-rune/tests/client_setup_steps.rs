@@ -419,7 +419,7 @@ end }
     assert!(has_text(&runner, "Sign in with GitHub"));
     // Skipping GitHub advances straight to Inbox without requesting repos.
     click(&mut runner, "Skip for now");
-    assert_eq!(route(&runner), Route::inbox());
+    assert_eq!(route(&runner), Route::board());
     quiet(&mut runner);
 
     // Connecting GitHub during onboarding advances to Inbox without RefreshRepos.
@@ -432,7 +432,7 @@ end }
     click(&mut runner, "Skip for now");
     assert_eq!(route(&runner), forge_route);
     click(&mut runner, "Continue");
-    assert_eq!(route(&runner), Route::inbox());
+    assert_eq!(route(&runner), Route::board());
     quiet(&mut runner);
 
     // Already signed in to GitHub: onboarding skips the forge step automatically.
@@ -443,6 +443,6 @@ end }
     runner.settle();
     click(&mut runner, "Get started");
     click(&mut runner, "Skip for now");
-    assert_eq!(route(&runner), Route::inbox());
+    assert_eq!(route(&runner), Route::board());
     quiet(&mut runner);
 }

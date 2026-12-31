@@ -57,7 +57,7 @@ local function both(name, check)
 		local min_x = mode == "desktop" and 244 or nil
 		t.screen(name .. " on " .. mode, function(app)
 			app[mode](app)
-			app:open("inbox")
+			app:open("issues")
 			check(app, min_x)
 		end)
 	end
@@ -143,7 +143,7 @@ end
 for _, offline in ipairs({ true, false }) do
 	t.screen("#142 local folder entry with forge offline=" .. tostring(offline), function(app)
 		app:desktop()
-		app:open("inbox")
+		app:open("issues")
 		search(app, "repositories")
 		local local_btn = assert(ui.find_button(app, "Add local folder", 244), "missing Add local folder button")
 		app:assert_hittable(local_btn.id)

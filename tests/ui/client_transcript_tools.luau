@@ -40,7 +40,7 @@ end
 local function seed_background_run(app)
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-conversations")
 	t.equal(app:root().owner.package, "heiko-default-root")
 	app:seed_run({
 		id = "run-bg",
@@ -50,7 +50,6 @@ local function seed_background_run(app)
 		prompt = "Start builds",
 	})
 	click_button(app, "Background builds", 244)
-	click_button(app, "Open the run", 244)
 	app:assert_route('Run(RunId("run-bg"))')
 
 	local cmds = {
@@ -99,7 +98,7 @@ t.screen("client_transcript_tools completes second duplicate-named tool first, p
 	app:desktop()
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-conversations")
 	t.equal(app:root().owner.package, "heiko-default-root")
 
 	app:seed_run({
@@ -110,7 +109,6 @@ t.screen("client_transcript_tools completes second duplicate-named tool first, p
 		prompt = "Run two identical commands",
 	})
 	click_button(app, "Duplicate tool calls", 244)
-	click_button(app, "Open the run", 244)
 	app:assert_route('Run(RunId("run-dup"))')
 	t.equal(app:root().owner.package, "heiko-default-root")
 
@@ -186,7 +184,7 @@ t.screen("client_transcript_tools isolates provider withdrawal, late cross-run u
 	app:desktop()
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-conversations")
 	t.equal(app:root().owner.package, "heiko-default-root")
 
 	app:seed_run({
@@ -205,7 +203,6 @@ t.screen("client_transcript_tools isolates provider withdrawal, late cross-run u
 	})
 
 	click_button(app, "Run One Tools", 244)
-	click_button(app, "Open the run", 244)
 	app:assert_route('Run(RunId("run-one"))')
 
 	app:run_event({

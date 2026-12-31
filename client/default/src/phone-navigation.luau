@@ -81,7 +81,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		else primary_row
 
 	local tabs: {heiko.Piece} = {}
-	local labels: {Tab} = {"inbox", "issues", "chats", "more"}
+	local labels: {Tab} = {"issues", "active", "chats", "more"}
 	for _, tab in labels do
 		local name = string.upper(string.sub(tab, 1, 1)) .. string.sub(tab, 2)
 		local action = if tab == "more"
@@ -91,9 +91,9 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		local tab_style: heiko.Style = {
 			accessible_name = name,
 			selected = selected,
-			icon = if tab == "chats" then "chat" else tab,
+			icon = if tab == "chats" then "chat" elseif tab == "active" then "runs" else tab,
 		}
-		if tab == "inbox" and phone.attention > 0 then
+		if tab == "active" and phone.attention > 0 then
 			tab_style.badge = tostring(phone.attention)
 		end
 		table.insert(tabs, ui.style(ui.button(name, action, "phone-tab-" .. tab), tab_style))

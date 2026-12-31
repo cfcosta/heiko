@@ -104,7 +104,7 @@ t.screen("run transcript renders markdown headings, bold, code, lists, and table
 		},
 	})
 	app:desktop()
-	app:open("inbox")
+	app:open("issues")
 	ui.click_button(app, "Audit valuations")
 	app:assert_layout_clean()
 

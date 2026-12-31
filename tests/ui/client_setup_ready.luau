@@ -23,7 +23,7 @@ t.screen("client_setup_ready retries the exact clone without scheduling a run", 
 		ui.click(app, "Back to repositories")
 		checkout.complete(app, retry, "Added")
 		checkout.complete(app, retry, "Failed")
-		app:assert_route("Inbox { done: false, item: None }")
+		app:assert_route("Issues { view: Board, column: None, filters: {} }")
 		t.equal(app:take_events(), {})
 	end
 end)

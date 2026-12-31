@@ -87,11 +87,11 @@ fn discard_and_send_now_ask_the_remote() {
 
 #[test]
 fn the_header_marks_what_waits_and_opens_it() {
-    let mut runner = phone(Route::inbox(), waiting());
+    let mut runner = phone(Route::board(), waiting());
     assert!(button_by_label(&runner, "2 unsent").is_some());
     click_label(&mut runner, "2 unsent");
     assert_eq!(route(&runner), Route::Pair(PairStep::Paired));
 
-    let runner = phone(Route::inbox(), Vec::new());
+    let runner = phone(Route::board(), Vec::new());
     assert!(!has_text_substr(&runner, "unsent"));
 }

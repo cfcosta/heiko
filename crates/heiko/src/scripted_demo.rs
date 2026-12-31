@@ -242,10 +242,8 @@ fn build_demo_api(
                     Some(DemoEffect::StartSetup(SetupStep::Cloning))
                 }
                 "new-run" | "new" => Some(DemoEffect::Navigate(Route::NewRun)),
-                "inbox" => Some(DemoEffect::Navigate(Route::Inbox {
-                    done: false,
-                    item: None,
-                })),
+                "home" => Some(DemoEffect::Navigate(Route::Home)),
+                "issues" => Some(DemoEffect::Navigate(Route::board())),
                 "models" => Some(DemoEffect::Navigate(Route::Models)),
                 "plugins" => Some(DemoEffect::Navigate(Route::Plugins)),
                 "repositories" => {

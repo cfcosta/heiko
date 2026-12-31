@@ -70,7 +70,7 @@ local function enter(app, phone, via)
 	else
 		app:desktop()
 	end
-	local screens = { sidebar = "inbox", conversations = "inbox", search = "new-run", recent = "new-run" }
+	local screens = { sidebar = "issues", conversations = "issues", search = "new-run", recent = "new-run" }
 	app:open(screens[via] or via)
 	local min_x = (not phone) and 244 or nil
 	if via == "search" then
@@ -102,6 +102,7 @@ local function enter(app, phone, via)
 			{ id = fixtures.scope("docbert"), name = "docbert" },
 		}) })
 		fixtures.seed_waiting(app, "mine-recent", "Personal writing", "Write a note")
+		if not phone then ui.click_button(app, "Personal") end
 		ui.click_button(app, "New run")
 		app:assert_route("NewRun")
 		t.equal(app:active_owner(), "personal")

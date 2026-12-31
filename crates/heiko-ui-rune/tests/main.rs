@@ -65,7 +65,7 @@ fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
             &HostUpdate::Snapshot(Box::new(snapshot.clone())),
             1,
         );
-        assert_eq!(state.route(), Route::inbox());
+        assert_eq!(state.route(), Route::board());
         assert!(state.active_run_id().is_none());
         let own = RunId("run-2".into());
         state.navigate_workspace(Route::Run(own.clone()));
@@ -136,7 +136,7 @@ impl ShellStateMachine {
 
         let target = tc.draw(
             gs::sampled_from(&[
-                Route::inbox(),
+                Route::Home,
                 Route::board(),
                 Route::Conversations,
                 Route::More,

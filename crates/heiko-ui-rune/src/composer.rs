@@ -39,7 +39,6 @@ pub(crate) const SLOT: &str = "composer";
 enum Placement {
     NewRun,
     Run(Box<AtRun>),
-    Inbox,
 }
 
 /// A frame offers a composer only with a concrete submission target.
@@ -52,10 +51,7 @@ pub(crate) struct Slot {
 }
 
 impl Slot {
-    pub(crate) fn capture(
-        state: &RuneShellState,
-        preview: Option<&heiko_agent::tool::RunId>,
-    ) -> Option<Self> {
+    pub(crate) fn capture(state: &RuneShellState) -> Option<Self> {
         state.with_workspace(|ws| {
             let placement = match ws.composer_target()? {
                 ComposerTarget::NewRun => Placement::NewRun,
@@ -63,9 +59,6 @@ impl Slot {
                     if matches!(ws.route(), Route::Run(_)) =>
                 {
                     Placement::Run(Box::new(AtRun { run: run.info() }))
-                }
-                ComposerTarget::Reply(run) if Some(&run.id) == preview => {
-                    Placement::Inbox
                 }
                 ComposerTarget::Reply(_) => return None,
             };
@@ -99,9 +92,6 @@ impl Slot {
             }
             Placement::Run(run) => {
                 run_footer(state, run, &editor, layout, theme)
-            }
-            Placement::Inbox => {
-                draw_composer(state, layout, theme, Composer::Inbox, &editor)
             }
         }
     }
@@ -159,7 +149,6 @@ impl Editor {
 enum Composer<'a> {
     NewRun,
     Chat(&'a str),
-    Inbox,
 }
 
 /// Fits eight full slash rows (border + padding + 8 rows + 7 gaps) without
@@ -406,14 +395,6 @@ fn draw_composer(
         Composer::NewRun => ("Describe the task", ComposerLook::New),
         Composer::Chat(placeholder) => (
             placeholder,
-            if layout.is_phone() {
-                ComposerLook::Phone
-            } else {
-                ComposerLook::Run
-            },
-        ),
-        Composer::Inbox => (
-            "Or answer in your own words",
             if layout.is_phone() {
                 ComposerLook::Phone
             } else {

@@ -89,7 +89,8 @@ impl NavigationModel {
         ws.apply(&HostUpdate::Run(Box::new(r1)), 2);
         ws.apply(&HostUpdate::Run(Box::new(r2)), 3);
         let routes = vec![
-            Route::inbox(),
+            Route::Home,
+            Route::board(),
             Route::NewRun,
             Route::Conversations,
             Route::Models,
@@ -99,9 +100,10 @@ impl NavigationModel {
             Route::Run(RunId("r-2".into())),
             Route::issue("iss-1"),
         ];
+        let route = ws.route().clone();
         Self {
             ws,
-            route: Route::inbox(),
+            route,
             back_stack: Vec::new(),
             routes,
             clock: 10,
@@ -141,7 +143,10 @@ impl NavigationModel {
     #[rule(weight = 3)]
     fn go_back(&mut self, _tc: TestCase) {
         self.ws.go_back();
-        self.route = self.back_stack.pop().unwrap_or_else(Route::inbox);
+        self.route = self
+            .back_stack
+            .pop()
+            .unwrap_or_else(|| Route::default_for(self.ws.owner));
     }
 
     #[rule(weight = 2)]
@@ -175,7 +180,14 @@ impl NavigationModel {
         };
         self.ws.select_owner(id);
         if !screen_matches {
-            self.model_navigate(Route::inbox());
+            let default = Route::default_for(id);
+            if self.route == Route::Home
+                || matches!(self.route, Route::Issues { .. })
+            {
+                self.route = default;
+            } else {
+                self.model_navigate(default);
+            }
         }
         assert_eq!(self.ws.owner, id);
     }

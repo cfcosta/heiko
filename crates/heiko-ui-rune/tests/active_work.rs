@@ -155,7 +155,7 @@ fn stop_cancels_and_close_closes_on_every_device() {
 #[test]
 fn the_sidebar_and_more_reach_it_and_count_what_needs_you() {
     let mut desk = RuneScreenRunner::new(state(DESKTOP.0), DESKTOP);
-    desk.state_mut().navigate_workspace(Route::inbox());
+    desk.state_mut().navigate_workspace(Route::board());
     desk.invalidate();
     desk.settle();
     click_label(&mut desk, "Active work");
@@ -191,7 +191,7 @@ fn sidebar_active_work_badge_excludes_finished_and_stopped_runs() {
         // Mark as viewed so unread == 0 (Idle lane, not NeedsYou).
         state.navigate_workspace(Route::Run(RunId(id.into())));
     }
-    state.navigate_workspace(Route::inbox());
+    state.navigate_workspace(Route::board());
     state.take_workspace_events();
     install_default_root(&mut state);
 

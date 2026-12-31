@@ -47,7 +47,6 @@ impl UiCommand {
             || kind.starts_with("conversation_")
             || kind.starts_with("sidebar_")
             || kind.starts_with("phone_")
-            || kind.starts_with("inbox_")
             || kind.starts_with("plugin_directory_")
         {
             serde_json::from_value(value).ok().map(Self::Nav)
@@ -254,7 +253,7 @@ pub enum PhoneAction {
     Outbox,
 }
 
-/// Sidebar, phone navigation, active work, conversations and inbox commands.
+/// Sidebar, phone navigation, active work, and conversations commands.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NavCommand {
@@ -278,25 +277,6 @@ pub enum NavCommand {
     },
     PhoneTab {
         tab: crate::route::Tab,
-    },
-    InboxTab {
-        done: bool,
-    },
-    InboxNewRun,
-    InboxSelect {
-        row: String,
-    },
-    InboxPreview {
-        row: String,
-    },
-    InboxPreviewOpenRun {
-        run: String,
-    },
-    InboxPreviewSend {
-        run: String,
-    },
-    InboxPreviewAnswer {
-        id: String,
     },
     PluginDirectoryOpen {
         package: String,
@@ -505,8 +485,12 @@ mod tests {
             Some(UiCommand::Setup(SetupCommand::SetupStart))
         );
         assert_eq!(
-            UiCommand::from_value(json!({ "kind": "inbox_new_run" })),
-            Some(UiCommand::Nav(NavCommand::InboxNewRun))
+            UiCommand::from_value(
+                json!({ "kind": "active_work_open", "run": "r1" })
+            ),
+            Some(UiCommand::Nav(NavCommand::ActiveWorkOpen {
+                run: "r1".into()
+            }))
         );
         assert_eq!(
             UiCommand::from_value(json!({ "kind": "inspector_toggle" })),

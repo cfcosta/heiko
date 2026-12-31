@@ -187,7 +187,7 @@ end)
 
 t.screen("issues sidebar, board, list, and detail navigation work cleanly", function(app)
 	app:desktop()
-	app:open("inbox")
+	app:open("issues")
 
 	-- Open Issues from the sidebar.
 	ui.click_button(app, "Issues")
@@ -298,7 +298,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 
 	t.screen(mode .. " direct issue link returns to board without reopening detail", function(app)
 		app[mode](app)
-		app:open("inbox")
+		app:open("conversations")
 		local origin = app:route()
 		ui.click_button(app, "Search")
 		app:type("is-14cd")

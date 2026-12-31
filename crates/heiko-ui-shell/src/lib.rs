@@ -19,13 +19,11 @@ pub use types::{
     ComposerImage,
     DesktopAction,
     FetchedTreeCache,
-    ResolvedInboxItem,
     RunAlert,
     RunId,
     ShellAction,
     ShellEvent,
     ShellLayout,
-    WaitingInboxRun,
 };
 
 #[cfg(test)]

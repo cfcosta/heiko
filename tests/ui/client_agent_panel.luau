@@ -72,7 +72,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		"client_agent_panel " .. mode .. " renders banner, inspector summary, long events, and exact actions",
 		function(app)
 			app[mode](app)
-			app:open("client-inbox")
+			app:open("client-home")
 			app:open("agents")
 			require_client_root(app)
 			app:assert_layout_clean()
@@ -172,7 +172,7 @@ end
 
 t.screen("client_agent_panel omits agent panel on ordinary non-agent runs", function(app)
 	app:desktop()
-	app:open("client-inbox")
+	app:open("client-home")
 	app:open("run")
 	require_client_root(app)
 	app:assert_layout_clean()

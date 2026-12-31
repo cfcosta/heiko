@@ -8,11 +8,7 @@ use std::{
 };
 
 use heiko_ui_data::theme::{NARROW_MAX_PX, PHONE_MAX_PX};
-use heiko_ui_state::{
-    models::Speed,
-    route::{InboxSelection, Route},
-    run_display::RunDisplay,
-};
+use heiko_ui_state::{models::Speed, route::Route};
 use serde::{Deserialize, Serialize};
 
 use crate::machines::ComposerPopover;
@@ -60,25 +56,6 @@ pub enum DesktopAction {
     OpenUrl(String),
     RevealPath(PathBuf),
     OpenPath(PathBuf),
-}
-
-/// On-demand view of a waiting run in the Inbox, computed from `HeadlessWorkspace`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WaitingInboxRun {
-    pub run_id: heiko_agent::tool::RunId,
-    pub title: String,
-    pub summary: String,
-    pub display: RunDisplay,
-}
-
-/// Resolved attention item shown on the Inbox Done tab.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedInboxItem {
-    pub id: InboxSelection,
-    pub run_id: Option<heiko_agent::tool::RunId>,
-    pub title: String,
-    pub summary: String,
-    pub resolution: String,
 }
 
 /// One image attached to the prompt composer (e.g. via clipboard paste).
@@ -203,8 +180,6 @@ pub enum ShellAction {
     SelectIssue(Option<String>),
     SelectCheckout(Option<heiko_ui_plugin::RepoId>),
     ToggleInspectorEvents,
-    SelectInboxItem(InboxSelection),
-    SetInboxDone(bool),
 }
 
 /// Shared cache of resolved [`heiko_ui_plugin::tree::Node::Fetched`] subtrees

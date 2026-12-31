@@ -120,7 +120,7 @@ fn workspace(width: f32) -> RuneShellState {
         );
     }
     state.select_owner(heiko_ui_plugin::OwnerId::Personal);
-    state.navigate_workspace(Route::inbox());
+    state.navigate_workspace(Route::board());
     state.take_workspace_events();
     state
 }
@@ -288,7 +288,7 @@ end }
     runner.state_mut().take_workspace_events();
     press(&mut runner, Key::Enter);
     press(&mut runner, Key::Enter);
-    assert_eq!(route(runner.state()), Route::inbox());
+    assert_eq!(route(runner.state()), Route::board());
     assert!(runner.state().overlay.is_search());
     assert!(runner.state_mut().take_events().is_empty());
     assert!(runner.state_mut().take_workspace_events().is_empty());
@@ -298,7 +298,7 @@ end }
     press(&mut runner, Key::Text("Open alternate".into()));
     runner.ime(Ime::Preedit("続".into(), Some((3, 3)), Vec::new()));
     press(&mut runner, Key::Enter);
-    assert_eq!(route(runner.state()), Route::inbox());
+    assert_eq!(route(runner.state()), Route::board());
     assert!(runner.state().overlay.is_search());
     runner.ime(Ime::Commit(" ".into()));
     press(&mut runner, Key::Enter);
@@ -381,7 +381,7 @@ fn client_activation_lifetime_repeats_native_clicks_on_one_root_mount() {
                 Route::Run(RunId("run-a".into()))
             );
             click(&mut runner, "Layout back");
-            assert_eq!(route(runner.state()), Route::inbox());
+            assert_eq!(route(runner.state()), Route::board());
             assert_eq!(mount(), original);
             runner.state_mut().take_workspace_events();
         }
@@ -460,7 +460,7 @@ end }
     runner.settle();
     shown(&runner, "offline:personal:Open alpha");
     assert!(runner.state_mut().take_workspace_events().is_empty());
-    runner.state_mut().navigate_workspace(Route::inbox());
+    runner.state_mut().navigate_workspace(Route::board());
     runner.invalidate();
     runner.settle();
     shown(&runner, "No selected run");
@@ -622,14 +622,14 @@ end }
     };
     old.press(&mut state, captured);
     assert_eq!(route(&state), Route::Run(RunId("run-a".into())));
-    state.navigate_workspace(Route::inbox());
+    state.navigate_workspace(Route::board());
     state.take_workspace_events();
 
     let mut next = Roots::default();
     package(&mut next, "next", 1, "ui.with_header(bar, content)");
     state.choose_root(&next, &choice("next")).unwrap();
     old.press(&mut state, captured);
-    assert_eq!(route(&state), Route::inbox());
+    assert_eq!(route(&state), Route::board());
     assert!(state.take_workspace_events().is_empty());
 }
 
@@ -750,7 +750,7 @@ end }
             );
         }
         live.lock().unwrap().press(runner.state_mut(), captured);
-        assert_eq!(route(runner.state()), Route::inbox());
+        assert_eq!(route(runner.state()), Route::board());
         assert!(runner.state_mut().take_workspace_events().is_empty());
     }
 

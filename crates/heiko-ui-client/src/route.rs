@@ -155,28 +155,8 @@ record!(PageAddress {
     2 => params: BTreeMap<String, String>,
 });
 
-tagged!(
-    #[derive(Hash)]
-    InboxSelection, "kind" {
-        0 => Run = "run" { 0 => id: String },
-        1 => Notice = "notice" { 0 => provider: String, 1 => id: String },
-    }
-);
-
-impl InboxSelection {
-    pub fn run(id: impl ToString) -> Self {
-        Self::Run { id: id.to_string() }
-    }
-    pub fn notice(provider: &str, id: &str) -> Self {
-        Self::Notice {
-            provider: provider.into(),
-            id: id.into(),
-        }
-    }
-}
-
 tagged!(Route, "route" {
-    0 => Inbox = "inbox" { 0 => done: bool, 1 => item: Option<InboxSelection> },
+    0 => Home = "home",
     1 => Run = "run" { 0 => run: String },
     2 => NewRun = "new_run",
     3 => Conversations = "conversations",
@@ -215,7 +195,7 @@ choice!(IssuesView {
 });
 
 choice!(Tab {
-    0 => Inbox = "inbox",
+    0 => Active = "active",
     1 => Issues = "issues",
     2 => Chats = "chats",
     3 => More = "more",
@@ -223,7 +203,7 @@ choice!(Tab {
 
 impl Tab {
     pub const ALL: [Self; 4] =
-        [Self::Inbox, Self::Issues, Self::Chats, Self::More];
+        [Self::Issues, Self::Active, Self::Chats, Self::More];
 }
 
 pub const LUAU_TYPES: &[&str] = &[
@@ -232,6 +212,5 @@ pub const LUAU_TYPES: &[&str] = &[
     PairStep::LUAU,
     IssuesView::LUAU,
     Tab::LUAU,
-    InboxSelection::LUAU,
     Route::LUAU,
 ];

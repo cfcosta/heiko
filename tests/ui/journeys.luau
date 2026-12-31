@@ -136,7 +136,7 @@ t.screen("desktop onboarding recovers from repository and clone failures and ope
 	host:step()
 	app:assert_visible("Continue")
 	app:click("Continue")
-	app:assert_route("Inbox { done: false, item: None }")
+	app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	for _, event in app:take_events() do assert(event ~= "RefreshRepos") end
 	app:click("Repositories")
 	app:click("Add a repository")
@@ -188,7 +188,7 @@ t.screen("desktop chat journey creates, switches, steers, and cancels runs", fun
 	-- Exit setup into NewRun.
 	app:click("Get started")
 	app:click("Continue")
-	app:assert_route("Inbox { done: false, item: None }")
+	app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	ui.click_button(app, "New run")
 	app:assert_route("NewRun")
 
@@ -260,7 +260,7 @@ t.screen("phone onboarding clones a selected repository and opens the workspace"
 	app:assert_visible("Continue")
 	app:assert_layout_clean()
 	app:click("Continue")
-	app:assert_route("Inbox { done: false, item: None }")
+	app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	for _, event in app:take_events() do assert(event ~= "RefreshRepos") end
 	app:click("More")
 	app:click("Repositories")
@@ -300,7 +300,7 @@ t.screen("phone chat journey creates, switches, steers, and cancels runs", funct
 	-- Exit setup into NewRun.
 	app:click("Get started")
 	app:click("Continue")
-	app:assert_route("Inbox { done: false, item: None }")
+	app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	ui.click_button(app, "New run")
 	app:assert_route("NewRun")
 	app:assert_layout_clean()

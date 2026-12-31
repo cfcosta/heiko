@@ -370,7 +370,7 @@ impl LaunchModel {
         match to {
             0 => drop(ws.navigate(Route::NewRun)),
             1 => drop(ws.navigate(Route::Conversations)),
-            2 => drop(ws.navigate(Route::inbox())),
+            2 => drop(ws.navigate(Route::board())),
             _ => {
                 let owner = owners()[usize::from(tc.draw(gs::booleans()))];
                 drop(ws.select_owner(owner));

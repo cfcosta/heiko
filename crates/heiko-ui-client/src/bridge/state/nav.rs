@@ -1,7 +1,6 @@
 //! Typed bridge state structs for Nav, Lists & Discovery screens:
 //! `active_work`, `conversations`, `sidebar`, `phone_drawer`, `phone_navigation`,
-//! `more`, `inbox_list`, `inbox_preview`, and
-//! `plugin_directory`.
+//! `more`, and `plugin_directory`.
 
 use serde::Serialize;
 
@@ -93,46 +92,6 @@ pub struct PhoneNavigationState {
     pub unsent: usize,
     pub details: bool,
     pub has_run_banners: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct InboxListRow {
-    pub id: String,
-    pub item: crate::route::InboxSelection,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub run: Option<String>,
-    pub title: String,
-    pub caption: String,
-    pub selected: bool,
-    pub status: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub timestamp: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct InboxListState {
-    pub revision: String,
-    pub waiting: usize,
-    pub done: usize,
-    pub showing_done: bool,
-    pub loaded: bool,
-    pub rows: Vec<InboxListRow>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct InboxPreviewAnswer {
-    pub id: String,
-    pub label: String,
-    pub primary: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct InboxPreviewState {
-    pub title: String,
-    pub caption: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub run: Option<String>,
-    pub answers: Vec<InboxPreviewAnswer>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

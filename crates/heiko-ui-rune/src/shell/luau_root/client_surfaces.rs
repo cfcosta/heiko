@@ -52,7 +52,7 @@ use crate::{
 
 fn convert_route(route: &Route) -> SurfaceRoute {
     match route {
-        Route::Inbox { done, .. } => SurfaceRoute::Inbox { done: *done },
+        Route::Home => SurfaceRoute::Home,
         Route::Issue { .. } | Route::Issues { .. } => SurfaceRoute::Issues,
         Route::Run(id) => SurfaceRoute::Run(id.clone()),
         Route::PullRequest(id) => SurfaceRoute::PullRequest(id.clone()),

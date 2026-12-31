@@ -10,7 +10,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		"client_issue_board " .. mode .. " picks column and filter, switches to List, and returns from an issue",
 		function(app)
 			app[mode](app)
-			app:open("client-inbox")
+			app:open("client-home")
 			app:open("issues-board")
 			app:take_events()
 			require_client_root(app)
@@ -106,7 +106,7 @@ end
 for _, mode in { "desktop", "phone" } do
 	t.screen("client_issue_board " .. mode .. " keeps proposed moves separate from issue selection", function(app)
 		app[mode](app)
-		app:open("client-inbox")
+		app:open("client-home")
 		app:open("issues-proposed")
 		app:take_events()
 		require_client_root(app)

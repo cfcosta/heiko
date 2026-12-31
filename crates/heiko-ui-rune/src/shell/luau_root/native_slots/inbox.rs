@@ -1,7 +1,8 @@
-//! Native plugin-row and preview slots backing the Inbox list and preview pane.
+//! Native slots backing the desktop `Chat with <agent>` right rail.
 
 use std::collections::BTreeSet;
 
+use heiko_agent::tool::RunId;
 use heiko_ai::responses::request::ReasoningEffort;
 use heiko_ui_data::theme::ToolKind;
 use heiko_ui_kit_rune::{
@@ -12,8 +13,6 @@ use heiko_ui_kit_rune::{
         Type,
         Weight,
         control,
-        radius,
-        size,
         sp,
         text_style,
         text_style_weighted,
@@ -36,29 +35,36 @@ use crate::{
     shell::luau_root::{
         ContentFrame,
         client_surfaces::try_dispatch,
-        inbox::{
-            InboxPreview,
-            PluginRows,
-            Target,
-            apply_choice,
-            choices,
-            origin,
-        },
-        plugin_helpers::{
-            ScopedSlotSpec,
-            draw_scoped_plugin_node,
-            read_overview,
-        },
-        scoped_plugin,
+        plugin_helpers::read_overview,
     },
-    state::{InboxNotice, ShellAction},
 };
 
-pub(crate) const PLUGIN_ROWS: &str = "native/inbox-plugin-rows";
-pub(crate) const BODY: &str = "native/inbox-preview-body";
 pub(crate) const TEAM_CHAT_BODY: &str = "native/team-chat-body";
 pub(crate) const TEAM_CHAT_COMPOSER: &str = "native/team-message";
-pub(crate) const FETCH_PREFIX: &str = "heiko-inbox-preview/";
+
+pub(in crate::shell::luau_root) fn mark_active_agent_chat_seen(
+    state: &RuneShellState,
+) -> Option<RunId> {
+    let chat = state.with_workspace(|ws| {
+        let overview = read_overview(ws)?;
+        let agent = overview.owner(ws.owner)?;
+        agent.chat.as_deref().map(|id| RunId(id.into()))
+    })?;
+    state.mark_run_seen(&chat);
+    Some(chat)
+}
+
+impl RuneShellState {
+    pub(crate) fn notice_count(&self) -> usize {
+        self.with_workspace(|ws| {
+            read_overview(ws)
+                .into_iter()
+                .flat_map(|overview| overview.notice_agents(ws.owner))
+                .map(|agent| agent.notices.len())
+                .sum()
+        })
+    }
+}
 
 /// Backing slot for the desktop `Chat with <agent>` right rail so it renders
 /// the real transcript (Markdown prose, Spine tool/codemode cards, notices,
@@ -505,201 +511,6 @@ fn submit_team_message(
         return;
     }
     try_dispatch(state, &json!({ "kind": "agent_message", "token": token }));
-}
-
-impl PluginRows {
-    pub(crate) fn draw_plugins(&self, installation: u64, theme: &Theme) -> El {
-        let mut group = col()
-            .key("inbox-plugin-rows")
-            .w_full()
-            .min_h(0.0)
-            .my(sp(1.0))
-            .fill(theme.card)
-            .border(size::LINE, theme.border)
-            .radius(radius::BOX)
-            .clip_rounded(radius::BOX)
-            .scroll(Default::default())
-            .children(self.plugins.iter().map(|notice| {
-                inbox_plugin_row(notice, self, installation, theme)
-            }));
-        if self.has_run_rows {
-            group = group.max_h(if self.compact { 192.0 } else { 260.0 });
-        } else {
-            group = group.grow(1.0);
-        }
-        group
-    }
-}
-
-impl InboxPreview {
-    pub(crate) fn mount_spec(&self) -> Option<ScopedSlotSpec<'_>> {
-        match &self.target {
-            Target::Plugin(notice) => Some(ScopedSlotSpec {
-                scope: &self.scope,
-                provider: notice.provider,
-                fetch_prefix: FETCH_PREFIX,
-            }),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn draw_body(
-        &self,
-        state: &RuneShellState,
-        frame: &ContentFrame<'_>,
-        plugin: Option<&scoped_plugin::Mounted>,
-    ) -> Option<El> {
-        match &self.target {
-            Target::Waiting(_) | Target::Done(_) => {
-                Some(self.transcript(state, frame))
-            }
-            Target::Plugin(notice) => {
-                let provider = notice.provider;
-                let item = &notice.item;
-                let mounted = plugin?;
-                let origin = origin(self.scope.owner, item);
-                let width = if frame.layout.is_phone() {
-                    frame.viewport.0 - 32.0
-                } else {
-                    frame.viewport.0 - 570.0
-                };
-                Some(col().w_full().min_w(0.0).child(draw_scoped_plugin_node(
-                    state,
-                    origin,
-                    provider,
-                    mounted.key(),
-                    &item.detail,
-                    width.max(160.0),
-                    mounted,
-                )))
-            }
-        }
-    }
-}
-
-fn inbox_plugin_row(
-    notice: &InboxNotice,
-    rows: &PluginRows,
-    installation: u64,
-    t: &Theme,
-) -> El {
-    let plugin = notice.provider;
-    let pitem = &notice.item;
-    let key = format!("inbox-plugin-{plugin}-{}", pitem.id);
-    let scope = &rows.scope;
-    let current = {
-        let scope = scope.clone();
-        let id = pitem.id.clone();
-        let run = pitem.run.clone();
-        let issue = pitem.issue.clone();
-        move |state: &RuneShellState| {
-            if !scope.accepts(state, installation) {
-                return None;
-            }
-            state.plugin_inbox_items().into_iter().find(|notice| {
-                notice.provider == plugin
-                    && notice.item.id == id
-                    && notice.item.run == run
-                    && notice.item.issue == issue
-            })
-        }
-    };
-    let resolve = current.clone();
-    let selected = notice.selection();
-    let label = pieces::btn(&pitem.title, BtnKind::Ghost, BtnSize::Small, t)
-        .key(format!("inbox-plugin-preview-{plugin}-{}", pitem.id))
-        .on_press(move |state: &mut RuneShellState| {
-            if resolve(state).is_some() {
-                state.apply(ShellAction::SelectInboxItem(selected.clone()));
-            }
-        });
-    let mut card = col()
-        .key(key)
-        .w_full()
-        .min_w(0.0)
-        .px(sp(3.5))
-        .py(sp(2.5))
-        .gap(sp(1.5))
-        .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
-        .child(label);
-    if !pitem.line.is_empty() {
-        card = card.child(
-            text(&pitem.line)
-                .font(text_style(Type::CAPTION))
-                .color(t.muted)
-                .wrap(),
-        );
-    }
-    let mut actions = choices(scope.owner, notice).peekable();
-    if actions.peek().is_some() {
-        let mut btns = row().w_full().min_w(0.0).gap(sp(1.5)).flex_wrap();
-        for (id, act) in actions {
-            let resolve = current.clone();
-            btns = btns.child(
-                pieces::btn(
-                    act.label(),
-                    if act.primary() {
-                        BtnKind::Primary
-                    } else {
-                        BtnKind::Secondary
-                    },
-                    BtnSize::Small,
-                    t,
-                )
-                .key(format!("inbox-plugin-act-{id}"))
-                .focusable(true)
-                .on_press(move |state: &mut RuneShellState| {
-                    if let Some(current) = resolve(state) {
-                        apply_choice(state, &current, &id);
-                    }
-                }),
-            );
-        }
-        card = card.child(btns);
-    }
-    card
-}
-
-impl InboxPreview {
-    fn transcript(
-        &self,
-        state: &RuneShellState,
-        frame: &ContentFrame<'_>,
-    ) -> El {
-        let t = frame.theme;
-        let mut detail =
-            col().w_full().max_w(size::THREAD).min_w(0.0).gap(sp(2.5));
-        if let Target::Done(entry) = &self.target {
-            if !entry.resolution.is_empty() {
-                detail = detail.child(
-                    text(&entry.resolution)
-                        .font(text_style_weighted(Type::BODY, Weight::SEMIBOLD))
-                        .color(t.text)
-                        .wrap(),
-                );
-            }
-            if !entry.summary.is_empty() {
-                detail = detail.child(
-                    text(&entry.summary)
-                        .font(text_style(Type::BODY))
-                        .color(t.text_soft)
-                        .wrap(),
-                );
-            }
-        }
-        let detail = state.with_workspace(|ws| {
-            let Some(run) = self.open_run().and_then(|id| ws.owned_run(id))
-            else {
-                return detail;
-            };
-            detail.children(run.items.iter().enumerate().filter_map(
-                |(idx, item)| {
-                    render_run_item(idx, item, frame.layout.is_phone(), true, t)
-                },
-            ))
-        });
-        col().w_full().min_w(0.0).items_center().child(detail)
-    }
 }
 
 fn transcript_user_row() -> El {

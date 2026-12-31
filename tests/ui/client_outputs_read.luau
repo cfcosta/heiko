@@ -43,7 +43,7 @@ end
 
 t.screen("client_outputs_read: identical names across runs, offline reorder, open second and Back", function(app)
 	app:desktop()
-	app:open("client-inbox")
+	app:open("client-home")
 	app:open("outputs-page")
 
 	app:host_update(make_catalog({
@@ -125,7 +125,7 @@ end)
 
 t.screen("client_outputs_read: stale click after owner switch or revoked access cannot open foreign run", function(app)
 	app:desktop()
-	app:open("client-inbox")
+	app:open("client-home")
 	app:open("outputs-page")
 
 	app:host_update(make_catalog({
@@ -159,7 +159,7 @@ end)
 
 t.screen("client_outputs_read: a run cannot publish another owner's output", function(app)
 	app:desktop()
-	app:open("client-inbox")
+	app:open("client-home")
 	app:open("outputs-page")
 	local peer = fixtures.scope("beta")
 	app:host_update(make_catalog({

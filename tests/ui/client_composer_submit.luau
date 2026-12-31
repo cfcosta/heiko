@@ -20,7 +20,7 @@ t.screen("client_composer_submit_new_run_existing_run_reject_retry_and_idempoten
 		status = "waiting",
 		prompt = "Initial prompt",
 	})
-	app:open("client-inbox")
+	app:open("client-conversations")
 	require_client_root(app)
 	click_button(app, "New run")
 	app:assert_route("NewRun")
@@ -58,9 +58,8 @@ t.screen("client_composer_submit_new_run_existing_run_reject_retry_and_idempoten
 	t.equal(retried.prompt, "Launch task v2")
 
 	-- Existing run submit emits Say to exact target run.
-	app:open("client-inbox")
+	app:open("client-conversations")
 	click_button(app, "Alpha run", 244)
-	click_button(app, "Open the run")
 	app:assert_route('Run(RunId("run-a"))')
 	write_composer(app, "Follow up on run-a")
 	app:take_events()
@@ -88,6 +87,7 @@ t.screen("client_composer_submit_one_personal_draft_and_stale_save_ack", functio
 	-- Starting personal work from any tracker reopens the same draft.
 	click_button(app, "docbert")
 	t.equal(app:active_owner(), fixtures.scope("docbert"))
+	click_button(app, "Personal")
 	click_button(app, "New run")
 	t.equal(app:active_owner(), "personal")
 	t.equal(composer_text(app), "Original draft")
@@ -111,7 +111,7 @@ end)
 
 t.screen("client_composer_submit_command_menu_owns_enter_and_phone_layout", function(app)
 	app:desktop()
-	app:open("client-inbox")
+	app:open("client-conversations")
 	require_client_root(app)
 	click_button(app, "New run")
 	app:assert_route("NewRun")

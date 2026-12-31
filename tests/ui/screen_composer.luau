@@ -264,7 +264,7 @@ t.screen("composer speed follows the model catalog and is independent of effort"
 		repos = { { name = "acme/api" } },
 	})
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-home")
 	ui.click_button(app, "New run")
 	app:assert_route("NewRun")
 	app:click("composer-speed-picker")
@@ -328,7 +328,7 @@ t.screen("composer speed follows the model catalog and is independent of effort"
 		status = "done",
 	})
 	app:desktop()
-	app:open("inbox")
+	app:open("issues")
 	ui.click_button(app, "A previous turn")
 	app:assert_visible("composer-speed-picker")
 	local model_label = nil
@@ -369,7 +369,7 @@ t.screen("creating a run from NewRun auto-navigates to the created run on HostUp
 		repos = { { name = "acme/api" } },
 	})
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-home")
 	ui.click_button(app, "New run")
 	app:assert_route("NewRun")
 	app:take_events()

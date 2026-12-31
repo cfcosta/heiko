@@ -200,7 +200,7 @@ fn launch_issue_run(
             };
             plugin_input_set(state, key, text, false);
         }
-        state.navigate_workspace(Route::inbox());
+        state.navigate_workspace(Route::Home);
         return;
     }
     let title = if issue.title.is_empty() {

@@ -41,7 +41,7 @@ t.screen(
 	function(app)
 		for _, size in { { 1440, 900 }, { 390, 844 } } do
 			app:resize(size[1], size[2])
-			app:open("client-inbox")
+			app:open("client-home")
 			app:open("plugins-yours")
 			publish(app)
 			app:assert_layout_clean()

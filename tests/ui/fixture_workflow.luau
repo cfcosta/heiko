@@ -3,7 +3,7 @@
 local t = require("heiko").test
 local ui = require("ui")
 local families = {
-	Inbox = "inbox agents-home inbox-ask inbox-move inbox-pr inbox-done",
+	Home = "home agents-home",
 	More = "more",
 	Run = "run agent background-commands ask ask-note ask-review outputs outputs-saved "
 		.. "run-investigating "
@@ -43,7 +43,7 @@ local function setup(app, name)
 		app:assert_route('Setup(Plugin(SetupPage { plugin: "heiko-chatgpt", step: "sign-in", at: Model }))')
 	elseif name == "ready" then
 		click(app, "Back to repositories")
-		app:assert_route("Inbox { done: false, item: None }")
+		app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	elseif name == "repos" then
 		local before = selection(app)
 		click(app, "cfcosta/heiko-agent")
@@ -54,10 +54,10 @@ local function setup(app, name)
 		t.equal(#app:take_events(), 0)
 	elseif name == "memory-import-setup" then
 		click(app, "Continue")
-		app:assert_route("Inbox { done: false, item: None }")
+		app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	elseif name == "github" or name == "github-signed-in" or name == "token" then
 		click(app, "Skip for now")
-		app:assert_route("Inbox { done: false, item: None }")
+		app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	else
 		click(app, "OpenRouter")
 		app:assert_route('Setup(Plugin(SetupPage { plugin: "heiko-openrouter", step: "sign-in", at: Model }))')
@@ -78,7 +78,7 @@ local function pair_step(app, name)
 		app:assert_route("Pair(Welcome)")
 	elseif name == "pair-paired" then
 		click(app, "Done")
-		app:assert_route("Inbox { done: false, item: None }")
+		app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	elseif name == "pair-unreachable" or name == "outbox" then
 		click(app, "Enter address")
 		app:assert_route("Pair(Address)")

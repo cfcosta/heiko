@@ -101,7 +101,7 @@ fn client_point_inventory_search_consumer_makes_native_provider_reachable() {
     let mut state = RuneShellState::new_workspace(1440.);
     install_default_root(&mut state);
     let mut runner = RuneScreenRunner::new(state, (1440., 900.));
-    runner.open(Route::inbox());
+    runner.open(Route::board());
     let search_key = runner
         .elements()
         .into_iter()

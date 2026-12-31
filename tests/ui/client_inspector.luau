@@ -33,7 +33,7 @@ t.screen("client_inspector renders desktop pane, toggles Events, resizes desktop
 	app:desktop()
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-conversations")
 	t.equal(app:root().owner.package, "heiko-default-root")
 
 	app:seed_run({
@@ -46,7 +46,6 @@ t.screen("client_inspector renders desktop pane, toggles Events, resizes desktop
 	})
 
 	click_button(app, "Inspector target run", 244)
-	click_button(app, "Open the run", 244)
 	app:assert_route('Run(RunId("run-insp"))')
 	t.equal(app:root().owner.package, "heiko-default-root")
 
@@ -103,7 +102,7 @@ t.screen("client_inspector isolates switched runs, keeps composer working, and p
 	app:desktop()
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
-	app:open("client-inbox")
+	app:open("client-conversations")
 	t.equal(app:root().owner.package, "heiko-default-root")
 
 	app:seed_run({

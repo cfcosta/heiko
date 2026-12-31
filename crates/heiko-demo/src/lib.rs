@@ -2058,7 +2058,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), listed, "a name opens one screen");
-        for name in ["inbox", "run", "memory", "pr-opened"] {
+        for name in ["home", "run", "memory", "pr-opened"] {
             assert!(names.contains(&name), "{name}");
         }
         let catalog = catalog();

@@ -34,6 +34,6 @@ impl Scenario {
             state.apply_host_update(&HostUpdate::Run(Box::new(run)), 0);
         }
         state.select_owner(heiko_ui_plugin::OwnerId::Personal);
-        state.navigate_workspace(Route::inbox());
+        state.navigate_workspace(Route::board());
     }
 }

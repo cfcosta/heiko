@@ -49,10 +49,8 @@ local function seed_audit_run(app, run_id)
 		status = "waiting",
 		prompt = "Exercise Tools, VCS, Codemode, and MCP cards",
 	})
+	app:open("client-conversations")
 	app:click("Adapter audit run")
-	if app:route() ~= 'Run(RunId("' .. run_id .. '"))' then
-		app:click("Open the run")
-	end
 	app:assert_route('Run(RunId("' .. run_id .. '"))')
 	app:take_events()
 
@@ -179,7 +177,7 @@ t.screen("client_cards_ownership_audits_categories_multi_callback_and_registry_f
 		-- The run renders Tools, VCS, and Codemode cards cleanly
 		-- on both desktop and registry-free phone without deduplicating two
 		-- contributions at the same card point.
-		app:open("inbox")
+		app:open("issues")
 		publish_audit_catalog(app)
 		app:take_events()
 		app:root()

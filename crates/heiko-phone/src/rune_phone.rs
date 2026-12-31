@@ -354,10 +354,8 @@ impl PhoneBridge {
         // The shared reducer already recorded `update` in the workspace
         // (`HeadlessWorkspace::apply_pairing`); this is the phone's own view.
         if connected && was_pairing {
-            shell.navigate_workspace(Route::Inbox {
-                done: false,
-                item: None,
-            });
+            let route = shell.with_workspace(|ws| Route::default_for(ws.owner));
+            shell.navigate_workspace(route);
         }
     }
 
@@ -622,8 +620,8 @@ pub fn phone_app_spec() -> AppSpec<RuneShellState> {
     with_heiko_fonts(AppSpec::<RuneShellState> {
         min_size: Some(MIN_PHONE_SIZE),
         scenes: &[
-            ("inbox", |s| {
-                s.apply(ShellAction::Navigate(Route::inbox()));
+            ("issues", |s| {
+                s.apply(ShellAction::Navigate(Route::board()));
             }),
             ("pairing", |s| {
                 s.apply(ShellAction::Navigate(Route::Pair(PairStep::Welcome)));
@@ -1346,7 +1344,7 @@ mod tests {
         let update = HostUpdate::catalog(catalog).for_phones().unwrap();
         phone.apply_remote_out(RemoteOut::Host(update));
         phone.shell.select_owner(agent.scope());
-        phone.shell.navigate_workspace(Route::inbox());
+        phone.shell.navigate_workspace(Route::Home);
         click_phone_button(&mut phone, "More");
         click_phone_button(&mut phone, "Inventory");
         let route = phone.shell.route();
@@ -3063,7 +3061,7 @@ return {
             runner.click(&key).expect("open career agent on desktop");
         });
         phone.shell.select_owner(agent_id.scope());
-        phone.shell.navigate_workspace(Route::inbox());
+        phone.shell.navigate_workspace(Route::Home);
         click_phone_button(&mut phone, "More");
         click_phone_button(&mut phone, "Job tracker");
 
