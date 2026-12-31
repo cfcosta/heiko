@@ -12,7 +12,11 @@
     "search": true,
     "transcript": false,
     "chats": false,
-    "files": ["skills", "package/skills", "data/skills"]
+    "files": [
+      "skills",
+      "package/skills",
+      "data/skills"
+    ]
   },
   "settings": null,
   "tools": [
@@ -31,7 +35,9 @@
             "type": "string"
           }
         },
-        "required": ["query"],
+        "required": [
+          "query"
+        ],
         "type": "object"
       },
       "step": true,
@@ -54,7 +60,9 @@
             "type": "string"
           }
         },
-        "required": ["name"],
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "step": true,
@@ -74,7 +82,10 @@
             "type": "string"
           }
         },
-        "required": ["name", "instructions"],
+        "required": [
+          "name",
+          "instructions"
+        ],
         "type": "object"
       }
     },
@@ -93,7 +104,10 @@
             "type": "string"
           }
         },
-        "required": ["name", "example"],
+        "required": [
+          "name",
+          "example"
+        ],
         "type": "object"
       },
       "step": false,
@@ -110,7 +124,9 @@
             "type": "object"
           }
         },
-        "required": ["files"],
+        "required": [
+          "files"
+        ],
         "type": "object"
       }
     }
@@ -143,7 +159,9 @@
   "nav": null,
   "commands": [],
   "jobs": [],
-  "pages": ["library"],
+  "pages": [
+    "library"
+  ],
   "owner_nav": {
     "label": "Skills",
     "icon": "skill",

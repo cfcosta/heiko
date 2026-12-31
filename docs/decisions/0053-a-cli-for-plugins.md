@@ -104,11 +104,11 @@ package, one per failure, and with `--verbose` one per thing:
    there. `fixtures/declaration.json`, which every built-in has, is the
    package's declaration as heiko reads it, with no `t.fixture` for it. A
    file in `fixtures/` that nothing declares fails, so a fixture cannot
-   outlive the test that made it. `--bless` writes each fixture anew,
-   formatted as the repository formats JSON, and removes the undeclared
-   ones; it leaves the cases' and properties' results as they are. A
-   value comes back from Luau as JSON, so a blessed file's keys are in
-   order.
+   outlive the test that made it. `--bless` writes each fixture anew, as
+   indented JSON, and removes the undeclared ones; it leaves the cases'
+   and properties' results as they are. The files are generated, so
+   `nix fmt` leaves them as blessed. A value comes back from Luau as
+   JSON, so a blessed file's keys are in order.
 
 3. **Loops.** `t.loop(name, spec, check)` runs the package's plugin in
    a real `Agent` loop:
