@@ -252,6 +252,11 @@ for _, mode in { "desktop", "phone" } do
 								answer = { kind = "reply", summary = string.rep("Progress update. ", 40) },
 							},
 						},
+						-- Most assignments have no answer yet.
+						{
+							sender = alpha_id, recipient = beta_id, title = "Review the contracts",
+							delivery = { kind = "assigned", issue = "is-528b" },
+						},
 					},
 				},
 			},
@@ -263,6 +268,8 @@ for _, mode in { "desktop", "phone" } do
 		app:click("Handoffs")
 		require_client_root(app)
 		app:assert_text("Coordinate sprint")
+		app:assert_text("Review the contracts")
+		app:assert_text("beta’s issues · is-528b")
 		app:assert_text("beta replied")
 		app:assert_layout_clean()
 	end)

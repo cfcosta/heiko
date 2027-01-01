@@ -86,6 +86,25 @@ t.screen("chat_commands typing narrows the menu and Enter writes the skill befor
 	t.equal(sent[1].action.operation, { say = "/release-notes for v2" })
 end)
 
+t.screen("chat_commands the menu opens at its first row again after a pick", function(app)
+	app:desktop()
+	app:open("home")
+	app:click("team-message")
+	app:type("/")
+	local all = rows(app)
+	app:key("down")
+	app:key("down")
+	app:key("enter")
+	t.equal(text(app), "/" .. all[3] .. " ")
+	app:click("team-slash-btn")
+	app:click("team-message")
+	app:key("down")
+	app:key("down")
+	app:key("down")
+	app:key("enter")
+	t.equal(text(app), "/" .. all[4] .. " ")
+end)
+
 t.screen_machine("chat_commands the menu is what the draft can become", {
 	init = function(_, app)
 		app:desktop()
@@ -99,11 +118,13 @@ t.screen_machine("chat_commands the menu is what the draft can become", {
 	steps = 14,
 	invariant = function(m)
 		local want = {}
+		-- Spaces before the command do not count.
+		local typed = string.match(m.draft, "^%s*(/%S*)$")
 		if m.listed then
 			want = m.all
-		elseif m.open and string.match(m.draft, "^/%S*$") then
+		elseif m.open and typed then
 			for _, name in ipairs(m.all) do
-				if string.sub("/" .. name, 1, #m.draft) == m.draft then
+				if string.sub("/" .. name, 1, #typed) == typed then
 					table.insert(want, name)
 				end
 			end
@@ -136,7 +157,7 @@ t.screen_machine("chat_commands the menu is what the draft can become", {
 		escape = function(m)
 			t.assume(#m.want > 0)
 			m.app:key("escape")
-			m.listed, m.open = false, false
+			m.listed, m.open, m.at = false, false, 1
 		end,
 		down = function(m)
 			t.assume(#m.want > 0)
@@ -158,7 +179,7 @@ t.screen_machine("chat_commands the menu is what the draft can become", {
 				rest = string.match(rest, "^%S+%s+(.*)$") or ""
 			end
 			m.draft = "/" .. name .. " " .. rest
-			m.listed, m.open = false, false
+			m.listed, m.open, m.at = false, false, 1
 		end,
 	},
 }, { cases = 25 })

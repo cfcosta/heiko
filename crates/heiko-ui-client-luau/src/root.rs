@@ -696,7 +696,14 @@ fn snapshot_window_props<V: serde::Serialize>(
         Ok(())
     }
 
-    let value = lua.to_value(view)?;
+    // The SDK types an absent field as `nil`. A `null` here is a userdata,
+    // which is true in a condition and fails when it is indexed.
+    let value = lua.to_value_with(
+        view,
+        mlua::serde::SerializeOptions::new()
+            .serialize_none_to_null(false)
+            .serialize_unit_to_null(false),
+    )?;
     if let Value::Table(ref table) = value {
         table.raw_set("virtual_lists", lua.to_value(viewports)?)?;
     }
@@ -1181,6 +1188,7 @@ end }
 
 #[cfg(test)]
 mod route_type_tests {
+    use hegel::generators as gs;
     use heiko_ui_client::PackageId;
     use serde_json::json;
 
@@ -1203,6 +1211,67 @@ mod route_type_tests {
         );
         assert!(select.call::<Value>("triage").is_err());
         assert!(select.call::<Value>("").is_err());
+    }
+
+    /// Window state: a list in it never holds a null, a field may.
+    fn state(tc: &hegel::TestCase, depth: usize, null: bool) -> Data {
+        let kinds = if depth == 0 { 2 } else { 4 };
+        let kind = tc.draw(gs::integers::<u8>().max_value(kinds));
+        match kind {
+            0 if null => Data::Null,
+            0 | 1 => json!(tc.draw(gs::booleans())),
+            2 => json!(tc.draw(gs::text().max_size(4))),
+            3 => {
+                let len = tc.draw(gs::integers::<usize>().max_value(3));
+                (0..len).map(|_| state(tc, depth - 1, false)).collect()
+            }
+            _ => ["a", "b", "c"]
+                .into_iter()
+                .filter(|_| tc.draw(gs::booleans()))
+                .map(|key| (key.to_owned(), state(tc, depth - 1, true)))
+                .collect::<serde_json::Map<_, _>>()
+                .into(),
+        }
+    }
+
+    fn without_nulls(value: &Data) -> Data {
+        match value {
+            Data::Array(items) => items.iter().map(without_nulls).collect(),
+            Data::Object(fields) => fields
+                .iter()
+                .filter(|(_, value)| !value.is_null())
+                .map(|(key, value)| (key.clone(), without_nulls(value)))
+                .collect::<serde_json::Map<_, _>>()
+                .into(),
+            other => other.clone(),
+        }
+    }
+
+    /// A page reads window state as it was sent, less the fields that
+    /// were null, at any depth.
+    #[hegel::test(test_cases = 200)]
+    fn window_state_reaches_a_page_without_nulls(tc: hegel::TestCase) {
+        let sent = json!({ "state": state(&tc, 3, true) });
+        let lua = Lua::new();
+        let read = snapshot_window_props(&lua, &sent, &BTreeMap::new());
+        let mut read: Data = lua.from_value(read.unwrap()).unwrap();
+        read.as_object_mut().unwrap().remove("virtual_lists");
+        assert_eq!(read, without_nulls(&sent));
+    }
+
+    /// The Handoffs page tested an answer that had not come yet, which
+    /// was a null, and then failed to read its kind.
+    #[test]
+    fn a_null_field_of_window_state_is_nil_in_a_page() {
+        let lua = Lua::new();
+        let sent = json!({ "orders": [{ "issue": "is-1", "answer": null }] });
+        let props =
+            snapshot_window_props(&lua, &sent, &BTreeMap::new()).unwrap();
+        let absent: bool = lua
+            .load("return (...).orders[1].answer == nil")
+            .call(props)
+            .unwrap();
+        assert!(absent);
     }
 
     #[test]

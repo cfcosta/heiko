@@ -270,11 +270,16 @@ impl RuneShellState {
         if self.chat_suggestions().is_empty() {
             return false;
         }
+        self.close_chat_menu();
+        true
+    }
+
+    /// Closes the menu, which opens at its first row the next time.
+    fn close_chat_menu(&mut self) {
         if self.team_composer_popover == ComposerPopover::Slash {
             self.team_composer_popover.close();
         }
         self.chat_slash_index = None;
-        true
     }
 
     /// Puts the picked command at the start of the message, which only
@@ -289,7 +294,8 @@ impl RuneShellState {
             .entry(key)
             .or_insert_with(|| TextEdit::new(""));
         edit.replace_text(choice.begin(&edit.text));
-        self.dismiss_chat_suggestions();
+        // The new text has no suggestions, so there is nothing to dismiss.
+        self.close_chat_menu();
     }
 
     fn commands(&self) -> Vec<Command> {

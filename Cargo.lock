@@ -4150,6 +4150,7 @@ dependencies = [
 name = "heiko-ui-client-luau"
 version = "0.1.0"
 dependencies = [
+ "hegeltest",
  "heiko-luau",
  "heiko-ui-client",
  "mlua",
