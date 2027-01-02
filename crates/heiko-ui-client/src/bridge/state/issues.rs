@@ -78,6 +78,21 @@ pub struct IssuePrLink {
     pub state: String,
 }
 
+/// The result of work another agent asked for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "summary", rename_all = "snake_case")]
+pub enum IssueAnswer {
+    Reply(String),
+    Proposal(String),
+}
+
+/// The agent that asked for an issue, and what it got back so far.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct IssueAsk {
+    pub by: String,
+    pub answer: Option<IssueAnswer>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct IssueDetailState {
     pub target: IssueTarget,
@@ -87,6 +102,7 @@ pub struct IssueDetailState {
     pub column: String,
     pub priority: String,
     pub tags: Vec<String>,
+    pub asked: Option<IssueAsk>,
     pub runs: Vec<IssueRunLink>,
     pub waits_on: Vec<IssueDepLink>,
     pub blocks: Vec<IssueDepLink>,

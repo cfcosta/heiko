@@ -137,13 +137,9 @@ impl Input {
             .then(|| client_surfaces.views.get("agent_team"))
             .flatten()
             .filter(|view| {
-                view.get("show_handoffs")
+                view.get("first_request")
                     .and_then(serde_json::Value::as_bool)
                     != Some(true)
-                    && view
-                        .get("first_request")
-                        .and_then(serde_json::Value::as_bool)
-                        != Some(true)
             });
         // A change to an app shows beside the session that proposed it.
         let proposer = visible_team_view.and_then(|view| {
@@ -169,15 +165,8 @@ impl Input {
                     name,
                 )
             });
-        let team_composer_slot = client_surfaces
-            .views
-            .get("agent_team")
-            .filter(|view| {
-                view.get("show_handoffs")
-                    .and_then(serde_json::Value::as_bool)
-                    != Some(true)
-            })
-            .and_then(|view| {
+        let team_composer_slot =
+            client_surfaces.views.get("agent_team").and_then(|view| {
                 native_slots::inbox::TeamChatComposer::capture(state, view)
             });
         let ui_state::Captured {

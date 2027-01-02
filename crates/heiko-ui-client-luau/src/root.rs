@@ -1259,8 +1259,8 @@ mod route_type_tests {
         assert_eq!(read, without_nulls(&sent));
     }
 
-    /// The Handoffs page tested an answer that had not come yet, which
-    /// was a null, and then failed to read its kind.
+    /// A page tested an answer that had not come yet, which was a null,
+    /// and then failed to read its kind.
     #[test]
     fn a_null_field_of_window_state_is_nil_in_a_page() {
         let lua = Lua::new();

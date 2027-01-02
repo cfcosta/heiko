@@ -11,13 +11,6 @@ type Chat = {
 }
 type Tab = { title: string, token: string }
 type App = { title: string, tabs: { Tab } }
-type Answer = { kind: "proposal" | "reply", summary: string }
-type Handoff = {
-    title: string,
-    incoming: boolean,
-    peer: string,
-    delivery: { kind: "waiting" } | { kind: "retrying" } | { kind: "assigned", issue: string, answer: Answer? },
-}
 type View = {
     token: string,
     name: string,
@@ -25,8 +18,6 @@ type View = {
     recent: Chat?,
     pending: boolean?,
     error: string?,
-    handoffs: { Handoff }?,
-    show_handoffs: boolean?,
     first_request: boolean?,
     can_suggest: boolean?,
     apps: { App }?,
@@ -38,58 +29,6 @@ local CHAT = 392
 
 local function width(window: heiko.Window): number
     return if window.viewport.width >= 1120 then CHAT else 0
-end
-
-local function handoff_list(view: View, orders: { Handoff }, window: heiko.Window): heiko.Piece
-    local tracker = require("./issues-board")
-    local board: tracker.Board? = window.state.issues_board
-    local issues: { [string]: tracker.Card } = {}
-    if board and board.issues and not window.state.issue_editor then
-        for _, item in board.issues do
-            issues[item.target.id] = item
-        end
-    end
-    local cards: { heiko.Piece } = {}
-    for index, order in orders do
-        local delivery = order.delivery
-        local owner = if order.incoming then view.name else order.peer
-        local sender = if order.incoming then order.peer else view.name
-        local lines = {
-            kit.caption(sender .. " → " .. owner, "info"),
-            kit.heading(order.title),
-        }
-        if delivery.kind == "waiting" then
-            table.insert(lines, kit.caption("Waiting to send"))
-        elseif delivery.kind == "retrying" then
-            table.insert(lines, kit.caption("Delivery delayed. Heiko will try again.", "warn"))
-        else
-            -- Issue IDs are local. Only link through the recipient's own board.
-            local item = if order.incoming then issues[delivery.issue] else nil
-            if item then
-                table.insert(lines, kit.caption(item.column_title))
-            else
-                table.insert(lines, kit.caption(owner .. "’s issues · " .. delivery.issue))
-            end
-            local answer = delivery.answer
-            if answer then
-                local action = if answer.kind == "proposal" then " proposed a change" else " replied"
-                table.insert(lines, kit.caption(owner .. action, "good"))
-                table.insert(lines, kit.body(answer.summary))
-            end
-            if item then
-                table.insert(lines, kit.button("Open " .. delivery.issue, kit.dispatch({
-                    kind = "issues_board_open_issue", target = item.target,
-                }), "team-issue-" .. index .. "-" .. delivery.issue, "secondary"))
-            end
-        end
-        table.insert(cards, kit.card(lines, "small"))
-    end
-    local header = kit.between({
-        kit.heading("Handoffs"),
-        kit.button(if width(window) == 0 and not tabs.size(window) then "Back" else "Back to chat",
-            { kind = "agent_hide_handoffs", token = view.token }, "team-back", "ghost"),
-    }, "small", "center")
-    return ui.with_header(header, kit.stack(cards, "normal"))
 end
 
 local function composer(view: View, children: heiko.RootChildren): heiko.Piece
@@ -200,30 +139,22 @@ local function wrap(
     local function beside(panel: heiko.Piece): heiko.Piece
         return if shown == "session" then panel else ui.split(panel, content, size, "right")
     end
-    -- On small screens the list takes the page. Opening an issue must
-    -- reveal its detail, and returning to the board restores the list.
-    local orders = if size == 0 and window.state.issue_detail then nil else view.handoffs
-    local handoffs: heiko.Piece? = nil
-    if orders then
-        if view.show_handoffs then
-            local panel = handoff_list(view, orders, window)
-            return if size == 0 then panel else beside(panel)
-        end
-        handoffs = ui.style(ui.button("Handoffs", { kind = "agent_show_handoffs", token = view.token }, "team-handoffs"),
-            { variant = "ghost", badge = tostring(#orders) })
-    end
     local tools: { heiko.Piece } = {}
     if is_home or window.state.issues_board or window.state.agent_app then
         table.insert(tools, settings(view))
     end
     local links = apps(window, children, "picker")
     if links then table.insert(tools, app_picker(view, links, overlays)) end
-    if handoffs then table.insert(tools, handoffs) end
     if size == 0 then
-        local open = { kind = "agent_open_chat", token = view.token }
-        local chat = kit.button("Chat with " .. view.name, open, "team-open-chat", "secondary")
-        table.insert(tools, 1, chat)
-        local bar = if #tools == 1 then chat elseif #tools == 2 then kit.between(tools, "small", "center")
+        -- With no chat to open yet, its first message is written here.
+        if is_home and not view.recent then
+            content = ui.with_footer(content, composer(view, children))
+        else
+            local open = { kind = "agent_open_chat", token = view.token }
+            table.insert(tools, 1, kit.button("Chat with " .. view.name, open, "team-open-chat", "secondary"))
+        end
+        if #tools == 0 then return content end
+        local bar = if #tools == 1 then tools[1] elseif #tools == 2 then kit.between(tools, "small", "center")
             else kit.stack(kit.chunk_rows(tools, 2), "small")
         return ui.with_header(bar, content)
     end

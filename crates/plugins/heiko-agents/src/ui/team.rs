@@ -35,7 +35,6 @@ use crate::{
 };
 
 const TEAM: &str = "agent_team";
-const HANDOFFS: &str = "agent_handoffs";
 type Drafts = BTreeMap<AgentId, Submission>;
 
 const APP: &str =
@@ -138,32 +137,13 @@ fn open_tab(host: &mut dyn ClientActionHost, token: &str) {
     }
 }
 
-/// A pending request belongs to the sender until the recipient's
-/// tracker acknowledges it. Resolve names by identity even after a rename.
-fn handoffs(overview: &Overview, agent: AgentId) -> Vec<Value> {
-    overview
-        .handoffs
-        .iter()
-        .filter_map(|order| {
-            let incoming = order.recipient == agent;
-            let peer = if incoming
+/// Whether the agent has given work to another, or has work from one.
+fn shares_work(overview: &Overview, agent: AgentId) -> bool {
+    overview.handoffs.iter().any(|order| {
+        order.sender == agent
+            || order.recipient == agent
                 && matches!(order.delivery, Delivery::Assigned { .. })
-            {
-                order.sender
-            } else if order.sender == agent {
-                order.recipient
-            } else {
-                return None;
-            };
-            let name = overview
-                .owner(peer.scope())
-                .map_or("Former teammate", |a| a.name.as_str());
-            Some(json!({
-                "incoming": incoming, "peer": name, "title":order.title,
-                "delivery":order.delivery,
-            }))
-        })
-        .collect()
+    })
 }
 
 fn routines(agent: &Agent) -> Vec<Value> {
@@ -250,27 +230,18 @@ impl ClientSurface for TeamSurface {
         let mut view = json!({
             "name": agent.name, "purpose":agent.purpose, "token":digest(agent.id),
         });
-        let orders = handoffs(catalog.get::<Overview>(), agent.id);
         if matches!(host.route(), SurfaceRoute::Home) {
             capture_home_fields(&mut view, host, agent);
         }
         if matches!(host.route(), SurfaceRoute::Home)
             && agent.chat.is_none()
             && agent.apps.is_empty()
-            && orders.is_empty()
+            && !shares_work(catalog.get::<Overview>(), agent.id)
             && agent.queued == 0
             && !agent.needs_you()
             && matches!(agent.status, crate::Status::Waiting)
         {
             view["first_request"] = json!(true);
-        }
-        if !orders.is_empty() {
-            view["handoffs"] = Value::Array(orders);
-            if host.local_ui::<Option<AgentId>>(NAME, HANDOFFS)
-                == Some(agent.id)
-            {
-                view["show_handoffs"] = json!(true);
-            }
         }
         if let Some((change, step)) = proposal_on_show(host, agent) {
             let author = catalog.get::<Overview>().owner(change.from.scope());
@@ -372,12 +343,6 @@ impl ClientSurface for TeamSurface {
                         .link(agent);
                 host.navigate_plugin(NAME, &link.page, link.params);
             },
-            "agent_show_handoffs" => {
-                |agent, host| host.save_local_ui(NAME, HANDOFFS, &agent)
-            }
-            "agent_hide_handoffs" => {
-                |_, host| host.local_ui_remove(NAME, HANDOFFS)
-            }
             "agent_open_chat" => |agent, host| {
                 host.emit_plugin_act(
                     NAME,

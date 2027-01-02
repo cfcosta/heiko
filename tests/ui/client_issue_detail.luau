@@ -153,12 +153,14 @@ t.screen("client_issue_detail keeps agents with the same issue id apart and drop
 end)
 
 for _, mode in { "desktop", "phone" } do
-	t.screen("client_agent_handoffs " .. mode .. " opens only the recipient’s issue", function(app)
+	t.screen("client_issue_detail " .. mode .. " says which agent asked and what it got back", function(app)
 		app:desktop()
 		app:open("client-home")
 		local catalog = make_issues_catalog({
 			make_issue_owner("alpha", { make_issue("42", "alpha") }),
-			make_issue_owner("beta", { make_issue("42", "beta"), make_issue("43", "beta") }),
+			make_issue_owner("beta", {
+				make_issue("42", "beta"), make_issue("43", "beta"), make_issue("44", "beta"), make_issue("45", "beta"),
+			}),
 		})
 		local agents = {}
 		for _, name in { "alpha", "beta" } do
@@ -168,109 +170,93 @@ for _, mode in { "desktop", "phone" } do
 				used_today = 0, grant = { since = 86400, tokens = 0 }, queued = 0,
 			})
 		end
+		local function order(title, delivery)
+			return { sender = agents[1].id, recipient = agents[2].id, title = title, delivery = delivery }
+		end
+		local report = string.rep("Two contacts share an address. ", 40)
 		catalog.Catalog.plugin_data["heiko-agents"] = {
 			agents = agents,
 			handoffs = {
-				{
-					sender = agents[1].id, recipient = agents[2].id, title = "Export contacts",
-					delivery = {
-						kind = "assigned", issue = "42",
-						answer = { kind = "proposal", summary = "Add a CSV download" },
-					},
-				},
-				{
-					sender = agents[1].id, recipient = agents[2].id, title = "Check duplicates",
-					delivery = {
-						kind = "assigned", issue = "43",
-						answer = { kind = "reply", summary = "Two contacts share an email address." },
-					},
-				},
-				{
-					sender = agents[1].id, recipient = agents[2].id, title = "Check imports",
-					delivery = { kind = "retrying" },
-				},
+				order("Check imports", { kind = "retrying" }),
+				order("Export contacts", {
+					kind = "assigned", issue = "42", answer = { kind = "proposal", summary = "Add a CSV download" },
+				}),
+				order("Check duplicates", {
+					kind = "assigned", issue = "43", answer = { kind = "reply", summary = report },
+				}),
+				-- Most assignments have no answer yet.
+				order("Review the contracts", { kind = "assigned", issue = "44" }),
 			},
 		}
 		app:host_update(catalog)
-		app:click("alpha")
-		app:click("Issues")
-		app:click("Handoffs")
-		app:assert_text("beta proposed a change")
-		app:assert_text("Add a CSV download")
-		app:assert_text("beta replied")
-		app:assert_text("Two contacts share an email address.")
-		app:assert_text("Check imports")
-		t.equal(find_button(app, "Open 42"), nil)
-		t.equal(find_button(app, "Open 43"), nil)
-		app:click("Back to chat")
-		app:click("beta")
-		app:click("Issues")
-		app[mode](app)
-		app:click("Handoffs")
-		require_client_root(app)
-		app:assert_text("Export contacts")
-		app:assert_text("Add a CSV download")
-		app:assert_text("beta replied")
-		app:assert_text("Two contacts share an email address.")
-		assert(find_button(app, "Open 43") ~= nil, "a reply keeps its issue available")
-		t.equal(has_text(app, "Check imports"), false)
-		app:assert_layout_clean()
-		app:click("Open 42")
-		require_client_root(app, 'Issue { issue: "42" }')
-		app:assert_text("beta title 42")
-	end)
+		local function open(owner, issue)
+			app:desktop()
+			app:click(owner)
+			app:click("Issues")
+			app:click(owner .. " title " .. issue)
+			app[mode](app)
+			require_client_root(app, 'Issue { issue: "' .. issue .. '" }')
+			app:assert_layout_clean()
+			t.equal(find_button(app, "Handoffs"), nil)
+		end
 
-	t.screen("client_agent_handoffs " .. mode .. " renders when issues board is unavailable", function(app)
-		app:desktop()
-		app:open("client-home")
-		local alpha_id = fixtures.actor("alpha")
-		local beta_id = fixtures.actor("beta")
-		local catalog = fixtures.catalog({
-			owners = fixtures.owners({
-				{ id = fixtures.scope("alpha"), name = "alpha" },
-				{ id = fixtures.scope("beta"), name = "beta" },
-			}),
-			plugin_data = {
-				["heiko-agents"] = {
-					agents = {
-						{
-							id = alpha_id, name = "alpha", purpose = "Coordinate",
-							status = { state = "waiting" }, triggers = empty,
-							used_today = 0, grant = { since = 86400, tokens = 0 }, queued = 0,
-						},
-						{
-							id = beta_id, name = "beta", purpose = "Build",
-							status = { state = "waiting" }, triggers = empty,
-							used_today = 0, grant = { since = 86400, tokens = 0 }, queued = 0,
-						},
-					},
-					handoffs = {
-						{
-							sender = alpha_id, recipient = beta_id, title = "Coordinate sprint",
-							delivery = {
-								kind = "assigned", issue = "is-6f6c",
-								answer = { kind = "reply", summary = string.rep("Progress update. ", 40) },
-							},
-						},
-						-- Most assignments have no answer yet.
-						{
-							sender = alpha_id, recipient = beta_id, title = "Review the contracts",
-							delivery = { kind = "assigned", issue = "is-528b" },
-						},
-					},
-				},
-			},
-		})
-		app:host_update(catalog)
-		app:click("alpha")
-		app:click("Issues")
-		app[mode](app)
-		app:click("Handoffs")
-		require_client_root(app)
-		app:assert_text("Coordinate sprint")
-		app:assert_text("Review the contracts")
-		app:assert_text("beta’s issues · is-528b")
-		app:assert_text("beta replied")
-		app:assert_layout_clean()
+		open("beta", "42")
+		app:assert_text("Asked by")
+		app:assert_text("Change proposed")
+		app:assert_text("Add a CSV download")
+		open("beta", "43")
+		app:assert_text("Answered")
+		app:assert_text("Two contacts share an address.")
+		open("beta", "44")
+		app:assert_text("Asked by")
+		app:assert_text("Waiting for an answer")
+		-- The same id in the sender's own tracker is another issue.
+		for _, own in { { "beta", "45" }, { "alpha", "42" } } do
+			open(own[1], own[2])
+			t.equal(has_text(app, "Asked by"), false, own[1] .. " " .. own[2])
+		end
 	end)
+end
+
+-- Whatever room the window has, and whether the agent has a chat or not,
+-- the message is on show to read and send. A phone hid it once the agent
+-- had any history.
+for _, width in { 390, 900, 1440 } do
+	for _, chat in { "none", "open", "closed" } do
+		t.screen("client_issue_detail asking at " .. width .. " with chat " .. chat .. " shows the message", function(app)
+			app:desktop()
+			app:open("client-home")
+			local catalog = make_issues_catalog({ make_issue_owner("alpha", { make_issue("42", "alpha") }) })
+			catalog.Catalog.plugin_data["heiko-agents"] = {
+				agents = { {
+					id = fixtures.actor("alpha"), name = "alpha", purpose = "Build apps",
+					status = { state = "waiting" }, triggers = empty,
+					used_today = 0, grant = { since = 86400, tokens = 0 }, queued = 0,
+					chat = if chat == "none" then nil else "alpha-chat",
+				} },
+				-- Its home is past the first request.
+				handoffs = { {
+					sender = fixtures.actor("alpha"), recipient = fixtures.actor("beta"), title = "Export",
+					delivery = { kind = "waiting" },
+				} },
+			}
+			if chat ~= "none" then
+				local run = fixtures.live_run("alpha-chat", fixtures.scope("alpha"))
+				run.items = { { User = "Earlier request" }, { Text = "Earlier answer" } }
+				if chat == "closed" then run.ending = "Merged" end
+				app:host_update({ Run = run })
+			end
+			app:host_update(catalog)
+			app:click("alpha")
+			app:click("Issues")
+			app:click("alpha title 42")
+			app:resize(width, 844)
+			app:click("Ask agent")
+			assert(ui.has_text_substr(app, "Please work on local issue 42"), "the message is on show")
+			app:assert_layout_clean()
+			app:take_events()
+			app:click("Send")
+			t.equal(#app:take_events() > 0, true, "and can be sent")
+		end)
+	end
 end

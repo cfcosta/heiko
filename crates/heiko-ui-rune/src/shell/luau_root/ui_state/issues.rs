@@ -7,6 +7,8 @@ use heiko_ui_client::bridge::{
     command::IssueTarget,
     state::issues::{
         IssueActivity,
+        IssueAnswer,
+        IssueAsk,
         IssueCardView,
         IssueColumnView,
         IssueDepLink,
@@ -21,6 +23,7 @@ use heiko_ui_client::bridge::{
 };
 use heiko_ui_plugin::{
     OwnerId,
+    agents::{Delivery, work::Answer},
     client_surface::display_multiline_capped,
     points::{IssueBook, IssueHead, ProposedMove},
 };
@@ -32,6 +35,7 @@ use super::{
         canonical_digest as digest,
         display_capped as display,
         issue_editor::Editor,
+        plugin_helpers::read_overview,
         tracker::{linked_runs, moves, proposals, reason_key, tracker},
     },
     insert_view,
@@ -291,6 +295,41 @@ fn capture_issues_board(
     ))
 }
 
+/// An issue that came from another agent is in the tracker of the one
+/// that does the work.
+fn asked(
+    state: &RuneShellState,
+    issue_id: &str,
+    owner: OwnerId,
+) -> Option<IssueAsk> {
+    state.with_workspace(|ws| {
+        let overview = read_overview(ws)?;
+        overview.handoffs.iter().find_map(|order| {
+            let Delivery::Assigned { issue, answer } = &order.delivery else {
+                return None;
+            };
+            if order.recipient.scope() != owner || issue.as_str() != issue_id {
+                return None;
+            }
+            let text = |text: &str| display_multiline_capped(text, 16_384);
+            Some(IssueAsk {
+                by: overview
+                    .owner(order.sender.scope())
+                    .map_or("Former teammate", |agent| agent.name.as_str())
+                    .to_owned(),
+                answer: answer.as_ref().map(|answer| match answer {
+                    Answer::Reply(said) => {
+                        IssueAnswer::Reply(text(said.as_str()))
+                    }
+                    Answer::Proposal(said) => {
+                        IssueAnswer::Proposal(text(said.as_str()))
+                    }
+                }),
+            })
+        })
+    })
+}
+
 fn capture_issue_detail(
     state: &RuneShellState,
     issue_id: &str,
@@ -397,6 +436,7 @@ fn capture_issue_detail(
         column,
         priority,
         tags,
+        asked: found_issue.and_then(|_| asked(state, issue_id, owner)),
         runs,
         waits_on,
         blocks,

@@ -16,6 +16,8 @@ type Detail = {
 	column: string,
 	priority: string,
 	tags: { string },
+	-- The agent that asked for it, when another one did.
+	asked: { by: string, answer: { kind: "reply" | "proposal", summary: string }? }?,
 	runs: { { id: string, title: string, kind: "working" | "created in" } },
 	waits_on: { Dependency },
 	blocks: { Dependency },
@@ -159,6 +161,24 @@ local function render(
 		for _, line in chunk_rows(tag_pieces, tags_per_row) do
 			table.insert(body_items, line)
 		end
+	end
+
+	local asked = detail.asked
+	if asked then
+		local answer = asked.answer
+		local head = kit.row({
+			kit.caption("Asked by"),
+			ui.style(ui.text(asked.by), { mark = "face:" .. asked.by }),
+		}, "small", "center")
+		local state = if not answer
+			then kit.caption("Waiting for an answer")
+			elseif answer.kind == "proposal" then kit.caption("Change proposed", "good")
+			else kit.caption("Answered", "good")
+		local asked_items: { heiko.Piece } = { kit.between({ head, state }, "small", "center") }
+		if answer then
+			table.insert(asked_items, ui.prose(answer.summary))
+		end
+		table.insert(body_items, kit.card(asked_items, "small"))
 	end
 
 	if #detail.runs > 0 then

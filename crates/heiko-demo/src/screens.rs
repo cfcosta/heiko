@@ -738,6 +738,12 @@ impl AgentsAt {
     }
 }
 
+fn homelab() -> OwnerId {
+    "agent-0199b283-f06a-722b-8c75-476700ee1002"
+        .parse()
+        .unwrap()
+}
+
 fn docbert() -> OwnerId {
     "agent-0199b283-f06a-722b-8c75-476700ee1001"
         .parse()
@@ -794,9 +800,7 @@ pub(crate) fn team() -> heiko_agents::Overview {
                 18_000,
             ),
             waiting(
-                "agent-0199b283-f06a-722b-8c75-476700ee1002"
-                    .parse()
-                    .unwrap(),
+                homelab(),
                 "homelab",
                 "Watches NixOS hosts and flags failing services.",
                 9_500,
@@ -806,7 +810,40 @@ pub(crate) fn team() -> heiko_agents::Overview {
             .into_iter()
             .map(str::to_owned)
             .collect(),
+        handoffs: vec![
+            for_ceo("is-3f2a", "Retry a refused request", None),
+            for_ceo(
+                "is-7a20",
+                "Open the pull request",
+                Some(
+                    "The pull request is open and its checks pass. It needs \
+                     your review before it merges.",
+                ),
+            ),
+        ],
         ..heiko_agents::Overview::default()
+    }
+}
+
+/// Work that homelab asked ceo for, with ceo's reply once there is one.
+fn for_ceo(
+    issue: &str,
+    title: &str,
+    reply: Option<&str>,
+) -> heiko_ui_plugin::agents::Handoff {
+    use heiko_ui_plugin::agents::{Delivery, Handoff, work::Answer};
+
+    let agent = |owner: OwnerId| owner.agent().expect("an agent");
+    Handoff {
+        sender: agent(homelab()),
+        recipient: agent(heiko_ui_plugin::sample::CEO),
+        title: title.into(),
+        delivery: Delivery::Assigned {
+            issue: issue.to_owned().try_into().expect("an issue id"),
+            answer: reply.map(|text| {
+                Answer::Reply(text.try_into().expect("a short reply"))
+            }),
+        },
     }
 }
 
