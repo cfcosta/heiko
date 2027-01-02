@@ -531,7 +531,7 @@ fn an_agent_session_needs_only_its_grants_to_discover_servers() {
         services: Services::default().offer(
             heiko_ui_plugin::services::names::AGENT_SERVERS,
             ServerAccess {
-                agent,
+                holder: agent.into(),
                 servers,
                 sandbox: Err("no sandbox".to_owned()),
             },
@@ -949,12 +949,12 @@ fn background_tools_and_resources_obey_the_same_grants_as_an_agent_session() {
     let tools = fixture.cx.outside_tools().unwrap();
     let resources = fixture.cx.outside_resources().unwrap();
     let granted = ServerAccess {
-        agent: AgentId::allocate(),
+        holder: AgentId::allocate().into(),
         servers: ["srv".to_owned()].into_iter().collect(),
         sandbox: Err("no sandbox".into()),
     };
     let peer = ServerAccess {
-        agent: AgentId::allocate(),
+        holder: AgentId::allocate().into(),
         servers: Default::default(),
         ..granted.clone()
     };

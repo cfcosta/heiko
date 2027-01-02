@@ -26,6 +26,7 @@ use heiko_ui_plugin::{
     ENTRY,
     Group,
     OwnerId,
+    agents::{apps::App, chat::AppChat},
     points::{self, AtApp},
 };
 use heiko_ui_state::{
@@ -45,6 +46,7 @@ use crate::{
     shell::luau_root::{
         canonical_digest as digest,
         display_capped as display,
+        in_app_chat,
         phone_layout,
     },
 };
@@ -134,6 +136,8 @@ impl ActiveLane {
 struct ActiveRunRow<'a> {
     run: &'a RunView,
     owner: &'a str,
+    /// The app in whose chat it answers.
+    app: Option<&'a App>,
     lane: ActiveLane,
     unread: usize,
     display: RunDisplay,
@@ -141,6 +145,7 @@ struct ActiveRunRow<'a> {
 
 fn active_work_runs(workspace: &HeadlessWorkspace) -> Vec<ActiveRunRow<'_>> {
     let synced = &workspace.synced;
+    let overview = super::super::plugin_helpers::read_overview(workspace);
     let mut rows = Vec::new();
     for (id, owner) in synced.catalog.owners() {
         for run in &synced.runs {
@@ -150,10 +155,20 @@ fn active_work_runs(workspace: &HeadlessWorkspace) -> Vec<ActiveRunRow<'_>> {
             {
                 continue;
             }
-            let unread = workspace.unread(run);
+            let app = overview.and_then(|all| all.app_of(&run.id));
+            // What it said is in the app, which marks it until it is seen.
+            if app.is_some() && !run.status.is_live() {
+                continue;
+            }
+            let unread = if app.is_some() {
+                0
+            } else {
+                workspace.unread(run)
+            };
             let display = RunDisplay::of(run);
             rows.push(ActiveRunRow {
                 run,
+                app,
                 owner: &owner.name,
                 lane: ActiveLane::of(display, unread),
                 unread,
@@ -199,7 +214,10 @@ fn capture_active_work(
                 };
                 ActiveWorkRow {
                     run: run.id.0.to_string(),
-                    title: display(&run.title, 200),
+                    title: display(
+                        item.app.map_or(&run.title, |app| app.view.title()),
+                        200,
+                    ),
                     context,
                     status: item.display.word(),
                     unread_label: (item.unread > 0).then(|| {
@@ -238,7 +256,10 @@ fn capture_conversations(
         return None;
     }
     let catalog = &workspace.synced.catalog;
-    let scoped: Vec<_> = workspace.owner_runs().collect();
+    let scoped: Vec<_> = workspace
+        .owner_runs()
+        .filter(|run| !in_app_chat(workspace, &run.id))
+        .collect();
     let rows: Vec<ConversationRow> = scoped
         .iter()
         .map(|run| {
@@ -266,9 +287,14 @@ fn capture_conversations(
     })
 }
 
+/// The sessions that the sidebar lists.
+const RECENT_RUNS: usize = 6;
+
 struct AppEntry {
     route: Route,
     label: String,
+    /// What others wrote in its chat since the person last looked.
+    unseen: usize,
     /// The agent that works on it now.
     agent: Option<String>,
 }
@@ -299,14 +325,49 @@ fn working_owners(workspace: &HeadlessWorkspace) -> BTreeSet<OwnerId> {
         .collect()
 }
 
+/// The chat of the app that `route` shows.
+fn chat_at<'a>(
+    workspace: &'a HeadlessWorkspace,
+    route: &Route,
+) -> Option<&'a AppChat> {
+    let Route::Plugin { params, .. } = route else {
+        return None;
+    };
+    let id = params.get("app")?;
+    super::super::plugin_helpers::read_overview(workspace)?
+        .chats
+        .iter()
+        .find(|chat| chat.app.as_str() == id)
+}
+
+/// Opens the app in whose chat the session `run` answers.
+pub(in crate::shell::luau_root) fn app_route(
+    state: &RuneShellState,
+    run: &heiko_agent::tool::RunId,
+) -> Option<Route> {
+    apps(state).into_iter().map(|app| app.route).find(|route| {
+        state.with_workspace(|ws| {
+            chat_at(ws, route).is_some_and(|chat| chat.sessions.contains(run))
+        })
+    })
+}
+
 /// Every app, whichever agent is selected.
 fn apps(state: &RuneShellState) -> Vec<AppEntry> {
     contributions_by(state, points::APPS, &AtApp)
         .into_iter()
-        .map(|(plugin, entry)| AppEntry {
-            route: link_to_route(state, plugin, entry.to),
-            label: display(&entry.label, 100),
-            agent: entry.detail.map(|name| display(&name, 100)),
+        .map(|(plugin, entry)| {
+            let route = link_to_route(state, plugin, entry.to);
+            let unseen = state.with_workspace(|ws| {
+                let chat = chat_at(ws, &route)?;
+                Some(chat.unseen().count())
+            });
+            AppEntry {
+                route,
+                label: display(&entry.label, 100),
+                unseen: unseen.unwrap_or_default(),
+                agent: entry.detail.map(|name| display(&name, 100)),
+            }
         })
         .collect()
 }
@@ -641,7 +702,7 @@ fn menu(state: &RuneShellState, owner: OwnerId, compact: bool) -> Menu<'_> {
             &app.label,
             app.kind(),
             Go(app.route),
-            None,
+            count_opt(app.unseen),
         );
     }
     let (work, repos) = state.with_workspace(|ws| {
@@ -656,8 +717,10 @@ fn menu(state: &RuneShellState, owner: OwnerId, compact: bool) -> Menu<'_> {
             .and_then(|overview| overview.owner(owner))
             .and_then(|agent| agent.chat.as_deref());
         for run in ws
-            .recent_runs()
+            .owner_runs()
             .filter(|run| Some(run.id.0.as_ref()) != chat)
+            .filter(|run| !in_app_chat(ws, &run.id))
+            .take(RECENT_RUNS)
         {
             m.row(
                 Runs,

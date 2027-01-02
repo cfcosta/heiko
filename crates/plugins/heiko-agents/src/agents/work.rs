@@ -39,7 +39,7 @@ mod handoffs;
 pub use changes::adopt_change;
 
 pub(super) struct WorkStore {
-    db: SqlitePool,
+    pub(super) db: SqlitePool,
 }
 
 impl WorkStore {
@@ -63,7 +63,9 @@ impl WorkStore {
 
     /// Serialize a read and its transition even across two host instances.
     /// The transaction ends before any conversation or tracker call.
-    async fn write(&self) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>> {
+    pub(super) async fn write(
+        &self,
+    ) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>> {
         Ok(self.db.begin_with("BEGIN IMMEDIATE").await?)
     }
 }

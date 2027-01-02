@@ -32,7 +32,7 @@ use super::*;
 pub(super) enum Ask {
     /// Open or resume a chat for a registered agent.
     Chat {
-        agent: heiko_ui_plugin::agents::AgentId,
+        origin: SessionOrigin,
         run: Option<String>,
         done: oneshot::Sender<anyhow::Result<RunId>>,
     },
@@ -151,6 +151,18 @@ impl HostConversations {
     }
 }
 
+impl HostConversations {
+    fn open(
+        &self,
+        origin: SessionOrigin,
+        run: Option<&str>,
+    ) -> HostFuture<'_, anyhow::Result<String>> {
+        let run = run.map(str::to_owned);
+        let asked = self.ask(move |done| Ask::Chat { origin, run, done });
+        Box::pin(async move { Ok(asked.await?.0.to_string()) })
+    }
+}
+
 impl Conversations for HostConversations {
     fn checkout_status<'a>(
         &'a self,
@@ -212,9 +224,43 @@ impl Conversations for HostConversations {
         agent: heiko_ui_plugin::agents::AgentId,
         run: Option<&str>,
     ) -> HostFuture<'_, anyhow::Result<String>> {
-        let run = run.map(str::to_owned);
-        let asked = self.ask(move |done| Ask::Chat { agent, run, done });
-        Box::pin(async move { Ok(asked.await?.0.to_string()) })
+        self.open(SessionOrigin::Inbox { agent }, run)
+    }
+
+    fn app_chat<'a>(
+        &'a self,
+        agent: AgentId,
+        app: &'a heiko_ui_plugin::agents::apps::AppId,
+        run: Option<&'a str>,
+    ) -> HostFuture<'a, anyhow::Result<String>> {
+        let app = app.clone();
+        self.open(SessionOrigin::App { agent, app }, run)
+    }
+
+    fn ended<'a>(
+        &'a self,
+        agent: AgentId,
+        run: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Option<heiko_ui_plugin::Ended>>> {
+        Box::pin(async move {
+            if self.running(run) {
+                return Ok(None);
+            }
+            let row = self
+                .store
+                .run(run)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("No run {run}"))?;
+            anyhow::ensure!(
+                row.origin.as_ref().and_then(SessionOrigin::hears)
+                    == Some(agent),
+                "This session is not {agent}'s"
+            );
+            Ok(row.completion.map(|completion| heiko_ui_plugin::Ended {
+                turns: row.turns,
+                completion,
+            }))
+        })
     }
 
     fn received<'a>(

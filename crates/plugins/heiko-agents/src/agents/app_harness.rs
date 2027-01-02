@@ -12,7 +12,9 @@ use heiko_ui_plugin::{
         DeliveryControl,
         Directory,
         Handoff,
+        Hop,
         NoticeKind,
+        ServerAccess,
         apps::{
             App,
             AppEffect,
@@ -26,6 +28,8 @@ use heiko_ui_plugin::{
             View,
             ViewVersion,
         },
+        mcp_namespace,
+        work::Sender,
     },
     client_surface::canonical_digest,
 };
@@ -182,7 +186,12 @@ fn project_handoffs(agents: &[Agent], handoffs: &[Handoff]) -> Value {
             .iter()
             .map(|h| {
                 json!({
-                    "sender": names.get(&h.sender).copied().unwrap_or("unknown"),
+                    "sender": match &h.sender {
+                        Sender::Agent(agent) => {
+                            names.get(agent).copied().unwrap_or("unknown")
+                        }
+                        Sender::App(app) => app.as_str(),
+                    },
                     "recipient": names.get(&h.recipient).copied().unwrap_or("unknown"),
                     "title": h.title,
                     "delivery": h.delivery,
@@ -413,6 +422,7 @@ impl Agents {
     pub(crate) async fn submit_app(
         &self,
         by: Editor,
+        via: Option<Hop>,
         submit: Submit,
     ) -> anyhow::Result<(App, Vec<Place>)> {
         let cached = self
@@ -427,7 +437,6 @@ impl Agents {
             .app(&submit.target.app)
             .await?
             .context("Unknown app")?;
-        let maker = app.made_by;
         let reads = match cached.as_ref() {
             Some(entry) => entry.view.reads(),
             None => app.view.reads(),
@@ -453,11 +462,13 @@ impl Agents {
         let planned = self
             .0
             .registry
-            .plan_submit_app(&submit, by, live_override, pre_ctx)
+            .plan_submit_app(&submit, by.clone(), live_override, pre_ctx)
             .await?;
 
         if !planned.effects.is_empty() {
-            Box::pin(self.execute_app_effects(maker, &planned.effects)).await?;
+            let pressed = Pressed { app: &app, by, via };
+            Box::pin(self.execute_app_effects(pressed, &planned.effects))
+                .await?;
         }
 
         let post_ctx = if reads.is_empty() {
@@ -520,20 +531,74 @@ impl Agents {
             .with_context(|| format!("Unknown agent '{}'", name.as_str()))
     }
 
+    /// The server `tool` belongs to, when the person allowed it for the app.
+    /// Otherwise the app shows that it asked.
+    async fn app_server(
+        &self,
+        app: &App,
+        tool: &str,
+    ) -> anyhow::Result<String> {
+        let id = &app.target.app;
+        let server = match self.0.env.mcp_servers().await {
+            Some(servers) => servers
+                .into_iter()
+                .filter(|server| {
+                    tool.strip_prefix(&mcp_namespace(server))
+                        .is_some_and(|rest| rest.starts_with("__"))
+                })
+                .max_by_key(String::len),
+            None => tool
+                .strip_prefix("mcp__")
+                .and_then(|rest| rest.split_once("__"))
+                .map(|(server, _)| server.to_owned()),
+        }
+        .with_context(|| format!("No MCP server offers {tool}"))?;
+        if app.servers.get(&server) != Some(&true) {
+            self.registry()
+                .want_server(id.clone(), server.clone())
+                .await?;
+            anyhow::bail!(
+                "{} may not use {server} yet. The person allows it in the app.",
+                app.view.title()
+            );
+        }
+        Ok(server)
+    }
+
+    /// The app acts as itself, whoever pressed the button. All checks come
+    /// before the first effect, so a refused press leaves nothing behind.
     async fn execute_app_effects(
         &self,
-        owner: AgentId,
+        Pressed { app, by, via }: Pressed<'_>,
         effects: &[AppEffect],
     ) -> anyhow::Result<()> {
-        let owner_name = self
-            .0
-            .roster
-            .lookup(owner)
-            .map(|p| p.name.as_str().to_owned())
-            .unwrap_or_else(|| owner.to_string());
+        let id = &app.target.app;
+        let mut servers = BTreeSet::new();
+        for effect in effects {
+            ensure!(
+                by == Editor::Person || !effect.needs_person(),
+                "Only the person can press this button: it changes what an \
+                 agent may do, or speaks for the person"
+            );
+            if let AppEffect::McpCall { tool, .. } = effect {
+                servers.insert(self.app_server(app, tool.as_str()).await?);
+            }
+        }
+        // An agent's press goes on with the chain of messages it is in.
+        let hop = match by.agent() {
+            Some(id) => {
+                Actor { id, via }.forward().map_err(anyhow::Error::msg)?
+            }
+            None => Hop::FIRST,
+        };
 
         for effect in effects {
             match effect {
+                AppEffect::Say { agent, text } if by.agent().is_some() => {
+                    self.app_writes(id, hop, agent.as_str(), text.as_str())
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                }
                 AppEffect::Say { agent, text } => {
                     let target = self.resolve_agent_name(agent)?;
                     let (conversations, chat) = self.open_chat(target).await?;
@@ -541,9 +606,11 @@ impl Agents {
                         .steer(
                             target.scope(),
                             heiko_agent::tool::RunId(chat.into()),
-                            heiko_agent::agent::Prompt::new(
-                                text.as_str().to_owned(),
-                            ),
+                            heiko_agent::agent::Prompt::new(format!(
+                                "From the app {} ({id}):\n\n{}",
+                                app.view.title(),
+                                text.as_str()
+                            )),
                         )
                         .await?;
                 }
@@ -578,7 +645,7 @@ impl Agents {
                         operation: AgentAction::Command {
                             command: command.as_str().to_owned(),
                             args: args.clone(),
-                            from: Some(format!("app:{owner_name}")),
+                            from: Some(format!("app:{id}")),
                         },
                     })
                     .await?;
@@ -669,19 +736,15 @@ impl Agents {
                     self.unschedule(target, name).await?;
                 }
                 AppEffect::Notify { text } => {
-                    self.notify(owner, text.as_str()).await?;
+                    self.app_notes(id, text.as_str()).await?;
                 }
                 AppEffect::Handoff { to, key, brief } => {
-                    let actor = Actor {
-                        id: owner,
-                        via: None,
-                    };
-                    self.handoff(
-                        actor,
+                    self.app_handoff(
+                        id.clone(),
+                        hop,
                         to.as_str(),
                         key.clone(),
                         brief.clone(),
-                        None,
                     )
                     .await?;
                 }
@@ -744,8 +807,7 @@ impl Agents {
                     tracker.memory_note(&target.scope(), text.as_str()).await?;
                 }
                 AppEffect::McpCall { tool, args } => {
-                    let access =
-                        self.server_access(owner).context("Unknown agent")?;
+                    let access = self.app_access(id, servers.clone()).await?;
                     self.0
                         .env
                         .call_tool(
@@ -760,6 +822,35 @@ impl Agents {
         }
         Ok(())
     }
+}
+
+impl Agents {
+    /// The MCP connections of an app, which runs its servers in a folder of
+    /// its own.
+    async fn app_access(
+        &self,
+        app: &AppId,
+        servers: BTreeSet<String>,
+    ) -> anyhow::Result<ServerAccess> {
+        let dir = self.0.app_homes.join(app.as_str());
+        heiko_ai::files::create_private_dir_async(&dir).await?;
+        let sandbox =
+            self.0.sandbox.clone().map(|launcher| {
+                heiko_ui_plugin::RepoLauncher { dir, launcher }
+            });
+        Ok(ServerAccess {
+            holder: Sender::App(app.clone()),
+            servers,
+            sandbox,
+        })
+    }
+}
+
+/// A press whose effects are on their way.
+struct Pressed<'a> {
+    app: &'a App,
+    by: Editor,
+    via: Option<Hop>,
 }
 
 fn read_source_key(source: ReadSource) -> &'static str {

@@ -12,7 +12,7 @@ use heiko_ui_plugin::agents::{AgentId, ServerAccess};
 
 fn grants() -> ServerAccess {
     ServerAccess {
-        agent: AgentId::allocate(),
+        holder: AgentId::allocate().into(),
         servers: Default::default(),
         sandbox: Err("disabled".to_owned()),
     }
@@ -34,7 +34,7 @@ impl ToolSource for Prefixed {
         name.starts_with(self.0).then(|| {
             let answer = json!({
                 "source": self.0,
-                "agent": access.agent,
+                "holder": access.holder,
                 "name": name,
                 "args": args,
             });
@@ -64,7 +64,7 @@ fn a_tool_goes_to_the_source_that_has_it() {
     ))
     .unwrap();
     assert_eq!(answer["source"], "mcp__");
-    assert_eq!(answer["agent"], json!(access.agent));
+    assert_eq!(answer["holder"], json!(access.holder));
     assert_eq!(answer["args"], json!({ "state": "open" }));
     let other = block_on(tools.call(&grants(), "read", json!({}))).unwrap();
     assert_eq!(other["source"], "");

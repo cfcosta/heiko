@@ -32,19 +32,14 @@ local function press(page, label, fields)
 	app = tools.app_press({ target = app.target, page = page, button = button, fields = fields })
 end
 
--- Hire a new agent through the live Team Console app's create_agent effect.
-press(1, "Hire agent", {
+-- Hiring is for the person. A press by an agent is refused, and nothing changes.
+local hired, why = pcall(press, 1, "Hire agent", {
 	new_name = "scout",
 	new_purpose = "Watch releases and summarize updates",
 })
-
-local peers = tools.agent_peers({})
-local found = false
-for _, peer in ipairs(peers) do
-	if peer.name == "scout" then
-		found = true
-	end
+assert(not hired and string.find(tostring(why), "Only the person can press", 1, true))
+for _, peer in ipairs(tools.agent_peers({})) do
+	assert(peer.name ~= "scout")
 end
-assert(found, "expected hired agent 'scout' in team peers")
 
 return app.target

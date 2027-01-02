@@ -19,6 +19,15 @@ use serde_json::Value;
 use super::scoped_plugin;
 use crate::{RuneShellState, plugins::plugin_tree_scoped};
 
+/// Whether `run` is where an agent works on its answers in the chat of an
+/// app. That chat shows it, so no list of sessions does.
+pub(crate) fn in_app_chat(
+    ws: &HeadlessWorkspace,
+    run: &heiko_agent::tool::RunId,
+) -> bool {
+    read_overview(ws).is_some_and(|all| all.app_of(run).is_some())
+}
+
 // ---------------------------------------------------------------------------
 // `local_plugin_ui` typed helpers
 // ---------------------------------------------------------------------------

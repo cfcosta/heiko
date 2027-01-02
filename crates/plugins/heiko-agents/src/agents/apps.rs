@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use heiko_ui_plugin::agents::{
     Actor,
     apps::{App, AppId, Command, Editor, Step},
+    chat::Edit,
 };
 use serde_json::{Value, json};
 
@@ -122,16 +123,26 @@ impl Agents {
                     .preview_app_with_ctx(by(step), request, ctx)
                     .await;
             }
+            Command::Chat { app, before } => {
+                return self.read_chat(&app, before).await;
+            }
             Command::Publish(publish) => {
                 let ctx = self.full_app_context().await;
                 let app = registry
                     .publish_app_with_ctx(by(step), publish, ctx)
                     .await?;
                 self.0.live_views.invalidate(&app.target.app);
+                let how = if app.can_revert {
+                    Edit::Changed
+                } else {
+                    Edit::Made
+                };
+                self.tell_change(&app, how).await;
                 app
             }
             Command::Press(submit) => {
-                let (app, changed) = self.submit_app(by(step), submit).await?;
+                let (app, changed) =
+                    self.submit_app(by(step), actor.via, submit).await?;
                 let mut result = published(&app);
                 result["changed"] = json!(changed);
                 return Ok(result);
@@ -149,7 +160,17 @@ impl Agents {
         let ctx = self.full_app_context().await;
         let app = self.registry().revert_app_with_ctx(by, target, ctx).await?;
         self.0.live_views.invalidate(&app.target.app);
+        self.tell_change(&app, Edit::Undone).await;
         Ok(app)
+    }
+
+    /// The new program is live already. Its chat can miss the line.
+    async fn tell_change(&self, app: &App, how: Edit) {
+        let id = &app.target.app;
+        let by = app.edited.by.clone();
+        if let Err(error) = self.app_changed(id, by, how).await {
+            eprintln!("{}: the chat of {id}: {error:#}", crate::NAME);
+        }
     }
 
     /// What the person does in an app.
@@ -159,7 +180,7 @@ impl Agents {
     ) -> anyhow::Result<Option<Value>> {
         match action {
             AppAction::Submit(submit) => {
-                self.submit_app(Editor::Person, submit).await?;
+                self.submit_app(Editor::Person, None, submit).await?;
                 Ok(None)
             }
             AppAction::Export(export) => {
@@ -169,6 +190,18 @@ impl Agents {
             AppAction::Undo(target) => {
                 self.undo_app(Editor::Person, target).await?;
                 self.0.env.refresh();
+                Ok(None)
+            }
+            AppAction::Say { app, text } => {
+                self.say_in_app(app, text.as_str()).await?;
+                Ok(None)
+            }
+            AppAction::Seen { app, number } => {
+                self.seen_in_app(&app, number).await?;
+                Ok(None)
+            }
+            AppAction::Server { app, server, allow } => {
+                self.registry().set_server(app, server, allow).await?;
                 Ok(None)
             }
         }

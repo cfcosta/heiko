@@ -180,6 +180,19 @@ impl Host {
                     views.push(stored_view(&self.store, &record).await?);
                 }
             }
+            // The steps behind the answers in the chats of apps. Without
+            // them the answers stay, so a failure is not worth a notice.
+            for run in agents.seats().await.unwrap_or_default() {
+                if !views.iter().any(|view| view.id == run)
+                    && let Some(record) = self.store.run(&run.0).await?
+                    && record
+                        .origin
+                        .as_ref()
+                        .is_some_and(|origin| origin.app().is_some())
+                {
+                    views.push(stored_view(&self.store, &record).await?);
+                }
+            }
         }
         let models = self.models();
         for view in &mut views {

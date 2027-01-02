@@ -8,7 +8,7 @@ use heiko_ui_plugin::{
     ListedCommand,
     OwnerId,
     PluginValue,
-    agents::inbox_draft_key,
+    agents::{app_draft_key, inbox_draft_key},
 };
 use heiko_ui_state::{
     plugins::registry,
@@ -22,7 +22,7 @@ use crate::{
     ShellAction,
     machines::ComposerPopover,
     plugins,
-    shell::luau_root::{plugin_scope_denied, read_overview},
+    shell::luau_root::{app_on_show, plugin_scope_denied, read_overview},
 };
 
 #[derive(Clone, PartialEq, Eq)]
@@ -123,6 +123,26 @@ impl ChatCommand {
 fn step_row(index: usize, count: usize, forward: bool) -> Option<usize> {
     let by = if forward { 1 } else { count.checked_sub(1)? };
     (index + by).checked_rem(count)
+}
+
+/// The name that ends `text` after an `@`, for a menu to complete.
+fn typed_mention(text: &str) -> Option<&str> {
+    let start = text.rfind(char::is_whitespace).map_or(0, |at| {
+        at + text[at..].chars().next().map_or(0, char::len_utf8)
+    });
+    text[start..].strip_prefix('@')
+}
+
+/// `text` with `name` mentioned where the cursor of a writer stands.
+fn mention_in(text: &str, name: &str) -> String {
+    let before = typed_mention(text)
+        .map_or(text, |typed| &text[..text.len() - typed.len() - 1]);
+    let space = if before.is_empty() || before.ends_with(char::is_whitespace) {
+        ""
+    } else {
+        " "
+    };
+    format!("{before}{space}@{name} ")
 }
 
 /// The command that `text` is the beginning of, for a menu to complete.
@@ -260,7 +280,10 @@ impl RuneShellState {
 
     /// Typing takes over from the button's menu, at its first row.
     pub(crate) fn chat_input_changed(&mut self) {
-        if self.team_composer_popover == ComposerPopover::Slash {
+        if matches!(
+            self.team_composer_popover,
+            ComposerPopover::Slash | ComposerPopover::Mention
+        ) {
             self.team_composer_popover.close();
         }
         self.chat_slash_index = Some(0);
@@ -296,6 +319,78 @@ impl RuneShellState {
         edit.replace_text(choice.begin(&edit.text));
         // The new text has no suggestions, so there is nothing to dismiss.
         self.close_chat_menu();
+    }
+
+    /// The agents to mention in the chat of the app on show, with what
+    /// each one does: all of them from the button, or those that the name
+    /// being typed can become.
+    pub(crate) fn mention_rows(&self) -> Vec<(String, String)> {
+        let Some(app) = app_on_show(self, |app, _| app.target.app.clone())
+        else {
+            return Vec::new();
+        };
+        let typed = if self.team_composer_popover == ComposerPopover::Mention {
+            String::new()
+        } else if self.team_composer_popover.is_open()
+            || self.chat_slash_index.is_none()
+        {
+            return Vec::new();
+        } else {
+            let typed = self
+                .plugin_inputs
+                .get(&app_draft_key(&app))
+                .and_then(|edit| typed_mention(&edit.text));
+            match typed {
+                Some(typed) => typed.to_ascii_lowercase(),
+                None => return Vec::new(),
+            }
+        };
+        self.with_workspace(|ws| {
+            read_overview(ws)
+                .into_iter()
+                .flat_map(|overview| &overview.agents)
+                .filter(|agent| agent.name.starts_with(&typed))
+                .map(|agent| (agent.name.clone(), agent.purpose.to_string()))
+                .collect()
+        })
+    }
+
+    pub(crate) fn mention_key(name: &str) -> String {
+        format!("app-mention-{name}")
+    }
+
+    pub(crate) fn move_mention(&mut self, forward: bool) -> Option<String> {
+        let rows = self.mention_rows();
+        let at = self.selected_chat_slash(rows.len());
+        let next = step_row(at, rows.len(), forward)?;
+        self.chat_slash_index = Some(next);
+        Some(Self::mention_key(&rows[next].0))
+    }
+
+    pub(crate) fn dismiss_mentions(&mut self) -> bool {
+        if self.mention_rows().is_empty() {
+            return false;
+        }
+        self.close_mentions();
+        true
+    }
+
+    fn close_mentions(&mut self) {
+        if self.team_composer_popover == ComposerPopover::Mention {
+            self.team_composer_popover.close();
+        }
+        self.chat_slash_index = None;
+    }
+
+    /// Finishes the name being typed, or adds one at the end.
+    pub(crate) fn write_mention(&mut self, field: &str, name: &str) {
+        // A new edit in its place would drop the cursor from the input.
+        let edit = self
+            .plugin_inputs
+            .entry(field.to_owned())
+            .or_insert_with(|| TextEdit::new(""));
+        edit.replace_text(mention_in(&edit.text, name));
+        self.close_mentions();
     }
 
     fn commands(&self) -> Vec<Command> {

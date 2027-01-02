@@ -491,8 +491,43 @@ impl Eligibility {
 )]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    pub sender: AgentId,
+    pub sender: Sender,
     pub key: RequestKey,
+}
+
+/// An agent, or an app that acts for itself. Both are written as their ID:
+/// an agent's starts with a digit, which an app's never does.
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(untagged)]
+pub enum Sender {
+    Agent(AgentId),
+    App(super::apps::AppId),
+}
+
+impl Sender {
+    pub fn agent(&self) -> Option<AgentId> {
+        match self {
+            Self::Agent(agent) => Some(*agent),
+            Self::App(_) => None,
+        }
+    }
+}
+
+impl From<AgentId> for Sender {
+    fn from(agent: AgentId) -> Self {
+        Self::Agent(agent)
+    }
+}
+
+impl std::fmt::Display for Sender {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Agent(agent) => agent.fmt(f),
+            Self::App(app) => app.fmt(f),
+        }
+    }
 }
 
 /// The host has already saved an assignment or a change of PR state.

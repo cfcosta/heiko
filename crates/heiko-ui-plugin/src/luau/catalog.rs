@@ -532,7 +532,9 @@ pub enum Audience {
 impl Audience {
     pub fn includes(self, owner: &crate::agents::SessionOwner) -> bool {
         match self {
-            Self::Work => !owner.is_inbox() && !owner.is_assigned(),
+            Self::Work => {
+                !owner.is_inbox() && !owner.is_assigned() && !owner.is_app()
+            }
             Self::Inbox => owner.is_inbox(),
             Self::Assigned => owner.is_assigned(),
             _ => self.workspace(owner.id()),

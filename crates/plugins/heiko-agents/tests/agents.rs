@@ -810,7 +810,7 @@ fn a_poll_records_what_is_there_then_fires_what_is_new() {
     // it only recorded what is there.
     let called = f.host.called.lock().unwrap().clone();
     assert_eq!(called.len(), 1);
-    assert_eq!(called[0].0, f.id());
+    assert_eq!(called[0].0, f.id().into());
     assert_eq!(called[0].1, tool);
     assert_eq!(called[0].2, json!({ "state": "open" }));
     assert_eq!(f.agent().queued, 0);
@@ -946,7 +946,7 @@ fn the_launcher_is_issued_only_for_a_registered_agent() {
     let agents = open(f._home.path(), &f.clock, &f.host)
         .with_bwrap(Ok("/bin/bwrap".into()));
     let access = agents.server_access(f.id()).unwrap();
-    assert_eq!(access.agent, f.id());
+    assert_eq!(access.holder, f.id().into());
     let sandbox = access.sandbox.unwrap();
     let again = agents.server_access(f.id()).unwrap().sandbox.unwrap();
     assert!(std::sync::Arc::ptr_eq(&sandbox.launcher, &again.launcher));
@@ -1756,6 +1756,7 @@ fn workspace_context_survives_restart_and_only_appears_on_its_owners_page() {
     }
 }
 
+mod app_chat;
 mod app_polls;
 mod github_polls;
 mod live;
@@ -3149,9 +3150,13 @@ return tools.program_publish(revision)
     }
     let calls = f.host.called.lock().unwrap();
     assert_eq!(calls.len(), 3);
-    assert!(calls.iter().all(|(actor, name, args)| *actor == profile.id
-        && name == tool
-        && args["state"] == "open"));
+    assert!(
+        calls
+            .iter()
+            .all(|(actor, name, args)| *actor == profile.id.into()
+                && name == tool
+                && args["state"] == "open")
+    );
     let turns = f.turns();
     assert_eq!(turns[0].actor.id, profile.id);
     assert!(heard(&turns[0])[0].1.contains("build-7"));

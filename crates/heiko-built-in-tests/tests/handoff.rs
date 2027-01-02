@@ -38,7 +38,7 @@ async fn concurrent_retries_and_lost_receipts_create_one_local_issue() {
     let sender = AgentId::allocate();
     let recipient = AgentId::allocate();
     let request = Request {
-        sender,
+        sender: sender.into(),
         key: "auth-42".to_string().try_into().unwrap(),
     };
     let brief: Brief = serde_json::from_value(json!({
@@ -93,7 +93,7 @@ async fn concurrent_retries_and_lost_receipts_create_one_local_issue() {
     drop(session);
     // A different sender can independently use the same key.
     let other = Request {
-        sender: AgentId::allocate(),
+        sender: AgentId::allocate().into(),
         ..request
     };
     assert_ne!(tracker.file(recipient, &other, &brief).await.unwrap(), id);

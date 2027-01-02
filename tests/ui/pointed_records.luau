@@ -1,5 +1,5 @@
--- A person points at a record of an app, and the next message to its agent
--- is about it (ADR 0093).
+-- A person points at a record of an app, and the next message in its chat is
+-- about it (ADR 0093).
 local t = require("heiko").test
 local ui = require("ui")
 
@@ -18,7 +18,7 @@ local function finish(app, sent, failure)
 end
 
 local function send(app)
-	app:click("team-send")
+	app:click("app-send")
 	local acts = ui.pick(app:take_events(), "PluginAct")
 	t.equal(#acts, 1)
 	return acts[1]
@@ -48,14 +48,14 @@ t.screen("pointed_records the message carries the record until it is sent", func
 	ui.click_button(app, ASK)
 	app:take_events()
 	-- A record alone asks for nothing.
-	app:click("team-send")
+	app:click("app-send")
 	app:assert_text("Write a message first")
 	t.equal(#ui.pick(app:take_events(), "PluginAct"), 0)
-	app:click("team-message")
+	app:click("app-message")
 	app:type("Move this one to Monday")
 	local sent = send(app)
 	t.equal(
-		sent.action.operation.say,
+		sent.action.say.text,
 		'Move this one to Monday\n\n<about>{"app":"customers","page":"Customers",'
 			.. '"record":"customer-2","title":"Orbit Freight"}</about>'
 	)
@@ -67,7 +67,7 @@ end)
 
 t.screen("pointed_records a record pointed at while a message goes stays for the next one", function(app)
 	open(app, "app", 1440)
-	app:click("team-message")
+	app:click("app-message")
 	app:type("Hello")
 	local sent = send(app)
 	ui.click_button(app, ASK)
@@ -88,9 +88,9 @@ end)
 
 t.screen("pointed_records the chat shows itself for the message", function(app)
 	open(app, "app-alone", 1440)
-	t.equal(ui.find_by_id(app, "team-message"), nil)
+	t.equal(ui.find_by_id(app, "app-message"), nil)
 	ui.click_button(app, ASK)
-	app:assert_visible("team-message")
+	app:assert_visible("app-message")
 	ui.assert_button_hittable(app, REMOVE)
 end)
 

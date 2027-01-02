@@ -902,19 +902,36 @@ impl RuneShellState {
         self.pending_workspace_events.extend(event);
     }
 
-    /// Leads to a step of a session: in the chat beside the app when it is
-    /// that chat, or in the session's own tab.
+    /// Opens the chat of the agent whose conversation is `run`.
+    fn open_chat_of(&mut self, run: &heiko_agent::tool::RunId) -> bool {
+        let owner = self.with_workspace(|ws| {
+            crate::shell::read_overview(ws)?
+                .agents
+                .iter()
+                .find(|agent| agent.chat.as_deref() == Some(&*run.0))
+                .map(|agent| agent.id.scope())
+        });
+        let Some(owner) = owner else {
+            return false;
+        };
+        self.select_owner(owner);
+        self.open_agent_chat();
+        true
+    }
+
+    /// Leads to a step of a session: in the chat beside the app, in the
+    /// chat of the agent, or in the session's own tab.
     pub(crate) fn show_step(
         &mut self,
         run: &heiko_agent::tool::RunId,
         call: &str,
     ) {
-        let is_chat = crate::shell::active_agent_chat(self).as_ref()
-            == Some(run)
-            && matches!(self.route(), Route::Plugin { .. } | Route::Home);
-        if is_chat {
+        let in_app = crate::shell::app_on_show(self, |_, chat| {
+            chat.sessions.contains(run)
+        });
+        if in_app == Some(true) {
             self.show_half(TabSize::Session);
-        } else {
+        } else if !self.open_chat_of(run) {
             self.navigate_workspace(Route::Run(run.clone()));
         }
         let count = self.shown_step.as_ref().map_or(0, |step| step.count);
@@ -1535,6 +1552,11 @@ impl RuneShellState {
         }
     }
 
+    /// Whether an agent answers in the chat of an app in `run`.
+    pub fn answers_in_app(&self, run: &heiko_agent::tool::RunId) -> bool {
+        self.with_workspace(|ws| crate::shell::in_app_chat(ws, run))
+    }
+
     pub(crate) fn stop_run(&mut self, run: &heiko_agent::tool::RunId) {
         let control = self.with_workspace(|ws| {
             ws.synced
@@ -1564,6 +1586,7 @@ impl RuneShellState {
                 .runs
                 .iter()
                 .filter(|run| ws.run_needs_attention(run))
+                .filter(|run| !crate::shell::in_app_chat(ws, &run.id))
                 .count()
         });
         waiting_runs + self.notice_count()

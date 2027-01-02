@@ -147,7 +147,9 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 		local banner = if #banners == 1 then banners[1] else kit.stack(banners, "small")
 		content = heiko.ui.with_header(banner, content)
 	end
-	if state.agent_team and not (state.route and state.route.route == "home") then
+	if state.app_chat then
+		content = require("./app-chat").wrap(state.app_chat, content, window, children)
+	elseif state.agent_team and not (state.route and state.route.route == "home") then
 		content = require("./agent-team").wrap(state.agent_team, content, window, children)
 	end
 	if state.tabs then

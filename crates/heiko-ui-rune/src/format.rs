@@ -25,6 +25,7 @@ pub(crate) fn format_event_preview(
         EventKind::Poll => "Update",
         EventKind::Mcp => "Connected tool",
         EventKind::Scheduled => "Reminder",
+        EventKind::App => "Chat of the app",
         EventKind::Answer => return "Your reply".to_owned(),
         EventKind::Change => return "Change finished".to_owned(),
         EventKind::Message => return "Message from a teammate".to_owned(),

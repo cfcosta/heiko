@@ -774,6 +774,10 @@ fn apply_host_out(
         }
         HostOut::Streamed(event) => {
             notifier.event(&event, |run| {
+                // The chat of an app says itself that an answer failed.
+                if state.answers_in_app(run) {
+                    return None;
+                }
                 state.with_workspace(|ws| {
                     if ws.synced.is_closed(run) {
                         return None;
@@ -2146,6 +2150,41 @@ mod tests {
         replay(runner.state_mut(), agent);
     }
 
+    /// An app that `agent` made, with one answer nobody has seen.
+    fn chat_of_notes(
+        agent: heiko_agents::AgentId,
+        run: &AgentRunId,
+    ) -> heiko_agents::Overview {
+        serde_json::from_value(serde_json::json!({
+            "agents": [{
+                "name": "triage", "id": agent, "status": {"state": "waiting"},
+                "purpose": "Review failures", "triggers": [],
+                "used_today": 0, "grant": {"since": 0, "tokens": 0},
+                "queued": 0,
+            }],
+            "apps": [{
+                "target": {
+                    "app": "notes",
+                    "version": "0199b283-f06a-722b-8c75-476700ee2001",
+                },
+                "installation": "0199b283-f06a-722b-8c75-476700ee2002",
+                "can_revert": false, "made_by": agent,
+                "edited": {"at": 0, "by": {"kind": "agent", "agent": agent}},
+                "view": {"title": "Notes", "pages": [
+                    {"title": "All", "body": {"piece": "stack", "children": []}},
+                ]},
+            }],
+            "chats": [{
+                "app": "notes", "sessions": [run],
+                "messages": [{"number": 1, "at": 0, "said": {
+                    "by": "agent", "agent": agent, "name": "triage",
+                    "text": "Done.",
+                }}],
+            }],
+        }))
+        .unwrap()
+    }
+
     #[test]
     fn desktop_notices_follow_live_updates_even_without_a_chat() {
         use heiko_agent::event::{RunEvent, StopReason};
@@ -2236,7 +2275,29 @@ mod tests {
             false,
         );
         assert_eq!(notices.try_recv().unwrap().title, "Fix failed");
-        assert_eq!(routes.try_recv().unwrap(), Route::Run(run));
+        assert_eq!(routes.try_recv().unwrap(), Route::Run(run.clone()));
+        assert!(notices.try_recv().is_err());
+
+        // In the chat of an app, the message in it is the only notice.
+        let mut in_chat = Catalog::default();
+        in_chat.plugin_data.insert(
+            heiko_agents::NAME.into(),
+            PluginValue::typed(chat_of_notes(owner, &run)),
+        );
+        apply(HostOut::Update(HostUpdate::catalog(in_chat)), false);
+        apply(
+            HostOut::Streamed(RunEvent::RunEnd {
+                run,
+                stop: StopReason::Error("private".into()),
+                cost: 0.0,
+            }),
+            false,
+        );
+        assert_eq!(notices.try_recv().unwrap().title, "Notes");
+        assert!(matches!(
+            routes.try_recv().unwrap(),
+            Route::Plugin { page, .. } if page == "app"
+        ));
         assert!(notices.try_recv().is_err());
         assert!(routes.try_recv().is_err());
     }

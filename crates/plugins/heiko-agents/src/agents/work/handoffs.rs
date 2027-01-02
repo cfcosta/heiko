@@ -10,7 +10,8 @@ use heiko_ui_plugin::agents::{
     Hop,
     MessageText,
     apps::AppId,
-    work::{Brief, IssueId, Request, RequestKey},
+    chat::{Said, Steps},
+    work::{Brief, IssueId, Request, RequestKey, Sender},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -77,7 +78,7 @@ impl Order {
         }
     }
 
-    fn handoff(&self, sender: AgentId) -> Handoff {
+    fn handoff(&self, sender: Sender) -> Handoff {
         Handoff {
             sender,
             recipient: self.recipient,
@@ -143,7 +144,7 @@ impl WorkStore {
 
     pub(in crate::agents) async fn handoffs(
         &self,
-        sender: AgentId,
+        sender: &Sender,
     ) -> Result<Vec<Handoff>> {
         let rows: Vec<Json<Order>> = sqlx::query_scalar(
             "SELECT body FROM handoff WHERE sender=? ORDER BY key",
@@ -153,7 +154,7 @@ impl WorkStore {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|Json(order)| order.handoff(sender))
+            .map(|Json(order)| order.handoff(sender.clone()))
             .collect())
     }
 
@@ -218,10 +219,36 @@ impl Agents {
     ) -> Result<Value> {
         let (recipient, trigger) =
             self.peer(actor.id, to).map_err(anyhow::Error::msg)?;
-        let request = Request {
-            sender: actor.id,
-            key,
-        };
+        let hop = actor.forward().map_err(anyhow::Error::msg)?;
+        let sender = Sender::Agent(actor.id);
+        self.order(sender, (recipient, trigger), hop, key, brief, app)
+            .await
+    }
+
+    /// An app gives work in its own name. The answer goes into its chat.
+    pub(in crate::agents) async fn app_handoff(
+        &self,
+        from: AppId,
+        hop: Hop,
+        to: &str,
+        key: RequestKey,
+        brief: Brief,
+    ) -> Result<Value> {
+        let to = self.hearer(to).map_err(anyhow::Error::msg)?;
+        let sender = Sender::App(from.clone());
+        self.order(sender, to, hop, key, brief, Some(from)).await
+    }
+
+    async fn order(
+        &self,
+        sender: Sender,
+        (recipient, trigger): (AgentId, String),
+        hop: Hop,
+        key: RequestKey,
+        brief: Brief,
+        app: Option<AppId>,
+    ) -> Result<Value> {
+        let request = Request { sender, key };
         let work = &self.0.work;
         if let Some(order) = work.order(&request).await? {
             return order.replay(recipient, &brief, app.as_ref());
@@ -235,7 +262,7 @@ impl Agents {
         let order = Order {
             recipient,
             brief,
-            hop: actor.forward().map_err(anyhow::Error::msg)?,
+            hop,
             trigger,
             app,
             phase: Phase::Pending(Pending::Queued),
@@ -244,7 +271,7 @@ impl Agents {
             "INSERT INTO handoff (sender,key,body,due) VALUES (?,?,?,?)
                 ON CONFLICT(sender,key) DO NOTHING",
         )
-        .bind(actor.id.to_string())
+        .bind(request.sender.to_string())
         .bind(request.key.as_str())
         .bind(Json(&order))
         .bind(order.due())
@@ -271,7 +298,7 @@ impl Agents {
             .0
             .work
             .order(&Request {
-                sender: agent,
+                sender: agent.into(),
                 key: key.clone(),
             })
             .await?
@@ -303,18 +330,40 @@ impl Agents {
                 .bind(request.key.as_str())
                 .execute(&mut *tx)
                 .await?;
-            Notice::Answer {
-                key: request.key,
-                from: actor.id,
-                title: order.brief.title().to_owned(),
-                answer,
-                hop,
+            let now = self.0.clock.now();
+            match &request.sender {
+                Sender::Agent(sender) => {
+                    Notice::Answer {
+                        key: request.key,
+                        from: actor.id,
+                        title: order.brief.title().to_owned(),
+                        answer,
+                        hop,
+                    }
+                    .enqueue(&mut tx, *sender, now)
+                    .await?;
+                }
+                Sender::App(app) => {
+                    let said = Said::Agent {
+                        agent: actor.id,
+                        name: self.name_of(actor.id),
+                        text: format!(
+                            "**{}**\n\n{}",
+                            order.brief.title(),
+                            answer.as_str()
+                        ),
+                        steps: None::<Steps>,
+                    };
+                    super::super::chat::post(&mut tx, app, now, &said).await?;
+                }
             }
-            .enqueue(&mut tx, request.sender, self.0.clock.now())
-            .await?;
         }
         tx.commit().await?;
-        if self.deliver_work(request.sender).await? || changed {
+        let delivered = match request.sender {
+            Sender::Agent(sender) => self.deliver_work(sender).await?,
+            Sender::App(_) => false,
+        };
+        if delivered || changed {
             self.0.env.refresh();
         }
         Ok(())
@@ -322,10 +371,12 @@ impl Agents {
 
     pub(in crate::agents) async fn dispatch_work(
         &self,
-        sender: AgentId,
+        sender: &Sender,
         now: i64,
     ) -> Result<bool> {
-        if self.0.store.read(sender, Kept::paused).await? {
+        if let Sender::Agent(sender) = sender
+            && self.0.store.read(*sender, Kept::paused).await?
+        {
             return Ok(false);
         }
         let work = &self.0.work;
@@ -338,7 +389,7 @@ impl Agents {
                 continue;
             }
             let request = Request {
-                sender,
+                sender: sender.clone(),
                 key: key.try_into().map_err(anyhow::Error::msg)?,
             };
             let result = match self.0.env.tracker() {

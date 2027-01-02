@@ -4,10 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_agent::tool::RunId;
 use heiko_ai::responses::request::ReasoningEffort;
-use heiko_ui_client::bridge::state::{nav::SidebarRowKind, run::ChangedLink};
-use heiko_ui_data::theme::IconSize;
+use heiko_ui_client::bridge::state::run::ChangedLink;
 use heiko_ui_kit_rune::{
-    assets::{Icon, State, icon},
+    assets::State,
     pieces::{self, BtnKind, BtnSize, ComposerLook, Phrase},
     theme::{
         Theme,
@@ -39,7 +38,6 @@ use crate::{
         ContentFrame,
         client_surfaces::try_dispatch,
         plugin_helpers::read_overview,
-        ui_state::nav::open_tabs,
     },
     state::{
         ShownStep,
@@ -51,7 +49,7 @@ pub(crate) const TEAM_CHAT_BODY: &str = "native/team-chat-body";
 pub(crate) const TEAM_CHAT_COMPOSER: &str = "native/team-message";
 
 /// The saved conversation of the agent on show.
-pub(crate) fn active_agent_chat(state: &RuneShellState) -> Option<RunId> {
+fn active_agent_chat(state: &RuneShellState) -> Option<RunId> {
     state.with_workspace(|ws| {
         let overview = read_overview(ws)?;
         let agent = overview.owner(ws.owner)?;
@@ -96,7 +94,7 @@ const MAX_LINKS: usize = 4;
 
 /// A script presses a button in a call of its own, `<call>/<n>`. The chat
 /// shows the script, so the script leads to all that its calls changed.
-fn changed_links(
+pub(super) fn changed_links(
     apps: &[App],
     run: &RunId,
 ) -> BTreeMap<String, Vec<ChangedLink>> {
@@ -149,7 +147,11 @@ pub(in crate::shell::luau_root) fn agent_changes(
     })
 }
 
-fn render_changed(links: &[ChangedLink], is_phone: bool, t: &Theme) -> El {
+pub(super) fn render_changed(
+    links: &[ChangedLink],
+    is_phone: bool,
+    t: &Theme,
+) -> El {
     let mut line = row().flex_wrap().gap(sp(1.5)).pb(sp(1.5));
     for link in links {
         let payload = json!({
@@ -297,10 +299,6 @@ pub(crate) struct TeamChatComposer {
     /// The menu's rows while it is open, and the one Enter takes.
     commands: Vec<ChatCommand>,
     selected: usize,
-    /// The names of the records that the message is about.
-    about: Vec<String>,
-    /// The app that the conversation stands beside.
-    app: Option<String>,
 }
 
 impl TeamChatComposer {
@@ -317,22 +315,6 @@ impl TeamChatComposer {
             .get("first_request")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let about = team_view
-            .get("about")
-            .and_then(Value::as_array)
-            .map(|names| {
-                names
-                    .iter()
-                    .filter_map(|name| name.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let app = open_tabs(state)
-            .into_iter()
-            .map(|(_, tab)| tab)
-            .find(|tab| tab.selected)
-            .filter(|tab| matches!(tab.kind, SidebarRowKind::App { .. }))
-            .map(|tab| tab.title);
         let commands = state.chat_suggestions();
         let selected = state.selected_chat_slash(commands.len());
         state.with_workspace(|ws| {
@@ -356,8 +338,6 @@ impl TeamChatComposer {
                 token,
                 pending,
                 first_request,
-                about,
-                app,
                 model,
                 effort: agent.settings.effort,
                 available_models,
@@ -373,8 +353,6 @@ impl TeamChatComposer {
         layout: crate::ShellLayout,
         t: &Theme,
     ) -> El {
-        let own = self.app.as_deref().map(|app| t.for_app(app));
-        let t = own.as_ref().unwrap_or(t);
         let compact = !self.first_request || layout.is_phone();
         let look = if compact {
             ComposerLook::Phone
@@ -449,29 +427,6 @@ impl TeamChatComposer {
             })
         } else {
             input
-        };
-
-        let input = if self.about.is_empty() {
-            input
-        } else {
-            let chips = self.about.iter().enumerate().map(|(at, name)| {
-                let payload = json!({
-                    "kind": "agent_drop_about", "token": self.token, "at": at,
-                });
-                pieces::record_chip(name, t)
-                    .key(format!("team-about-{at}"))
-                    .label(format!("Remove {name} from the message"))
-                    .child(icon(Icon::Close, IconSize::SMALL, t.dim))
-                    .on_press(move |state: &mut RuneShellState| {
-                        try_dispatch(state, &payload);
-                    })
-            });
-            col()
-                .w_full()
-                .min_w(0.0)
-                .gap(sp(2.0))
-                .child(row().w_full().flex_wrap().gap(sp(1.5)).children(chips))
-                .child(input)
         };
 
         let model_display = crate::shell::luau_root::display_capped(
@@ -745,7 +700,7 @@ fn transcript_user_row() -> El {
     col().w_full().min_w(0.0).py(sp(3.5))
 }
 
-fn render_run_item(
+pub(super) fn render_run_item(
     idx: usize,
     item: &Item,
     is_phone: bool,
@@ -755,19 +710,8 @@ fn render_run_item(
     match item {
         Item::Events(card) => Some(render_event_card(idx, card, is_phone, t)),
         Item::User(body) => {
-            let (said, about) = read_about(body);
-            let chips = about.iter().enumerate().map(|(at, about)| {
-                let payload =
-                    json!({ "kind": "agent_show_about", "about": about });
-                pieces::record_chip(about.name(), t)
-                    .key(format!("about-{idx}-{at}"))
-                    .label(format!("Show {}", about.name()))
-                    .on_press(move |state: &mut RuneShellState| {
-                        try_dispatch(state, &payload);
-                    })
-            });
-            let message = pieces::message_box(said, chips.collect(), t);
-            Some(transcript_user_row().child(message))
+            let key = idx.to_string();
+            Some(transcript_user_row().child(render_person(&key, body, t)))
         }
         Item::Heiko(body) => {
             include_heiko.then(|| render_assistant_body(body, is_phone, t))
@@ -809,7 +753,11 @@ fn render_run_item(
     }
 }
 
-fn render_assistant_body(body: &str, is_phone: bool, t: &Theme) -> El {
+pub(super) fn render_assistant_body(
+    body: &str,
+    is_phone: bool,
+    t: &Theme,
+) -> El {
     col()
         .w_full()
         .min_w(0.0)
@@ -829,6 +777,21 @@ fn render_assistant_body(body: &str, is_phone: bool, t: &Theme) -> El {
             is_phone,
             t,
         ))
+}
+
+/// The person's words, under the records they are about.
+pub(super) fn render_person(key: &str, body: &str, t: &Theme) -> El {
+    let (said, about) = read_about(body);
+    let chips = about.iter().enumerate().map(|(at, about)| {
+        let payload = json!({ "kind": "agent_show_about", "about": about });
+        pieces::record_chip(about.name(), t)
+            .key(format!("about-{key}-{at}"))
+            .label(format!("Show {}", about.name()))
+            .on_press(move |state: &mut RuneShellState| {
+                try_dispatch(state, &payload);
+            })
+    });
+    pieces::message_box(said, chips.collect(), t)
 }
 
 const MAX_VISIBLE_EVENTS: usize = 6;
@@ -1140,8 +1103,6 @@ mod tests {
             available_models: vec!["gpt-5.4-mini".into(), "gpt-5.4".into()],
             commands: Vec::new(),
             selected: 0,
-            about: Vec::new(),
-            app: None,
         }
     }
 

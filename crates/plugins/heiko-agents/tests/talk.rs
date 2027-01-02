@@ -300,6 +300,7 @@ fn an_agent_has_its_tools_in_its_chat_and_its_changes() {
             "app_publish",
             "app_press",
             "app_revert",
+            "app_chat",
             "app_guide",
         ] {
             assert_eq!(

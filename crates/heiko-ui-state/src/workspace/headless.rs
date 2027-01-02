@@ -575,11 +575,6 @@ impl HeadlessWorkspace {
             .iter()
             .filter(|run| self.run_in_active_owner(run))
     }
-
-    pub fn recent_runs(&self) -> impl Iterator<Item = &RunView> {
-        self.owner_runs().take(6)
-    }
-
     pub fn run_in_active_owner(&self, run: &RunView) -> bool {
         run.owner == self.owner
     }

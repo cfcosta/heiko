@@ -179,6 +179,85 @@ fn a_message_can_build_and_reopen_an_app_without_a_repository() {
     );
 }
 
+/// The real host runs the answer in a session of its own, and both the
+/// words and the steps behind them are there after a restart.
+#[test]
+fn an_agent_answers_in_the_chat_of_an_app_and_it_all_stays() {
+    use heiko_agents::Overview;
+    use heiko_ui_plugin::agents::chat::Said;
+
+    let home = tempfile::tempdir().unwrap();
+    let model = ScriptedModel::new()
+        .turn(|t| {
+            t.tool_call("codemode", json!({"code": r#"
+                local draft = tools.workspace_read({app = "customers"})
+                local source = tools.skill_example({name = "heiko-apps", example = "customers"})
+                draft.files = source.files
+                local saved = tools.workspace_save(draft)
+                tools.app_test(saved.revision)
+                return tools.app_publish(saved.revision).view.title
+            "#}))
+        })
+        .turn(|t| t.text("Published Customers."))
+        .turn(|t| {
+            t.tool_call("codemode", json!({"code": r#"
+                return #tools.app_chat({app = "customers"}).messages
+            "#}))
+        })
+        .turn(|t| t.text("There are no customers yet."));
+    let chat = |host: &Host| {
+        let catalog = host.block_on(host.catalog());
+        let team = catalog.plugin_data[NAME].get::<Overview>();
+        team.chats[0].clone()
+    };
+    let answer = |host: &Host| {
+        chat(host).messages.into_iter().find_map(|m| match m.said {
+            Said::Agent { text, steps, .. } => Some((text, steps.unwrap())),
+            _ => None,
+        })
+    };
+    let (host, events) = reopen(home.path(), model.clone());
+    let host = host
+        .with_repository(REPO, jj_repo(fresh_checkout()))
+        .unwrap();
+    let milo = register(&host, "milo");
+    let (host, channels) = host.drive(events);
+    first_message(&host, milo, "Build me the Customers example.");
+    let message = json!({"act": "app", "say": {
+        "app": "customers", "text": "How many customers are there?",
+    }});
+    host.block_on(host.plugin_act(NAME, message)).unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let (text, steps) = loop {
+        if let Some(answer) = answer(&host) {
+            break answer;
+        }
+        assert!(std::time::Instant::now() < end, "{:?}", chat(&host));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(text, "There are no customers yet.");
+    let heard = model.requests()[2].transcript.clone();
+    assert!(
+        format!("{heard:?}").contains("How many customers are there?"),
+        "{heard:?}"
+    );
+    for _ in 0..51 {
+        host.block_on(open_change(&host, milo, REPO)).unwrap();
+    }
+    crate::common::host::close(host, channels);
+
+    let (host, _events) = reopen(home.path(), ScriptedModel::new());
+    assert_eq!(answer(&host).unwrap(), (text, steps.clone()));
+    let history = host.block_on(host.history()).unwrap();
+    let seat = history.iter().find(|run| run.id == steps.run).unwrap();
+    assert_eq!(seat.owner, milo.scope());
+    assert!(seat.items.iter().any(|item| matches!(
+        item,
+        heiko_ui_state::view::Item::Events(card)
+            if card.events[0].id == steps.event
+    )));
+}
+
 #[test]
 fn repository_grants_follow_agent_identity_until_the_checkout_is_removed() {
     use heiko_ui_plugin::agents::work::{

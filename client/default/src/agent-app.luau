@@ -2,7 +2,7 @@
 -- An app describes the page. Only this renderer can make client actions.
 local heiko = require("@heiko")
 local ui = heiko.ui
-local team = require("./agent-team")
+local app_chat = require("./app-chat")
 local kit = require("./ui-kit")
 local tabs = require("./tabs")
 
@@ -106,6 +106,8 @@ type View = {
 	records: { [string]: string }?,
 	pointed: { string }?,
 	can_restore: boolean,
+	-- Who published this version. None when the person brought it back.
+	changed_by: string?,
 	choices: { [string]: string }?,
 	disclosures: { number }?,
 	table_sorts: { [string]: TableSort }?,
@@ -262,7 +264,7 @@ local function render(
 	overlays: { heiko.Overlay }?
 ): heiko.Piece
 	local phone = window.state.phone_navigation ~= nil
-	local width = window.viewport.width - team.width(window) - (if phone then 40 else 300)
+	local width = window.viewport.width - app_chat.width(window) - (if phone then 40 else 300)
 	local compact = width < 520
 	local draft = view.draft
 	if draft and draft.review then
@@ -1078,15 +1080,27 @@ local function render(
 	end
 	if view.confirm then
 		table.insert(heading, kit.confirm_row({
-			prompt = "Restore the previous version of " .. view.title .. "? Your current records will stay.",
-			confirm_label = "Restore",
+			prompt = "Bring back the version of " .. view.title .. " before this one? Your records stay.",
+			confirm_label = "Bring it back",
 			on_confirm = action(view, { op = "restore" }),
 			confirm_key = "app-restore",
 			on_cancel = action(view, { op = "cancel" }),
 			cancel_key = "app-cancel",
 		}))
-	elseif view.can_restore and not view.pending then
-		table.insert(contents, kit.button("Restore previous version", action(view, { op = "ask_to_restore" }), "app-ask-restore", "ghost"))
+	end
+	local chat: app_chat.View? = window.state.app_chat
+	if chat then
+		for at, ask in app_chat.asks(chat) do table.insert(contents, at, ask) end
+	end
+	local about: { heiko.Piece } = {
+		kit.caption(if view.changed_by then "This version is by " .. view.changed_by .. "." else "You brought this version back."),
+	}
+	if view.can_restore and not view.pending and not view.confirm then
+		table.insert(about, kit.button("Undo", action(view, { op = "ask_to_restore" }), "app-ask-restore", "ghost"))
+	end
+	table.insert(contents, kit.row(about, "small", "center"))
+	if chat then
+		for _, row in app_chat.allowed(chat) do table.insert(contents, row) end
 	end
 	local body = kit.stack(contents, "large")
 	return if #heading == 0 then body else ui.with_header(kit.stack(heading, "normal"), body)

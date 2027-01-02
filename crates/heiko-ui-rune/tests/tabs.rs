@@ -23,6 +23,7 @@ use crate::common::{
 };
 
 const SIZES: [&str; 3] = ["App only", "App and chat", "Chat only"];
+const COMPOSER: &str = "Message in the chat of customers";
 const SALES: &str = "agent-0199b283-f06a-722b-8c75-476700ee1003";
 
 fn app(id: &str) -> Value {
@@ -46,6 +47,15 @@ fn catalog(apps: &[&str]) -> HostUpdate {
         ("agent-0199b283-f06a-722b-8c75-476700ee1000", "heiko"),
         (SALES, "sales"),
     ]);
+    let chats: Vec<_> = apps
+        .iter()
+        .map(|id| {
+            json!({
+                "app": id, "messages": [],
+                "answers": SALES.strip_prefix("agent-"),
+            })
+        })
+        .collect();
     let apps: Vec<_> = apps.iter().map(|id| app(id)).collect();
     catalog.plugin_data.insert(
         NAME.into(),
@@ -54,7 +64,7 @@ fn catalog(apps: &[&str]) -> HostUpdate {
             "purpose": "Knows every customer", "status": {"state": "waiting"},
             "triggers": [], "used_today": 0, "queued": 0,
             "grant": {"since": 0, "tokens": 0},
-        }], "apps": apps})
+        }], "apps": apps, "chats": chats})
         .into(),
     );
     HostUpdate::catalog(catalog)
@@ -186,7 +196,7 @@ fn a_crowded_strip_keeps_every_tab_in_the_window_without_overlap() {
     assert!(overflow.is_empty(), "{overflow:?}");
 }
 
-/// An app's tab shows the app, its owner's chat, or both, and each tab
+/// An app's tab shows the app, its chat, or both, and each tab
 /// comes back at the size it had.
 #[test]
 fn an_app_and_its_chat_share_the_tab_in_three_sizes() {
@@ -198,7 +208,7 @@ fn an_app_and_its_chat_share_the_tab_in_three_sizes() {
                 .iter()
                 .any(|el| !el.exiting && el.label.as_deref() == Some(label))
         };
-        (has("Due"), has("Message sales"))
+        (has("Due"), has(COMPOSER))
     };
     click_label(&mut runner, "customers");
     assert_eq!(shows(&runner), (true, true));
@@ -221,11 +231,13 @@ fn a_narrow_window_shows_one_half_of_a_tab() {
     let mut runner = runner((1000., 800.), 0);
     click_label(&mut runner, "customers");
     assert!(button_by_label(&runner, "App and chat").is_none());
-    assert!(button_by_label(&runner, "Chat with sales").is_none());
     click_label(&mut runner, "Chat only");
-    assert!(runner.elements().iter().any(|el| {
-        !el.exiting && el.label.as_deref() == Some("Message sales")
-    }));
+    assert!(
+        runner
+            .elements()
+            .iter()
+            .any(|el| { !el.exiting && el.label.as_deref() == Some(COMPOSER) })
+    );
 }
 
 /// Which device's tabs were saved.
@@ -264,9 +276,10 @@ fn a_phone_shows_an_app_or_its_chat() {
     assert!(matches!(&shown, Route::Plugin { page, .. } if page == "app"));
     assert!(button_by_label(&runner, "App and chat").is_none());
     let composer = |runner: &RuneScreenRunner| {
-        runner.elements().iter().any(|el| {
-            !el.exiting && el.label.as_deref() == Some("Message sales")
-        })
+        runner
+            .elements()
+            .iter()
+            .any(|el| !el.exiting && el.label.as_deref() == Some(COMPOSER))
     };
     assert!(!composer(&runner));
     click_label(&mut runner, "Chat only");

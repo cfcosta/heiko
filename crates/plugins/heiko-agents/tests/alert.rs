@@ -11,6 +11,7 @@ use heiko_ui_plugin::{
     Link,
     waiting::{Alert, Watch},
 };
+use serde_json::json;
 
 fn agent(status: Status, notices: Vec<Notice>) -> Agent {
     Agent {
@@ -195,4 +196,86 @@ fn alerts_follow_what_is_new_since_each_agent_was_last_seen(
         });
         assert_eq!(watch.observe(&[(NAME, waits)]), expected);
     }
+}
+
+fn chat_of_notes(id: heiko_agents::AgentId, sent: u64, seen: u64) -> Overview {
+    let messages: Vec<_> = (1..=sent)
+        .map(|number| {
+            // The person's own words and new versions are no news.
+            let said = match number % 4 {
+                0 => json!({"by": "person", "text": "Go on"}),
+                1 => json!({"by": "agent", "agent": id, "name": "triage",
+                            "text": format!("answer {number}")}),
+                2 => json!({"by": "app", "text": format!("note {number}")}),
+                _ => json!({"by": "changed", "how": "changed",
+                            "editor": {"kind": "person"}}),
+            };
+            json!({"number": number, "at": 0, "said": said})
+        })
+        .collect();
+    serde_json::from_value(json!({
+        "agents": [],
+        "apps": [{
+            "target": {
+                "app": "notes",
+                "version": "0199b283-f06a-722b-8c75-476700ee2001",
+            },
+            "installation": "0199b283-f06a-722b-8c75-476700ee2002",
+            "can_revert": false, "made_by": id,
+            "edited": {"at": 0, "by": {"kind": "agent", "agent": id}},
+            "view": {"title": "Notes", "pages": [
+                {"title": "All", "body": {"piece": "stack", "children": []}},
+            ]},
+        }],
+        "chats": [{"app": "notes", "messages": messages, "seen": seen}],
+    }))
+    .unwrap()
+}
+
+/// What `number` says in a notice, if it is news.
+fn news(number: u64) -> Option<(String, String)> {
+    match number % 4 {
+        1 => Some(("triage in Notes".into(), format!("answer {number}"))),
+        2 => Some(("Notes says".into(), format!("note {number}"))),
+        _ => None,
+    }
+}
+
+/// The chat of an app (ADR 0096): what an agent or the app writes gives one
+/// notice, unless the person has seen it, and nothing gives a second one.
+#[hegel::test(test_cases = 200)]
+fn a_message_in_an_app_is_news_once(tc: hegel::TestCase) {
+    let id = heiko_agents::AgentId::allocate();
+    let mut watch = Watch::default();
+    watch.observe(&[(NAME, waiting(&chat_of_notes(id, 0, 0)))]);
+    let (mut sent, mut seen) = (0, 0);
+    for _ in 0..tc.draw(gs::integers::<u8>().max_value(8)) {
+        let before = sent;
+        sent += tc.draw(gs::integers::<u64>().max_value(4));
+        if tc.draw(gs::weighted_booleans(0.3)) {
+            seen =
+                tc.draw(gs::integers::<u64>().min_value(seen).max_value(sent));
+        }
+        let want: Vec<_> = (before + 1..=sent)
+            .filter(|number| *number > seen)
+            .filter_map(news)
+            .collect();
+        let waits = waiting(&chat_of_notes(id, sent, seen));
+        let told: Vec<_> = watch
+            .observe(&[(NAME, waits)])
+            .into_iter()
+            .map(|alert| (alert.title, alert.body))
+            .collect();
+        assert_eq!(told, want);
+    }
+}
+
+#[test]
+fn what_an_app_said_while_heiko_was_closed_is_one_notice() {
+    let id = heiko_agents::AgentId::allocate();
+    let waits = waiting(&chat_of_notes(id, 6, 1));
+    let told = Watch::default().observe(&[(NAME, waits)]);
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].title, "Notes");
+    assert_eq!(told[0].body, "While you were away: 3 new messages");
 }

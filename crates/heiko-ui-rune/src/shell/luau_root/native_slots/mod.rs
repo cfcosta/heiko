@@ -1,6 +1,7 @@
 //! Native Rune slot drawers and mount tables backing `children["native/..."]`
 //! inside the Luau root.
 
+pub(crate) mod app_chat;
 pub(crate) mod client_surfaces;
 pub(crate) mod inbox;
 pub(crate) mod inspector;

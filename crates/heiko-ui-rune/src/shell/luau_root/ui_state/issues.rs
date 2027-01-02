@@ -313,8 +313,8 @@ fn asked(
             let text = |text: &str| display_multiline_capped(text, 16_384);
             Some(IssueAsk {
                 by: overview
-                    .owner(order.sender.scope())
-                    .map_or("Former teammate", |agent| agent.name.as_str())
+                    .sender(&order.sender)
+                    .unwrap_or("Former teammate")
                     .to_owned(),
                 answer: answer.as_ref().map(|said| text(said.as_str())),
             })

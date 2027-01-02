@@ -146,21 +146,43 @@ pub enum SessionOrigin {
         checkout: RepoId,
         delegation: Delegation,
     },
+    /// The agent's seat in the chat of an app (ADR 0096).
+    App {
+        agent: AgentId,
+        app: AppId,
+    },
 }
 
 impl SessionOrigin {
     pub fn owner(&self) -> OwnerId {
         match self {
-            Self::Inbox { agent } | Self::Checkout { agent, .. } => {
-                agent.scope()
-            }
+            Self::Inbox { agent }
+            | Self::Checkout { agent, .. }
+            | Self::App { agent, .. } => agent.scope(),
         }
     }
 
     pub fn checkout(&self) -> Option<&RepoId> {
         match self {
             Self::Checkout { checkout, .. } => Some(checkout),
-            Self::Inbox { .. } => None,
+            Self::Inbox { .. } | Self::App { .. } => None,
+        }
+    }
+
+    /// The seat in an app's chat.
+    pub fn app(&self) -> Option<(AgentId, &AppId)> {
+        match self {
+            Self::App { agent, app } => Some((*agent, app)),
+            _ => None,
+        }
+    }
+
+    /// The agent, when heiko delivers events to this session: its Inbox,
+    /// or its seat in the chat of an app.
+    pub fn hears(&self) -> Option<AgentId> {
+        match self {
+            Self::Inbox { agent } | Self::App { agent, .. } => Some(*agent),
+            Self::Checkout { .. } => None,
         }
     }
 
@@ -494,6 +516,10 @@ pub struct Hop(u8);
 impl Hop {
     pub const LIMIT: u8 = 8;
     pub const FIRST: Self = Self(1);
+
+    pub fn get(self) -> u8 {
+        self.0
+    }
 }
 
 impl TryFrom<u8> for Hop {

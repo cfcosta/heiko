@@ -140,6 +140,12 @@ impl Setting {
 #[serde(try_from = "String")]
 pub struct ChatMessage(String);
 
+impl ChatMessage {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl TryFrom<String> for ChatMessage {
     type Error = &'static str;
     fn try_from(raw: String) -> Result<Self, Self::Error> {
@@ -196,6 +202,24 @@ pub enum AppAction {
     Export(apps::Export),
     /// Brings the version before this one back, with the records as they are.
     Undo(apps::Target),
+    /// Writes in the app's chat.
+    Say {
+        app: apps::AppId,
+        text: ChatMessage,
+    },
+    /// The person read the chat up to this message.
+    Seen {
+        app: apps::AppId,
+        number: u64,
+    },
+    /// Whether the app may use one of the person's MCP servers. `None`
+    /// forgets that it asked.
+    Server {
+        app: apps::AppId,
+        server: String,
+        #[serde(default)]
+        allow: Option<bool>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

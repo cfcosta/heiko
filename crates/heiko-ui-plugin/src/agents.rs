@@ -3,6 +3,7 @@
 
 pub mod apps;
 pub mod authored;
+pub mod chat;
 pub mod github;
 mod keys;
 pub mod management;
@@ -36,6 +37,15 @@ pub fn inbox_draft_key(agent: AgentId) -> String {
     )
 }
 
+/// The person's words that are not in the app's chat yet.
+pub fn app_draft_key(app: &apps::AppId) -> String {
+    crate::client_surface::plugin_input_key(
+        NAME,
+        &format!("app-chat/{app}"),
+        false,
+    )
+}
+
 /// Only a registered Inbox can receive an event from another agent or
 /// request a checkout. The checkout inherits the request’s peer depth.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,14 +54,17 @@ pub enum AgentSession {
     /// Only the initial, host-admitted input may submit a report.
     Assigned(Actor),
     Inbox(Actor),
+    /// Its seat in the chat of one app.
+    App(Actor),
 }
 
 impl AgentSession {
     pub fn actor(self) -> Actor {
         match self {
-            Self::Work(actor) | Self::Assigned(actor) | Self::Inbox(actor) => {
-                actor
-            }
+            Self::Work(actor)
+            | Self::Assigned(actor)
+            | Self::Inbox(actor)
+            | Self::App(actor) => actor,
         }
     }
 }
@@ -88,6 +101,10 @@ impl SessionOwner {
 
     pub fn is_inbox(&self) -> bool {
         matches!(self.session, AgentSession::Inbox(_))
+    }
+
+    pub fn is_app(&self) -> bool {
+        matches!(self.session, AgentSession::App(_))
     }
 
     pub fn is_assigned(&self) -> bool {
@@ -157,11 +174,11 @@ pub fn mcp_namespace(server: &str) -> String {
     format!("mcp__{}", server.replace('-', "_"))
 }
 
-/// Authority for one agent's MCP connections, issued by the host. It
+/// Authority for the MCP connections of one agent or one app, issued by the host. It
 /// cannot be decoded from a plugin request, a path or a saved session.
 #[derive(Clone)]
 pub struct ServerAccess {
-    pub agent: AgentId,
+    pub holder: work::Sender,
     pub servers: std::collections::BTreeSet<String>,
     pub sandbox: Result<crate::RepoLauncher, String>,
 }
@@ -173,14 +190,23 @@ pub trait AgentsControl: Send + Sync {
         agent: AgentId,
     ) -> HostFuture<'_, anyhow::Result<Option<heiko_agent::tool::RunId>>>;
 
-    /// After async setup, admit only the still-pending automatic delivery.
-    fn admit_inbox<'a>(
+    /// The sessions where agents answer in the chats of apps, those that
+    /// answered last first.
+    fn seats(
+        &self,
+    ) -> HostFuture<'_, anyhow::Result<Vec<heiko_agent::tool::RunId>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// After async setup, admit only the still-pending automatic delivery,
+    /// to the Inbox or to the chat of an app.
+    fn admit<'a>(
         &'a self,
         _actor: Actor,
         _run: &'a str,
         _request: crate::host::RequestId,
     ) -> HostFuture<'a, anyhow::Result<bool>> {
-        Box::pin(async { anyhow::bail!("Inbox delivery is unavailable") })
+        Box::pin(async { anyhow::bail!("Delivery is unavailable") })
     }
 
     /// Only the host can bind a remote to a snapshot of its local listing.

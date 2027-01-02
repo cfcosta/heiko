@@ -14,7 +14,7 @@ local families = {
 	Conversations = "conversations",
 	Plugin = "plugins-memory plugins-compaction memory memory-you memory-note memory-agent "
 		.. "skills mcp plugins-yours plugins-yours-entry agents agent-new outputs-page phones "
-		.. "app app-alone app-chat",
+		.. "app app-alone app-busy app-chat",
 	Plugins = "plugins",
 	Models = "models",
 	Accounts = "accounts",

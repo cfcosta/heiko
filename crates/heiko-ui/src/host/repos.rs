@@ -189,23 +189,24 @@ impl Host {
     /// Check the recorded owner on every reopen, including idle sessions.
     pub(super) async fn conversation_for(
         &self,
-        agent: heiko_ui_plugin::agents::AgentId,
+        origin: SessionOrigin,
         run: Option<&str>,
     ) -> anyhow::Result<(RunId, Option<RunView>)> {
+        let agent = origin.hears().ok_or_else(|| {
+            anyhow::anyhow!("A checkout is not a conversation")
+        })?;
         self.identity(agent)?;
         if let Some(run) = run.map(|run| RunId(run.into()))
             && self.wakeable(&run).await?
         {
             let record = HostRecord::load(&self.store, &run.0).await?;
             anyhow::ensure!(
-                record.origin.inbox() == Some(agent),
-                "{run} is not an inbox conversation of {agent}"
+                record.origin == origin,
+                "{run} is not this conversation of {agent}"
             );
             return Ok((run, None));
         }
-        let view = self
-            .new_conversation_with_record(SessionOrigin::Inbox { agent })
-            .await?;
+        let view = self.new_conversation_with_record(origin).await?;
         Ok((view.id.clone(), Some(view)))
     }
 

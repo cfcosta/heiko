@@ -68,9 +68,6 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 	local primary_row = ui.style(ui.row({leading, actions}), {justify = "between"})
 	local secondary: {heiko.Piece} = {}
 	local halves = tabs.sizes(window)
-	if team and halves then
-		table.insert(secondary, settings())
-	end
 	if phone.details then
 		local details_action = if inspector_drawer ~= nil
 			then kit.dispatch({ kind = "open_overlay", id = inspector_drawer })

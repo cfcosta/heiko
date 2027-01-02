@@ -175,6 +175,9 @@ pub enum EventKind {
     Scheduled,
     #[n(7)]
     Change,
+    /// What was said in the chat of an app.
+    #[n(8)]
+    App,
 }
 
 impl EventKind {
@@ -188,6 +191,7 @@ impl EventKind {
             Self::Answer => "answer",
             Self::Scheduled => "scheduled",
             Self::Change => "change",
+            Self::App => "app",
         }
     }
 }

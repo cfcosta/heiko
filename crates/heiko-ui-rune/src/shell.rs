@@ -18,7 +18,9 @@ use crate::state::{
 mod frame;
 pub(crate) mod luau_root;
 pub(crate) use luau_root::{
-    active_agent_chat,
+    app_on_show,
+    in_app_chat,
+    read_overview,
     ui_dispatch::issues::finish_issue_triage,
     ui_state::{
         nav::{TWO_HALVES, is_app, session_beside, shows_session_only},

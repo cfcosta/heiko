@@ -196,7 +196,7 @@ pub struct Agent {
 /// The brief's details stay in the recipient's tracker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Handoff {
-    pub sender: AgentId,
+    pub sender: super::work::Sender,
     pub recipient: AgentId,
     pub title: String,
     pub delivery: Delivery,
@@ -222,6 +222,9 @@ pub struct Overview {
     /// Published views, by ID. Source and private data stay on the host.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub apps: Vec<super::apps::App>,
+    /// The chat of each app that has one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chats: Vec<super::chat::AppChat>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handoffs: Vec<Handoff>,
     /// Model IDs offered by signed-in providers; empty falls back to
@@ -235,6 +238,38 @@ pub struct Overview {
 }
 
 impl Overview {
+    pub fn chat(
+        &self,
+        id: &super::apps::AppId,
+    ) -> Option<&super::chat::AppChat> {
+        self.chats.iter().find(|chat| chat.app == *id)
+    }
+
+    /// The app in whose chat the session `run` answers.
+    pub fn app_of(
+        &self,
+        run: &heiko_agent::tool::RunId,
+    ) -> Option<&super::apps::App> {
+        let chat = self.chats.iter().find(|c| c.sessions.contains(run))?;
+        self.app(&chat.app)
+    }
+
+    /// The current name of who gave work. None once an agent is gone.
+    pub fn sender<'a>(
+        &'a self,
+        sender: &'a super::work::Sender,
+    ) -> Option<&'a str> {
+        use super::work::Sender;
+        match sender {
+            Sender::Agent(agent) => {
+                self.owner(agent.scope()).map(|agent| agent.name.as_str())
+            }
+            Sender::App(app) => {
+                Some(self.app(app).map_or(app.as_str(), |app| app.view.title()))
+            }
+        }
+    }
+
     /// Models the agent UI offers to pick from: live provider models when
     /// reported, else the static plan list.
     pub fn available_models(&self) -> Vec<String> {

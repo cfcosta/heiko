@@ -407,14 +407,14 @@ fn reply<
 /// Answers what a plugin's host half asked of the conversations (ADR 0037).
 fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
     match ask {
-        conversations::Ask::Chat { agent, run, done } => {
+        conversations::Ask::Chat { origin, run, done } => {
             let done = Answer::new(done);
             let failed = done.clone();
             spawn_host_job(
                 host,
                 out,
                 async move |host| {
-                    host.conversation_for(agent, run.as_deref()).await
+                    host.conversation_for(origin, run.as_deref()).await
                 },
                 move |(chat, view), out| {
                     // A new chat: every interface lists it.

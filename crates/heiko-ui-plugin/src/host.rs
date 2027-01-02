@@ -311,8 +311,8 @@ impl HostRecord {
         request: RequestId,
     ) -> anyhow::Result<bool> {
         anyhow::ensure!(
-            self.origin.inbox() == Some(agent),
-            "Inbox and session have different owners"
+            self.origin.hears() == Some(agent),
+            "This session is not {agent}'s"
         );
         Ok(self.received.contains(&request))
     }
@@ -365,7 +365,7 @@ impl HostRecord {
                     (plan, Some(via))
                 }
                 HostEntry::Delivered { request, plan, via } => {
-                    origin.inbox()?;
+                    origin.hears()?;
                     if !received.insert(request) {
                         return None;
                     }
@@ -409,6 +409,16 @@ pub enum Waking {
     Gone,
 }
 
+pub use heiko_store::Completion;
+
+/// A session between two turns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    /// The model turns it took so far, from its start.
+    pub turns: u32,
+    pub completion: Completion,
+}
+
 /// The host's conversations, reached by plugin host halves through
 /// [`ScopedHostCx::services`] as an `Arc<dyn Conversations>`.
 pub trait Conversations: Send + Sync {
@@ -423,8 +433,29 @@ pub trait Conversations: Send + Sync {
         Box::pin(async { anyhow::bail!("This host makes no chats") })
     }
 
+    /// The agent's seat in the chat of `app`: the session `run` while it
+    /// takes messages, or else a new one.
+    fn app_chat<'a>(
+        &'a self,
+        _agent: crate::agents::AgentId,
+        _app: &'a crate::agents::apps::AppId,
+        _run: Option<&'a str>,
+    ) -> crate::registry::HostFuture<'a, anyhow::Result<String>> {
+        Box::pin(async { anyhow::bail!("This host makes no chats") })
+    }
+
     /// Whether the chat `run` has a turn going.
     fn running(&self, run: &str) -> bool;
+
+    /// How the last turn of the agent's session `run` ended. None while it
+    /// has a turn going.
+    fn ended<'a>(
+        &'a self,
+        _agent: crate::agents::AgentId,
+        _run: &'a str,
+    ) -> crate::registry::HostFuture<'a, anyhow::Result<Option<Ended>>> {
+        Box::pin(async { anyhow::bail!("This host makes no chats") })
+    }
 
     /// Read the stored acknowledgement without starting or steering a turn.
     fn received<'a>(

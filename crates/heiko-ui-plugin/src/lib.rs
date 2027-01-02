@@ -72,8 +72,10 @@ pub use declare::{Declaration, Reach, StoreReach};
 use heiko_agent::plugin::Plugin;
 pub use host::{
     AgentName,
+    Completion,
     ConfigDir,
     Conversations,
+    Ended,
     HOST_RECORD,
     HomeDir,
     HostEntry,

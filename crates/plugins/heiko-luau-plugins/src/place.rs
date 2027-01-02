@@ -150,7 +150,9 @@ impl Place {
     pub(crate) fn actor(&self) -> Option<&Actor> {
         match self {
             Self::Agent(
-                AgentSession::Work(actor) | AgentSession::Inbox(actor),
+                AgentSession::Work(actor)
+                | AgentSession::Inbox(actor)
+                | AgentSession::App(actor),
             ) => Some(actor),
             Self::App
             | Self::Workspace(_)

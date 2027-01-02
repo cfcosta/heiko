@@ -54,6 +54,7 @@ pub(crate) mod talk;
 
 mod app_harness;
 mod apps;
+mod chat;
 mod jobs;
 mod polling;
 mod resources;
@@ -120,6 +121,11 @@ struct Inner {
     deciding: Jobs<(AgentId, crate::NoticeId)>,
     calendar: std::sync::Mutex<Option<apps::Calendar>>,
     live_views: app_harness::LiveViewCache,
+    /// Where the MCP servers of each app run.
+    app_homes: PathBuf,
+    /// The chats of apps where a turn is going on.
+    chatting: Jobs<heiko_ui_plugin::agents::apps::AppId>,
+    chores: Jobs<()>,
 }
 
 impl PluginHost for Agents {
@@ -164,7 +170,7 @@ impl Agents {
                 heiko_ui_plugin::RepoLauncher { dir, launcher }
             });
         Some(heiko_ui_plugin::agents::ServerAccess {
-            agent,
+            holder: agent.into(),
             servers: profile.servers,
             sandbox,
         })
@@ -259,6 +265,9 @@ impl Agents {
                 deciding: Jobs::default(),
                 calendar: Default::default(),
                 live_views: Default::default(),
+                app_homes: dir.join("app-homes"),
+                chatting: Jobs::default(),
+                chores: Jobs::default(),
             }),
             Some(Arc::new(shutdown.drop_guard())),
         ))
@@ -323,6 +332,7 @@ impl Agents {
         let roster = self.0.registry.agents();
         self.0.resources.retain_agents(&roster);
         self.refresh_apps(now, ticks);
+        self.dispatch_chats(now, ticks).await;
         for (name, read) in roster {
             let agents = self.worker();
             self.0.ticking.start(ticks, name, move |name| async move {
@@ -390,7 +400,7 @@ impl Agents {
         if let Some(live) = read.live() {
             self.start_polls(name, live, due).await;
         }
-        changed |= self.dispatch_work(name, now).await?;
+        changed |= self.dispatch_work(&name.into(), now).await?;
         self.collect_changes(name).await?;
         changed |= self.deliver_work(name).await?;
         let since = clock::midnight(self.0.clock.as_ref(), now);
@@ -599,9 +609,21 @@ impl Agents {
             .map(|(_, changed)| changed)
     }
 
+    pub(crate) async fn admit(
+        &self,
+        actor: heiko_ui_plugin::agents::Actor,
+        run: &str,
+        request: RequestId,
+    ) -> anyhow::Result<bool> {
+        match self.admit_chat(actor, run, request).await? {
+            Some(admitted) => Ok(admitted),
+            None => self.admit_inbox(actor, run, request).await,
+        }
+    }
+
     /// The host has claimed the run and finished preparing it. A prior display
     /// count can defer an attempt but never grants permission for a new turn.
-    pub(crate) async fn admit_inbox(
+    async fn admit_inbox(
         &self,
         actor: heiko_ui_plugin::agents::Actor,
         run: &str,
@@ -739,6 +761,10 @@ impl Agents {
         let live_models = self.live_models();
         let mut agents = Vec::new();
         let mut handoffs = Vec::new();
+        let answering = self.0.work.answering().await.unwrap_or_else(|error| {
+            eprintln!("{NAME}: cannot read the chats of apps: {error:#}");
+            Vec::new()
+        });
         for (profile, settings, read) in self.0.registry.profiles() {
             let name = profile.id;
             let (kept, inbox_error) = match self.0.store.snapshot(name).await {
@@ -766,9 +792,12 @@ impl Agents {
                 kept.chat
                     .as_deref()
                     .is_some_and(|chat| conversations.running(chat))
+                    || answering.iter().any(|(agent, run)| {
+                        *agent == name && conversations.running(run)
+                    })
             });
             let allowance = kept.allowance(since, settings.daily_cap);
-            let work_error = match self.0.work.handoffs(name).await {
+            let work_error = match self.0.work.handoffs(&name.into()).await {
                 Ok(orders) => {
                     handoffs.extend(orders);
                     None
@@ -824,9 +853,31 @@ impl Agents {
             eprintln!("{NAME}: cannot list the apps: {error:#}");
             Vec::new()
         });
+        let mut chats = Vec::new();
+        for app in &apps {
+            let id = &app.target.app;
+            match self.shown_chat(id, app.made_by).await {
+                Ok(chat) => chats.push(chat),
+                Err(error) => {
+                    eprintln!(
+                        "{NAME}: cannot read the chat of {id}: {error:#}"
+                    );
+                }
+            }
+            let sender = heiko_ui_plugin::agents::work::Sender::App(id.clone());
+            match self.0.work.handoffs(&sender).await {
+                Ok(orders) => handoffs.extend(orders),
+                Err(error) => {
+                    eprintln!(
+                        "{NAME}: cannot read the work of {id}: {error:#}"
+                    );
+                }
+            }
+        }
         Overview {
             agents,
             apps,
+            chats,
             handoffs,
             models,
             default_model,

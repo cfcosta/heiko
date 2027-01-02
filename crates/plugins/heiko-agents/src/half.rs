@@ -138,7 +138,21 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
         })
     }
 
-    fn admit_inbox<'a>(
+    fn seats(
+        &self,
+    ) -> heiko_ui_plugin::registry::HostFuture<
+        '_,
+        anyhow::Result<Vec<heiko_agent::tool::RunId>>,
+    > {
+        Box::pin(async move {
+            let agents = self
+                .upgrade()
+                .ok_or_else(|| anyhow::anyhow!("heiko is closing"))?;
+            agents.seats().await
+        })
+    }
+
+    fn admit<'a>(
         &'a self,
         actor: heiko_ui_plugin::agents::Actor,
         run: &'a str,
@@ -147,7 +161,7 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
         Box::pin(async move {
             self.upgrade()
                 .ok_or_else(|| anyhow::anyhow!("heiko is closing"))?
-                .admit_inbox(actor, run, request)
+                .admit(actor, run, request)
                 .await
         })
     }

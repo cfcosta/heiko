@@ -14,7 +14,7 @@ use heiko_ui_plugin::agents::{AgentId, ServerAccess};
 
 fn grants() -> ServerAccess {
     ServerAccess {
-        agent: AgentId::allocate(),
+        holder: AgentId::allocate().into(),
         servers: Default::default(),
         sandbox: Err("disabled".to_owned()),
     }
@@ -67,7 +67,7 @@ impl ResourceSource for Server {
         let matched = (server == self.server).then(|| {
             Ok(json!({
                 "server": server,
-                "agent": access.agent,
+                "holder": access.holder,
                 "uri": uri,
             }))
         });
@@ -106,7 +106,7 @@ fn a_read_goes_to_the_source_that_has_its_server() {
     let answer =
         block_on(resources.read(&access, "github", "repo://heiko")).unwrap();
     assert_eq!(answer["server"], "github");
-    assert_eq!(answer["agent"], json!(access.agent));
+    assert_eq!(answer["holder"], json!(access.holder));
     assert_eq!(answer["uri"], "repo://heiko");
 }
 

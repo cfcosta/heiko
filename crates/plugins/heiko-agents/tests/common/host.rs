@@ -12,14 +12,17 @@ use std::{
 use heiko_agents::{AgentId, env::Env};
 use heiko_net::secrets::SecretStore;
 use heiko_ui_plugin::{
+    Completion,
     Conversations,
+    Ended,
     ResourceWatch,
     SavedSettings,
     Turn,
     WatchError,
     agents::{
+        apps::AppId,
         github,
-        work::{Checkout, CheckoutStatus},
+        work::{Checkout, CheckoutStatus, Sender},
     },
     forge::RepositoryName,
     registry::HostFuture,
@@ -63,8 +66,37 @@ pub struct Github {
     pub answer: Value,
 }
 
+/// An agent's session in the chat of an app.
+pub struct Seat {
+    pub agent: AgentId,
+    pub app: AppId,
+    pub turns: u32,
+    /// None while it works.
+    pub ended: Option<Completion>,
+    pub closed: bool,
+}
+
+#[derive(Default)]
+pub struct Seats {
+    pub by_run: BTreeMap<String, Seat>,
+}
+
+impl Seats {
+    /// The session that works now, if any.
+    pub fn working(&self) -> Option<(&String, &Seat)> {
+        self.by_run.iter().find(|(_, seat)| seat.ended.is_none())
+    }
+
+    pub fn end(&mut self, run: &str, completion: Completion) {
+        let seat = self.by_run.get_mut(run).expect("a session");
+        seat.turns += 1;
+        seat.ended = Some(completion);
+    }
+}
+
 #[derive(Default)]
 pub struct Conversation {
+    pub seats: Mutex<Seats>,
     control: Mutex<Option<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>>,
     pub github: Mutex<Github>,
     pub delay: std::sync::OnceLock<Delay>,
@@ -160,7 +192,62 @@ impl Conversations for Conversation {
         })
     }
 
+    fn app_chat<'a>(
+        &'a self,
+        agent: AgentId,
+        app: &'a AppId,
+        run: Option<&'a str>,
+    ) -> HostFuture<'a, anyhow::Result<String>> {
+        Box::pin(async move {
+            anyhow::ensure!(
+                !self.no_chat.load(Ordering::SeqCst),
+                "no chat for {app}"
+            );
+            let mut seats = self.seats.lock().unwrap();
+            if let Some(run) = run
+                && let Some(seat) = seats.by_run.get(run)
+                && !seat.closed
+            {
+                assert_eq!((&seat.agent, &seat.app), (&agent, app));
+                return Ok(run.to_owned());
+            }
+            let run = format!("seat-{}", seats.by_run.len());
+            seats.by_run.insert(
+                run.clone(),
+                Seat {
+                    agent,
+                    app: app.clone(),
+                    turns: 0,
+                    ended: Some(Completion::Done {
+                        text: String::new(),
+                    }),
+                    closed: false,
+                },
+            );
+            Ok(run)
+        })
+    }
+
+    fn ended<'a>(
+        &'a self,
+        agent: AgentId,
+        run: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Option<Ended>>> {
+        Box::pin(async move {
+            let seats = self.seats.lock().unwrap();
+            let seat = seats.by_run.get(run).expect("a session");
+            assert_eq!(seat.agent, agent);
+            Ok(seat.ended.clone().map(|completion| Ended {
+                turns: seat.turns,
+                completion,
+            }))
+        })
+    }
+
     fn running(&self, run: &str) -> bool {
+        if let Some(seat) = self.seats.lock().unwrap().by_run.get(run) {
+            return seat.ended.is_none();
+        }
         self.running.load(Ordering::SeqCst)
             && self
                 .primary
@@ -185,7 +272,10 @@ impl Conversations for Conversation {
         &self,
         turn: Turn,
     ) -> HostFuture<'_, anyhow::Result<heiko_ui_plugin::Waking>> {
-        assert_eq!(turn.run, format!("chat-of-{}", turn.actor.id));
+        let seated = self.seats.lock().unwrap().by_run.contains_key(&turn.run);
+        if !seated {
+            assert_eq!(turn.run, format!("chat-of-{}", turn.actor.id));
+        }
         Box::pin(async move {
             if let Some(delay) = self.delay.get() {
                 if self.primary.get() == Some(&turn.actor.id) {
@@ -209,10 +299,18 @@ impl Conversations for Conversation {
                 .unwrap()
                 .clone()
                 .expect("bind test host");
-            if !control
-                .admit_inbox(turn.actor, &turn.run, turn.request)
-                .await?
-            {
+            if seated {
+                let seats = self.seats.lock().unwrap();
+                let seat = &seats.by_run[&turn.run];
+                assert_eq!(seat.agent, turn.actor.id);
+                if seat.closed {
+                    return Ok(Waking::Gone);
+                }
+                if seat.ended.is_none() {
+                    return Ok(Waking::Busy);
+                }
+            }
+            if !control.admit(turn.actor, &turn.run, turn.request).await? {
                 return Ok(Waking::Busy);
             }
             self.attempts.fetch_add(1, Ordering::SeqCst);
@@ -226,6 +324,10 @@ impl Conversations for Conversation {
                     "a retry changed its batch"
                 );
                 return Ok(Waking::Started);
+            }
+            if seated {
+                let mut seats = self.seats.lock().unwrap();
+                seats.by_run.get_mut(&turn.run).unwrap().ended = None;
             }
             turns.push(turn);
             if self.lose_reply.swap(false, Ordering::SeqCst) {
@@ -301,7 +403,7 @@ pub struct Host {
     pub tracker:
         std::sync::OnceLock<Arc<dyn heiko_ui_plugin::agents::work::Tracker>>,
     /// The tools called outside a run: where, which, with what.
-    pub called: Mutex<Vec<(AgentId, String, Value)>>,
+    pub called: Mutex<Vec<(Sender, String, Value)>>,
     /// The artifact grants stored, by run.
     pub grants: Mutex<Vec<(String, Value)>>,
     /// Enabled MCP servers reported by the host when wired.
@@ -435,10 +537,11 @@ impl Env for Host {
         name: &'a str,
         args: Value,
     ) -> HostFuture<'a, Result<Value, String>> {
-        self.called
-            .lock()
-            .unwrap()
-            .push((access.agent, name.to_owned(), args));
+        self.called.lock().unwrap().push((
+            access.holder.clone(),
+            name.to_owned(),
+            args,
+        ));
         let answer = self
             .answers
             .lock()
@@ -463,7 +566,7 @@ impl Env for Host {
     ) -> HostFuture<'a, Result<ResourceWatch, WatchError>> {
         Box::pin(async move {
             self.server.asked.lock().unwrap().push((
-                access.agent,
+                access.holder.agent().expect("an agent watches"),
                 server.to_owned(),
                 uri.to_owned(),
             ));

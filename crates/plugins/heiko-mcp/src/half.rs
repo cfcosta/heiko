@@ -21,7 +21,7 @@ use heiko_ui_plugin::{
     PluginInfo,
     RunCtx,
     ScopedHostCx,
-    agents::{AgentId, ServerAccess},
+    agents::{ServerAccess, work::Sender},
 };
 use serde_json::Value;
 
@@ -49,7 +49,7 @@ use crate::{
 #[derive(Default)]
 struct Pools {
     shared: Option<Pool>,
-    agents: BTreeMap<AgentId, Pool>,
+    agents: BTreeMap<Sender, Pool>,
 }
 
 impl Pools {
@@ -210,7 +210,8 @@ impl Host {
                 ),
                 Err(reason) => (None, Stdio::Disabled(reason.clone())),
             };
-            let pool = self.pool(&mut pools.agents, access.agent, dir, grant);
+            let pool =
+                self.pool(&mut pools.agents, access.holder.clone(), dir, grant);
             pool.update(servers);
             pool.connections()
         };
@@ -253,8 +254,8 @@ impl Host {
     /// A key locates a pool. Only an equivalent grant can reuse it.
     fn pool<'a>(
         &self,
-        pools: &'a mut BTreeMap<AgentId, Pool>,
-        key: AgentId,
+        pools: &'a mut BTreeMap<Sender, Pool>,
+        key: Sender,
         dir: Option<PathBuf>,
         grant: Stdio,
     ) -> &'a Pool {

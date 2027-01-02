@@ -16,6 +16,7 @@ use crate::{
         phone_layout,
         ui_state::nav::{
             SidebarTarget,
+            app_route,
             destination,
             directory_target,
             open_tabs,
@@ -49,7 +50,11 @@ pub(super) fn apply(
         NavDispatch::ActiveWorkOpen { run } => {
             if has_active_work(state, &run, None) {
                 let run_id = RunId(run.into());
-                state.update_workspace(|ws| ((), ws.open_active(&run_id)));
+                if let Some(app) = app_route(state, &run_id) {
+                    state.navigate_workspace(app);
+                } else {
+                    state.update_workspace(|ws| ((), ws.open_active(&run_id)));
+                }
             }
         }
         NavDispatch::ActiveWorkStop { run } => {

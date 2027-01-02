@@ -304,7 +304,13 @@ impl Agents {
                         in your notes or your memory"
                 .into());
         }
-        let trigger_name = match self.0.registry.live(recipient.id) {
+        self.hearer(to)
+    }
+
+    /// An agent that takes messages, and the trigger that hears them.
+    pub(super) fn hearer(&self, to: &str) -> Result<(AgentId, String), String> {
+        let recipient = self.identity(to).map_err(|e| e.to_string())?.id;
+        let trigger_name = match self.0.registry.live(recipient) {
             Some(live) => live
                 .declared
                 .triggers
@@ -313,7 +319,7 @@ impl Agents {
                 .ok_or_else(|| format!("{to} hears no messages: its package declares no message trigger"))?.name.clone(),
             None => "message".to_owned(),
         };
-        Ok((recipient.id, trigger_name))
+        Ok((recipient, trigger_name))
     }
 
     /// The sender and the lifetime of the chain are host-issued.
@@ -345,6 +351,30 @@ impl Agents {
             id: format!("msg:{from}:{now:x}-{seq:x}"),
             at: now,
             data: json!({"from":sender.name.as_str(), "sender":from, "text":text}),
+        })
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+        self.0.env.refresh();
+        Ok(())
+    }
+
+    /// An agent pressed a button whose app writes to another agent. The
+    /// words are the app's, and the chain of messages goes on.
+    pub(super) async fn app_writes(
+        &self,
+        app: &heiko_ui_plugin::agents::apps::AppId,
+        hop: heiko_ui_plugin::agents::Hop,
+        to: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        let (recipient, trigger) = self.hearer(to)?;
+        let now = self.0.clock.now();
+        self.enqueue_seq(recipient, |seq| Event {
+            trigger,
+            kind: Kind::Message(hop),
+            id: format!("msg:{app}:{now:x}-{seq:x}"),
+            at: now,
+            data: json!({"from":format!("the app {app}"), "app":app, "text":text}),
         })
         .await
         .map_err(|e| format!("{e:#}"))?;

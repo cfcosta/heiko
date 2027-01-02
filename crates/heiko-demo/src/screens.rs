@@ -7,6 +7,9 @@ use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_ai::message::{
     AssistantBlock,
     AssistantMessage,
+    EventCard,
+    EventKind,
+    EventPreview,
     InputBlock,
     Message,
     StopReason as AiStop,
@@ -23,7 +26,10 @@ use heiko_ui_plugin::{
     PluginValue,
     Scope,
     UiEvent,
-    agents::apps::{About, write_about},
+    agents::{
+        apps::{About, Editor, write_about},
+        chat::{AppChat, ChatTurn, Edit, Message as ChatMessage, Said, Steps},
+    },
 };
 use heiko_ui_state::{
     pairing::PairStep,
@@ -143,7 +149,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("agent", |ws, host| agents(ws, host, AgentsAt::Conversation)),
     ("agent-new", |ws, host| agents(ws, host, AgentsAt::New)),
     ("agents-home", |ws, host| agents(ws, host, AgentsAt::Home)),
-    // An agent's app, with a run in the tab beside it (ADR 0093).
+    // An app with its chat beside it (ADR 0096).
     ("app", |ws, host| {
         agents(ws, host, AgentsAt::App(TabSize::Both))
     }),
@@ -153,6 +159,8 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("app-chat", |ws, host| {
         agents(ws, host, AgentsAt::App(TabSize::Session))
     }),
+    // One agent answers, another waits for its turn, and the app asks.
+    ("app-busy", |ws, host| agents(ws, host, AgentsAt::AppBusy)),
     // Background commands & Ask & PR
     ("background-commands", |ws, _| open_background_commands(ws)),
     ("outputs", |ws, _| outputs_at(ws, "outputs")),
@@ -720,6 +728,7 @@ enum AgentsAt {
     New,
     Home,
     App(TabSize),
+    AppBusy,
 }
 
 impl AgentsAt {
@@ -727,6 +736,7 @@ impl AgentsAt {
     fn app(&self) -> Option<TabSize> {
         match self {
             Self::App(size) => Some(*size),
+            Self::AppBusy => Some(TabSize::Both),
             _ => None,
         }
     }
@@ -828,7 +838,7 @@ fn for_ceo(
 
     let agent = |owner: OwnerId| owner.agent().expect("an agent");
     Handoff {
-        sender: agent(homelab()),
+        sender: agent(homelab()).into(),
         recipient: agent(heiko_ui_plugin::sample::CEO),
         title: title.into(),
         delivery: Delivery::Assigned {
@@ -902,12 +912,16 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
         owners
             .agents
             .insert(id, heiko_ui_state::catalog::OwnerInfo::new("sales"));
-        overview.apps.push(customers_app(id));
+        let busy = at == AgentsAt::AppBusy;
+        overview.apps.push(customers_app(id, busy));
+        overview
+            .chats
+            .push(customers_chat(id, busy.then_some(overview.agents[0].id)));
         overview.agents.push(Agent {
             id,
             name: "sales".into(),
             purpose: "Keeps track of customers and who to call next.".into(),
-            chat: Some(SALES_CHAT.into()),
+            chat: None,
             ..keeper.clone()
         });
     }
@@ -918,7 +932,9 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
     );
     pin_plugin_data(ws, host, heiko_agents::NAME, PluginValue::typed(overview));
     if at.app().is_some() {
-        let _ = ws.apply(&HostUpdate::Run(Box::new(sales_chat(sales))), 0);
+        let busy = at == AgentsAt::AppBusy;
+        let seat = sales_seat(sales, busy);
+        let _ = ws.apply(&HostUpdate::Run(Box::new(seat)), 0);
     }
 
     let batch = Batch::from(Event {
@@ -971,7 +987,7 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             let _ = ws.select_owner(owner);
             Route::Home
         }
-        AgentsAt::App(_) => {
+        AgentsAt::App(_) | AgentsAt::AppBusy => {
             nav(ws, Route::Run(main));
             ws.settle_tab(false, 1);
             let _ = ws.select_owner(sales);
@@ -991,7 +1007,8 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
     }
 }
 
-const SALES_CHAT: &str = "0199b283-f06a-722b-8c75-476700ee3001";
+/// Where `sales` works on its answers in the chat of Customers.
+const SALES_SEAT: &str = "0199b283-f06a-722b-8c75-476700ee3001";
 
 /// A script that ran, and what it wrote.
 fn press(id: &str, code: &str, title: &str) -> [Message; 2] {
@@ -1023,9 +1040,36 @@ fn press(id: &str, code: &str, title: &str) -> [Message; 2] {
     [Message::Assistant(reply), result]
 }
 
-/// What a person asked of `sales`, and the scripts that pressed the app's
-/// buttons for it. `customers_app` remembers the same steps.
-fn sales_chat(owner: OwnerId) -> heiko_ui_state::view::RunView {
+/// What `sales` hears in the chat of Customers, as its turn `turn`.
+fn heard(turn: u32, text: &str) -> Message {
+    let time = "10:32:00".to_owned();
+    Message::User(UserMessage {
+        source: heiko_ai::message::InputSource::Events(Box::new(EventCard {
+            span: time.clone(),
+            events: vec![EventPreview {
+                kind: EventKind::App,
+                trigger: "customers".into(),
+                id: turn_event(turn),
+                time,
+            }],
+            omitted: 0,
+        })),
+        content: UserContent::Text(text.into()),
+        timestamp: 0,
+    })
+}
+
+fn turn_event(turn: u32) -> String {
+    format!("customers:{turn}")
+}
+
+const ADDED: &str = "Tern Studio is in **Customers** as a lead.";
+const MOVED: &str = "Orbit Freight has a follow-up on October 3: ask about \
+                     the pilot dates.";
+
+/// The session where `sales` works on its answers, with the scripts that
+/// pressed the app's buttons. `customers_app` remembers the same steps.
+fn sales_seat(owner: OwnerId, busy: bool) -> heiko_ui_state::view::RunView {
     let says = |text| assistant_msg(heiko_agents::default_model(), text);
     let [new, added] = press(
         "call_add",
@@ -1041,47 +1085,151 @@ fn sales_chat(owner: OwnerId) -> heiko_ui_state::view::RunView {
          text(saved.changed)",
         "Orbit Freight",
     );
+    let mut messages = vec![
+        heard(1, "Add Tern Studio"),
+        new,
+        added,
+        says(ADDED),
+        heard(2, "Remind me on Saturday"),
+        set,
+        moved,
+        says(MOVED),
+    ];
+    if busy {
+        messages.push(heard(3, "Who has had no contact this month?"));
+        messages.extend(press(
+            "call_quiet",
+            "text(#tools.app_read({app='customers'}).records)",
+            "8",
+        ));
+    }
+    let mut seat = heiko_ui_state::view::RunView::from_messages(
+        rid(SALES_SEAT),
+        "sales",
+        "coder",
+        heiko_agents::default_model(),
+        &messages,
+    );
+    seat.owner = owner;
+    seat.status = if busy {
+        RunStatus::Running
+    } else {
+        RunStatus::Finished(StopReason::Stop)
+    };
+    seat
+}
+
+/// The chat beside Customers. With `next`, `sales` still works on an
+/// answer and `next` answers after it.
+fn customers_chat(
+    sales: heiko_ui_plugin::agents::AgentId,
+    next: Option<heiko_ui_plugin::agents::AgentId>,
+) -> AppChat {
     let orbit = About {
         app: "customers".to_owned().try_into().expect("an app id"),
         page: "Customers".to_owned().try_into().expect("a page title"),
         record: "customer-2".to_owned().try_into().expect("a record key"),
         title: "Orbit Freight".into(),
     };
-    let messages = [
-        user_msg(
-            "Met Rui Costa from Tern Studio at the fair. Around $12,900, \
-             add them.",
+    let person = |text: &str| Said::Person { text: text.into() };
+    let steps = |turn| Steps {
+        run: rid(SALES_SEAT),
+        event: turn_event(turn),
+    };
+    let answer = |text: &str, turn: Option<u32>| Said::Agent {
+        agent: sales,
+        name: "sales".into(),
+        text: text.into(),
+        steps: turn.map(steps),
+    };
+    let changed = |how| Said::Changed {
+        editor: Editor::Agent {
+            agent: sales,
+            step: None,
+        },
+        name: Some("sales".into()),
+        how,
+    };
+    let mut said = vec![
+        ("09-30 16:05", changed(Edit::Made)),
+        (
+            "09:12",
+            person("Can I see the next follow-ups in one place?"),
         ),
-        new,
-        added,
-        says("Tern Studio is in Customers as a lead."),
-        user_msg(write_about(
-            "They want to talk about the pilot. Remind me on Saturday.",
-            &[orbit],
-        )),
-        set,
-        moved,
-        says(
-            "Orbit Freight has a follow-up on October 3: ask about the \
-             pilot dates.",
+        ("09:20", changed(Edit::Changed)),
+        (
+            "09:20",
+            answer("Yes: **Follow-ups** lists them by date.", None),
+        ),
+        (
+            "10:30",
+            person(
+                "Met Rui Costa from Tern Studio at the fair. Around \
+                 $12,900, add them.",
+            ),
+        ),
+        ("10:31", answer(ADDED, Some(1))),
+        (
+            "10:32",
+            person(&write_about(
+                "They want to talk about the pilot. Remind me on Saturday.",
+                &[orbit],
+            )),
+        ),
+        ("10:32", answer(MOVED, Some(2))),
+        (
+            "11:00",
+            Said::App {
+                text: "Two follow-ups are due today.".into(),
+            },
         ),
     ];
-    let mut chat = heiko_ui_state::view::RunView::from_messages(
-        rid(SALES_CHAT),
-        "sales",
-        "coder",
-        heiko_agents::default_model(),
-        &messages,
-    );
-    chat.owner = owner;
-    chat.status = RunStatus::Finished(StopReason::Stop);
-    chat
+    if next.is_some() {
+        said.push((
+            "11:04",
+            person(
+                "@sales who has had no contact this month? @pr-triage check \
+                 whether the export has that column.",
+            ),
+        ));
+    }
+    let turns = next.into_iter().flat_map(|next| {
+        [
+            ChatTurn {
+                agent: sales,
+                steps: Some(steps(3)),
+            },
+            ChatTurn {
+                agent: next,
+                steps: None,
+            },
+        ]
+    });
+    let messages: Vec<_> = (1..)
+        .zip(said)
+        .map(|(number, (when, said))| ChatMessage {
+            number,
+            at: 1_790_000_000,
+            when: when.into(),
+            said,
+        })
+        .collect();
+    AppChat {
+        app: "customers".to_owned().try_into().expect("an app id"),
+        seen: messages.last().map_or(0, |last| last.number),
+        messages,
+        earlier: false,
+        turns: turns.collect(),
+        answers: Some(sales),
+        sessions: vec![rid(SALES_SEAT)],
+    }
 }
 
 /// The Customers example that ships with the heiko-apps skill, as its
 /// `app.view` draws it with a few records.
 fn customers_app(
     sales: heiko_ui_plugin::agents::AgentId,
+    asks: bool,
 ) -> heiko_ui_plugin::agents::apps::App {
     let view: serde_json::Value =
         serde_json::from_str(include_str!("../fixtures/customers-app.json"))
@@ -1089,10 +1237,16 @@ fn customers_app(
     let by = |call| {
         json!({
             "kind": "agent", "agent": sales,
-            "step": {"run": SALES_CHAT, "call": call},
+            "step": {"run": SALES_SEAT, "call": call},
         })
     };
+    let servers = if asks {
+        json!({"calendar": false})
+    } else {
+        json!({})
+    };
     serde_json::from_value(json!({
+        "servers": servers,
         "target": {
             "app": "customers",
             "version": "0199b283-f06a-722b-8c75-476700ee2001",

@@ -65,7 +65,8 @@ Live harness reads: put reads = { ... } next to title and pages to subscribe to 
 Always guard live fields with `ctx.agents or {}` so tests running without live host data work cleanly.
 
 Live harness actions (effects): update(data, action, args, fields, ctx) may return a second value — an array of up to 8 validated host effects: `return data, { { effect = "pause", agent = "writer" } }`. Effects execute atomically before data is saved; if any effect fails, the app rolls back and shows the error banner. Supported effects:
-- {effect = "say", agent, text} — send a message to an agent's chat
+An app acts in its own name, whoever presses the button. Only the person can press a button that returns resume, create_agent, configure_agent, allow_more, answer_notice or dismiss_notice: app_press refuses it.
+- {effect = "say", agent, text} — send a message from the app to an agent
 - {effect = "pause", agent} / {effect = "resume", agent} — pause or resume an agent
 - {effect = "command", agent, command, args?} — invoke an agent's declared /command
 - {effect = "create_agent", name, purpose} — hire a new agent
@@ -73,11 +74,11 @@ Live harness actions (effects): update(data, action, args, fields, ctx) may retu
 - {effect = "allow_more", agent} — extend an agent's daily token allowance
 - {effect = "answer_notice", agent, notice, answer} / {effect = "dismiss_notice", agent, notice} — answer or dismiss a notice
 - {effect = "schedule", agent, plan} / {effect = "unschedule", agent, name} — manage agent schedules
-- {effect = "notify", text} — post a notice from the app
-- {effect = "handoff", to, key, brief} — send a handoff to a teammate
+- {effect = "notify", text} — leave a line in the app's chat that waits for the person
+- {effect = "handoff", to, key, brief} — hand work from the app to an agent; its reply arrives in the app's chat
 - {effect = "issue_create", owner, title, description?, criteria?} / {effect = "issue_update", owner, issue, status} — create or triage a local issue of the agent named in owner
 - {effect = "memory_note", owner, text} — record a memory note for that agent
-- {effect = "mcp_call", tool, args?} — call a connected MCP tool
+- {effect = "mcp_call", tool, args?} — call a connected MCP tool. The person allows each server for each app. The first call of a new server fails and asks the person in the app.
 Start with an empty collection in init. Enter real records through the published app’s actions. Keep records out of source and tests. Updates and reverts reuse existing data. Provide defaults for missing fields and preserve unfamiliar fields when saving edits.
 For an empty notes folder, set draft.files to tools.app_guide({}).example.files to start with a tested notebook.
 
@@ -88,6 +89,8 @@ Give every record you draw the same key: ui.card(children, {record = key}), ui.t
 Layout and text: ui.stack(children), ui.row(children), ui.card(children, {record?}), ui.heading(text), ui.text(text), ui.mono(text), ui.badge(text, hot?), ui.prose(markdown), ui.rule(), ui.empty(text), ui.code(lang, text), ui.progress(value, {label?, tone?}) (0-100), ui.alert(tone, text, title?). Tones are neutral, info, good, warn and bad.
 Data and structure: ui.metric(label, value, {delta?, tone?}), ui.details(rows) (1-24 {label, value} pairs; value is text or a piece), ui.board(columns) (1-6 {title, badge?, items} columns), ui.disclosure(title, children, open?), ui.chart(kind, series, {title?, unit?}) (kind: bar, horizontal_bar, line; 1-24 finite {label, value, tone?} points), ui.timeline(items) (up to 40 {date, title, detail?, badge?, tone?, record?, children?} entries), ui.drawer(trigger, title, children, kind?), and ui.table(columnNames, rows, {sortable?, searchable?, records?}) with 1 to 8 columns.
 Inputs and actions: ui.input(id, {placeholder?, initial?, multiline?, keep?, kind?, prefix?, suffix?}), ui.number(id, opts?) and ui.date(id, opts?) (YYYY-MM-DD), ui.choice(id, options, {label?, initial?, multi?, keep?}) (1-32 pill options), ui.select(id, options, {label?, initial?, multi?, keep?}) (1-32 dropdown options), ui.switch(label, detail?, on, action, args), ui.button(label, action, args, kind?, {confirm?}), and ui.map(piece, lift) to namespace or transform nested button/switch actions cleanly. Standard helpers: require("heiko").args (trim, need_string, opt_string, opt_bool, opt_int, string_list) and require("heiko").text (trim, cut, one_line). Button kinds are plain, primary and ghost; confirm prompts before submitting. Inputs and choices share unique ids and the 12-input page limit. Use initial to prefill an editable value; untouched fields use that value, including on app_press. Use keep for search terms you want to retain after a successful edit. A button or switch calls update with its own action and args and the page's field values. Only data returned by update is saved. Keep private data out of the view and its button arguments. For a person-initiated CSV download use ui.csv(label, action, args) and export(data, action, args, ctx). Return {columns = {"Name"}, rows = {{"Lea"}}}. Use text, number or boolean cells. Only the person picks a file destination. Limit the view to 512 pieces, 12 levels, 12 fields per page and 32 KiB. Page large lists. Keep data under 256 KiB.
+
+Each app has one chat, where the person and every agent write. Read it with app_chat before you change an app that others work on, to learn why it is the way it is. In that chat, write @name to let another agent answer after you. Say what you changed in one or two lines: the chat already shows each new version.
 
 Call app_press to use an existing button. Count pages and buttons from 1 in display order, including nested buttons. Refresh app_read after a stale button press. app_revert selects the previous code and keeps the current data.
 ]==]
@@ -147,5 +150,15 @@ return {
 	press = command("press",
 		"Press a visible app button by its one-based page and button positions. Supply text fields by id. Returns the app and the records that changed.",
 		object({ target = target, page = index, button = index, fields = strings }, { "target", "page", "button" }), pressed),
+	chat = command("chat",
+		"Read the newest messages of an app's chat, oldest first. Pass the number of the first one as before to read further back.",
+		object({ app = id, before = index }, { "app" }),
+		{
+			type = "array",
+			items = object(
+				{ number = index, at = text, by = text, name = text, text = text },
+				{ "number", "at", "by", "text" }
+			),
+		}),
 	revert = command("revert", "Undo: bring the version before this one back, with the current records.", target, published),
 }

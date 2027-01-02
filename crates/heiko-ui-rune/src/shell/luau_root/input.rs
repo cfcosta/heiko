@@ -31,6 +31,9 @@ pub(super) struct Input {
     pub(super) team_chat_slot: Option<native_slots::inbox::TeamChatTranscript>,
     pub(super) team_composer_slot:
         Option<native_slots::inbox::TeamChatComposer>,
+    pub(super) app_chat_slot: Option<native_slots::app_chat::AppChatBody>,
+    pub(super) app_composer_slot:
+        Option<native_slots::app_chat::AppChatComposer>,
     pub(super) inspector_slot: Option<native_slots::inspector::Inspector>,
     pub(super) phones_pairing_slot:
         Option<native_slots::phones_management::PairingSlot>,
@@ -161,6 +164,13 @@ impl Input {
             client_surfaces.views.get("agent_team").and_then(|view| {
                 native_slots::inbox::TeamChatComposer::capture(state, view)
             });
+        let app_view = client_surfaces.views.get("app_chat");
+        let app_chat_slot = app_view.filter(|_| chat_shows).and_then(|view| {
+            native_slots::app_chat::AppChatBody::capture(state, view)
+        });
+        let app_composer_slot = app_view.and_then(|view| {
+            native_slots::app_chat::AppChatComposer::capture(state, view)
+        });
         let ui_state::Captured {
             snapshot: mut ui_state,
             inspector_slot,
@@ -218,6 +228,8 @@ impl Input {
             composer: crate::composer::Slot::capture(state),
             team_chat_slot,
             team_composer_slot,
+            app_chat_slot,
+            app_composer_slot,
             inspector_slot,
             phones_pairing_slot,
             transcript,
@@ -281,6 +293,11 @@ impl Input {
             (
                 self.team_composer_slot.is_some(),
                 native_slots::inbox::TEAM_CHAT_COMPOSER,
+            ),
+            (self.app_chat_slot.is_some(), native_slots::app_chat::BODY),
+            (
+                self.app_composer_slot.is_some(),
+                native_slots::app_chat::COMPOSER,
             ),
             (self.composer.is_some(), crate::composer::SLOT),
             (

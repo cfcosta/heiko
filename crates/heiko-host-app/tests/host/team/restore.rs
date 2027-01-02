@@ -70,7 +70,7 @@ fn interrupted_work_is_attached_once_even_if_recovery_was_interrupted() {
             .unwrap();
         let milo = register(&host, "milo");
         let request = Request {
-            sender: register(&host, "atlas"),
+            sender: register(&host, "atlas").into(),
             key: "report".to_owned().try_into().unwrap(),
         };
         let cx = host.host_cx();

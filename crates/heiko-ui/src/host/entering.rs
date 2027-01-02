@@ -14,10 +14,15 @@ use heiko_ui_plugin::agents::{
 
 use super::*;
 
-/// Only a change can open an agent checkout. An Inbox always runs in its
-/// own directory.
+/// Only a change can open an agent checkout. An Inbox and a seat in the
+/// chat of an app always run in their own directory.
 pub(super) enum Target {
     Inbox {
+        profile: Identity,
+        via: Option<Hop>,
+        request: Option<heiko_ui_plugin::host::RequestId>,
+    },
+    App {
         profile: Identity,
         via: Option<Hop>,
         request: Option<heiko_ui_plugin::host::RequestId>,
@@ -176,6 +181,7 @@ impl Target {
     pub(super) fn owner(&self) -> SessionOwner {
         let (profile, via) = match self {
             Self::Inbox { profile, via, .. }
+            | Self::App { profile, via, .. }
             | Self::Change { profile, via, .. } => (profile, *via),
         };
         let actor = Actor {
@@ -184,6 +190,7 @@ impl Target {
         };
         let session = match self {
             Self::Inbox { .. } => AgentSession::Inbox(actor),
+            Self::App { .. } => AgentSession::App(actor),
             Self::Change {
                 admission: Admission::Starting { .. },
                 ..
@@ -269,20 +276,17 @@ impl Target {
     pub(super) fn delivery(
         &self,
     ) -> Option<(Actor, heiko_ui_plugin::host::RequestId)> {
-        let Self::Inbox {
-            request: Some(request),
-            ..
-        } = self
+        let (Self::Inbox { request, .. } | Self::App { request, .. }) = self
         else {
             return None;
         };
-        Some((self.owner().actor(), *request))
+        Some((self.owner().actor(), (*request)?))
     }
 
     pub(super) fn checkout(&self) -> Option<&Listed> {
         match self {
             Self::Change { repo, .. } => Some(repo),
-            Self::Inbox { .. } => None,
+            Self::Inbox { .. } | Self::App { .. } => None,
         }
     }
 

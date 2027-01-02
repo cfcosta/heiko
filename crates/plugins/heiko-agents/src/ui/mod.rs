@@ -5,10 +5,12 @@
 //! person asks goes back as an [`Act`].
 
 mod apps;
+mod chat;
 pub mod client_surface;
 mod management;
 mod team;
 
+pub(crate) use apps::link as app_link;
 use heiko_agent::tool::RunId;
 use heiko_ui_data::{assets::Icon, theme::Tone};
 /// The Agents page.
@@ -183,6 +185,7 @@ impl UiPlugin for AgentsUi {
             })
             .client_surface(client_surface::AgentSettingsSurface)
             .client_surface(apps::AppSurface)
+            .client_surface(chat::ChatSurface)
             .client_surface(team::TeamSurface)
             .client_surface(management::Management)
     }

@@ -158,6 +158,7 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 		app_publish = apps.publish,
 		app_press = apps.press,
 		app_revert = apps.revert,
+		app_chat = apps.chat,
 		notify = {
 			description = "Leave the person a note: something they should know, found while "
 				.. "they were away. It shows on your page and in their sidebar, and "

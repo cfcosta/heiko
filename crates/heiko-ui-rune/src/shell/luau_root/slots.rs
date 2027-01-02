@@ -132,6 +132,16 @@ impl Live {
                     child_frame.theme,
                 ))
             }
+            native_slots::app_chat::BODY => {
+                Some(input?.app_chat_slot.as_ref()?.draw(state, child_frame))
+            }
+            native_slots::app_chat::COMPOSER => {
+                Some(input?.app_composer_slot.as_ref()?.draw(
+                    state,
+                    child_frame.layout,
+                    child_frame.theme,
+                ))
+            }
             _ => draw_input_slot!(
                 native_slots::inspector::PANEL_SLOT => inspector_slot.draw_panel(
                     state,

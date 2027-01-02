@@ -3,7 +3,16 @@
 //! reached its day's allowance. The desktop shows these as notifications, and so does
 //! the paired phone; heiko-ui-plugin's `Watch` decides when, for both.
 
-use heiko_ui_plugin::{Link, WaitGroup, WaitItem, Waiting};
+use heiko_ui_plugin::{
+    Link,
+    WaitGroup,
+    WaitItem,
+    Waiting,
+    agents::{
+        apps::App,
+        chat::{AppChat, Said},
+    },
+};
 
 use crate::{Agent, Overview, Status};
 
@@ -11,18 +20,58 @@ use crate::{Agent, Overview, Status};
 /// questions, and its spent day, as [`heiko_ui_plugin::points::WAITING`]
 /// lists them.
 pub fn waiting(overview: &Overview) -> Waiting {
+    let agents = overview.agents.iter().map(|agent| WaitGroup {
+        to: Link::page(crate::ui::OVERVIEW)
+            .param("agent", agent.id.to_string()),
+        items: items(agent),
+        away: away(agent),
+    });
+    let apps = overview.chats.iter().filter_map(|chat| {
+        let app = overview.app(&chat.app)?;
+        let items = written(app, chat);
+        Some(WaitGroup {
+            to: crate::ui::app_link(app),
+            away: written_away(app, &items),
+            items,
+        })
+    });
     Waiting {
-        groups: overview
-            .agents
-            .iter()
-            .map(|agent| WaitGroup {
-                to: Link::page(crate::ui::OVERVIEW)
-                    .param("agent", agent.id.to_string()),
-                items: items(agent),
-                away: away(agent),
-            })
-            .collect(),
+        groups: agents.chain(apps).collect(),
     }
+}
+
+/// What the agents and the app wrote in its chat, until the person looks.
+fn written(app: &App, chat: &AppChat) -> Vec<WaitItem> {
+    let app = app.view.title();
+    chat.unseen()
+        .filter_map(|message| {
+            let (title, text) = match &message.said {
+                Said::Agent { name, text, .. } => {
+                    (format!("{name} in {app}"), text)
+                }
+                Said::App { text } => (format!("{app} says"), text),
+                Said::Heiko { text } => (app.to_owned(), text),
+                Said::Person { .. } | Said::Changed { .. } => return None,
+            };
+            Some(WaitItem {
+                id: message.number.to_string(),
+                title,
+                body: text.clone(),
+            })
+        })
+        .collect()
+}
+
+fn written_away(app: &App, items: &[WaitItem]) -> Option<WaitItem> {
+    let last = items.last()?;
+    Some(WaitItem {
+        id: last.id.clone(),
+        title: app.view.title().to_owned(),
+        body: match items.len() {
+            1 => "While you were away: 1 new message".to_owned(),
+            count => format!("While you were away: {count} new messages"),
+        },
+    })
 }
 
 /// Each thing of `agent`'s that waits on the person: its notes and

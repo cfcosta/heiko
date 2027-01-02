@@ -571,6 +571,17 @@ impl Registered {
         let mut parts = vec![identity.as_str()];
         if self.owner.is_inbox() {
             parts.push("This is your Inbox. Ordinary file edits are private to this session.");
+        } else if self.owner.is_app() {
+            parts.push(
+                "You are in the chat of one app, with the person and other agents. \
+                 Each event gives you what they said since your last turn. \
+                 Your last message of this turn is your answer, and heiko posts it \
+                 in the chat for everyone. The others do not see your steps. \
+                 To bring in a teammate, write its name as @name in your answer. \
+                 It answers after you and reads the same chat. \
+                 Write a name without the @ when you only talk about it.",
+            );
+            parts.push("Ordinary file edits are private to this session.");
         } else if self.checkout.is_some() {
             parts.push("You are working in the user's repository.");
             parts.extend(

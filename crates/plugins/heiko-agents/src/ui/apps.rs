@@ -48,7 +48,6 @@ use crate::{
         Page,
         Step,
         Submit,
-        point_at,
     },
 };
 
@@ -56,7 +55,7 @@ pub(super) const PAGE: &str = "app";
 const SURFACE: &str = "agent_app";
 const EDIT: &str = "agent_app_edit";
 
-fn link(app: &App) -> Link {
+pub(crate) fn link(app: &App) -> Link {
     Link::page(PAGE).param("app", app.target.app.as_str())
 }
 
@@ -191,37 +190,6 @@ fn show_about(payload: &Value, host: &mut dyn ClientActionHost) -> Option<()> {
     let catalog = host.catalog_plugin_data(NAME)?;
     let app = catalog.get::<Overview>().app(&about.app)?;
     show_place(host, app, &about.page, Some(&about.record))
-}
-
-fn pointed_key(agent: AgentId) -> String {
-    format!("about/{agent}")
-}
-
-/// The records the next message to `agent` is about.
-pub(super) fn pointed(
-    host: &(impl ClientSurfaceExt + ?Sized),
-    agent: AgentId,
-) -> Vec<About> {
-    host.local_ui(NAME, &pointed_key(agent))
-}
-
-pub(super) fn set_pointed(
-    host: &mut dyn ClientActionHost,
-    agent: AgentId,
-    records: &[About],
-) {
-    let key = pointed_key(agent);
-    if records.is_empty() {
-        host.local_ui_remove(NAME, &key);
-    } else {
-        host.save_local_ui(NAME, &key, &records);
-    }
-}
-
-fn point(host: &mut dyn ClientActionHost, agent: AgentId, about: About) {
-    let mut records = pointed(host, agent);
-    point_at(&mut records, about);
-    set_pointed(host, agent, &records);
 }
 
 // Two full sets of the app's twelve pages, including record-specific forms.
@@ -502,6 +470,9 @@ impl<'a> Open<'a> {
             "token": self.token(selected.map(|i| &forms[i])), "pages": pages, "selected": self.ordinal,
             "body": self.page.body, "can_restore": self.app.can_revert,
         });
+        if let Some(agent) = self.app.edited.by.agent() {
+            view["changed_by"] = json!(self.name(agent));
+        }
         if !choices.is_empty() {
             view["choices"] = json!(choices);
         }
@@ -528,15 +499,12 @@ impl<'a> Open<'a> {
         if !names.is_empty() {
             view["records"] = json!(names);
         }
-        if let Some(agent) = host.active_owner().agent() {
-            let pointed: Vec<_> = pointed(host, agent)
-                .into_iter()
-                .filter(|about| about.app == self.app.target.app)
-                .map(|about| about.record)
-                .collect();
-            if !pointed.is_empty() {
-                view["pointed"] = json!(pointed);
-            }
+        let pointed: Vec<_> = super::chat::pointed(host, &self.app.target.app)
+            .into_iter()
+            .map(|about| about.record)
+            .collect();
+        if !pointed.is_empty() {
+            view["pointed"] = json!(pointed);
         }
         let marks: BTreeMap<_, _> = self
             .page
@@ -781,12 +749,9 @@ impl ClientSurface for AppSurface {
                     .page
                     .named_records()
                     .find(|(id, _)| id.as_str() == record);
-                if let Some((record, title)) = named
-                    && let Some(agent) = host.active_owner().agent()
-                {
-                    point(
+                if let Some((record, title)) = named {
+                    super::chat::point(
                         host,
-                        agent,
                         About {
                             app: open.app.target.app.clone(),
                             page: open.page.title.clone(),

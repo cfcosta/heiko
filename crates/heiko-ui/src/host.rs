@@ -932,6 +932,11 @@ impl Host {
                     request: None,
                 }
             }
+            SessionOrigin::App { agent, .. } => Target::App {
+                profile: self.identity(*agent)?,
+                via,
+                request: None,
+            },
             SessionOrigin::Checkout {
                 agent, checkout, ..
             } => Target::Change {
@@ -999,16 +1004,29 @@ impl Host {
         if record.received(turn.actor.id, turn.request)? {
             return Ok(Waking::Started);
         }
-        if stored_ending(&row)?.is_some()
-            || self.agent_control()?.inbox(turn.actor.id).await?.as_ref()
-                != Some(&run)
-        {
+        if stored_ending(&row)?.is_some() {
             return Ok(Waking::Gone);
         }
-        let target = entering::Target::Inbox {
-            profile: self.identity(turn.actor.id)?,
-            via: turn.actor.via,
-            request: Some(turn.request),
+        let profile = self.identity(turn.actor.id)?;
+        let (via, request) = (turn.actor.via, Some(turn.request));
+        // The seat in an app's chat is checked with the turn it takes.
+        let target = if record.origin.app().is_some() {
+            entering::Target::App {
+                profile,
+                via,
+                request,
+            }
+        } else {
+            if self.agent_control()?.inbox(turn.actor.id).await?.as_ref()
+                != Some(&run)
+            {
+                return Ok(Waking::Gone);
+            }
+            entering::Target::Inbox {
+                profile,
+                via,
+                request,
+            }
         };
         let choice = ModelChoice::new(turn.model, Effort::Exact(turn.effort));
         self.activate(
@@ -1040,10 +1058,7 @@ impl Host {
         let built = self.agent_for_run(choice, &target, run, issue).await?;
         let input = Input::from(&prompt);
         if let Some((actor, request)) = target.delivery()
-            && !self
-                .agent_control()?
-                .admit_inbox(actor, &run.0, request)
-                .await?
+            && !self.agent_control()?.admit(actor, &run.0, request).await?
         {
             return Ok(heiko_ui_plugin::Waking::Busy);
         }

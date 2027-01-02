@@ -380,7 +380,7 @@ pub async fn open_change(
     let cx = host.host_cx();
     let id = uuid::Uuid::now_v7().to_string();
     let request = Request {
-        sender: agent,
+        sender: agent.into(),
         key: id.clone().try_into().expect("a request key"),
     };
     let brief: Brief = serde_json::from_value(json!({ "title": "Work" }))?;

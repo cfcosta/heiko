@@ -26,8 +26,16 @@ use super::{AgentId, authored::Stamp};
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    /// What was said in the app's chat, before the message `before`.
+    Chat {
+        app: AppId,
+        #[serde(default)]
+        before: Option<u64>,
+    },
     List {},
-    Read { app: AppId },
+    Read {
+        app: AppId,
+    },
     Test(AppRevision),
     Publish(AppRevision),
     Press(Submit),
@@ -565,6 +573,32 @@ pub enum AppEffect {
     },
 }
 
+impl AppEffect {
+    /// It changes what an agent may do, or speaks for the person. An agent
+    /// that presses the button could raise its own limit this way.
+    pub fn needs_person(&self) -> bool {
+        match self {
+            Self::Resume { .. }
+            | Self::CreateAgent { .. }
+            | Self::ConfigureAgent { .. }
+            | Self::AllowMore { .. }
+            | Self::AnswerNotice { .. }
+            | Self::DismissNotice { .. } => true,
+            Self::Say { .. }
+            | Self::Pause { .. }
+            | Self::Command { .. }
+            | Self::Schedule { .. }
+            | Self::Unschedule { .. }
+            | Self::Notify { .. }
+            | Self::Handoff { .. }
+            | Self::IssueCreate { .. }
+            | Self::IssueUpdate { .. }
+            | Self::MemoryNote { .. }
+            | Self::McpCall { .. } => false,
+        }
+    }
+}
+
 /// The parsed tree is also the dispatch table. Render and submission
 /// walk it in the same order. No second tree of action bindings can drift.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -792,6 +826,9 @@ pub struct App {
     /// The last presses, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<Change>,
+    /// The MCP servers it asked for. `true`: the person allowed it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub servers: BTreeMap<String, bool>,
 }
 
 /// The last change of the program, not of the records.

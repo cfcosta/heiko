@@ -161,6 +161,10 @@ pub(super) struct Installed {
     changes: Vec<Change>,
     #[serde(default)]
     seen: Seen,
+    /// The MCP servers it asked for, and whether the person allowed each.
+    /// A new program keeps them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    servers: BTreeMap<String, bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -199,6 +203,7 @@ impl Installed {
             made_by: self.made_by,
             edited: self.edited.clone(),
             changes: self.changes.clone(),
+            servers: self.servers.clone(),
         }
     }
 
@@ -433,7 +438,7 @@ struct Candidate {
 }
 
 enum Attempt {
-    Installed(App),
+    Installed(Box<App>),
     RecordsChanged,
 }
 
@@ -515,7 +520,7 @@ impl Candidate {
             if version != current_view {
                 return Ok(Attempt::RecordsChanged);
             }
-            let next = Installed {
+            let mut next = Installed {
                 code,
                 previous,
                 version: ViewVersion::fresh(),
@@ -527,12 +532,17 @@ impl Candidate {
                 seen: Seen::of(&trial.view),
                 view: trial.view,
                 changes,
+                servers: BTreeMap::new(),
             };
             registry.0.apps.claim(&id).await?;
             let staged = registry
                 .0
                 .apps
                 .stage(id.clone(), move |app| {
+                    // The person can decide on a server while this runs.
+                    if let Some(old) = app.as_mut() {
+                        next.servers = std::mem::take(&mut old.servers);
+                    }
                     let public = next.public(&source.key);
                     *app = Some(next);
                     Ok((public, source.commit(host, previous)))
@@ -541,7 +551,7 @@ impl Candidate {
             registry.0.apps.settle(&id).await?;
             let (app, _) = staged?;
             (registry.0.refresh)();
-            Ok(Attempt::Installed(app))
+            Ok(Attempt::Installed(Box::new(app)))
         })
         .await
     }
@@ -700,7 +710,7 @@ impl Registry {
                 .candidate(by.clone(), request.clone(), extra_ctx.clone())
                 .await?;
             if let Attempt::Installed(app) = candidate.install(self).await? {
-                return Ok(app);
+                return Ok(*app);
             }
         }
         anyhow::bail!(BUSY)
@@ -736,7 +746,7 @@ impl Registry {
         )
         .await?;
         match candidate.install(self).await? {
-            Attempt::Installed(app) => Ok(app),
+            Attempt::Installed(app) => Ok(*app),
             Attempt::RecordsChanged => {
                 anyhow::bail!("App changed. Open its latest version.")
             }
@@ -897,6 +907,53 @@ impl Registry {
 
     pub(crate) async fn app_ids(&self) -> anyhow::Result<Vec<AppId>> {
         self.0.apps.ids().await
+    }
+
+    /// Keeps the person's word on one MCP server, and `None` forgets that
+    /// the app asked.
+    pub(crate) async fn set_server(
+        &self,
+        id: AppId,
+        server: String,
+        allow: Option<bool>,
+    ) -> anyhow::Result<()> {
+        self.edit_servers(id, move |servers| {
+            match allow {
+                Some(allow) => servers.insert(server, allow),
+                None => servers.remove(&server),
+            };
+        })
+        .await
+    }
+
+    /// The app tried to use a server that the person has not allowed.
+    pub(crate) async fn want_server(
+        &self,
+        id: AppId,
+        server: String,
+    ) -> anyhow::Result<()> {
+        self.edit_servers(id, move |servers| {
+            servers.entry(server).or_insert(false);
+        })
+        .await
+    }
+
+    async fn edit_servers(
+        &self,
+        id: AppId,
+        edit: impl FnOnce(&mut BTreeMap<String, bool>) + Send,
+    ) -> anyhow::Result<()> {
+        self.0
+            .apps
+            .transact(id, |app| {
+                let app = app.as_mut().context("Unknown app")?;
+                edit(&mut app.servers);
+                ensure!(app.servers.len() <= 32, "Too many MCP servers");
+                Ok(())
+            })
+            .await?;
+        (self.0.refresh)();
+        Ok(())
     }
 
     /// Draws the app again on a new day, if its view depends on the date.
