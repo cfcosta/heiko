@@ -85,13 +85,13 @@ through `heiko.github` (disclosed in `Uses::describe()`).
 For **agents**, access is controlled per `owner/repo` in **Agent
 settings → GitHub**, with every switch defaulting to **off**:
 
-| Grant | Allows |
-| --- | --- |
+| Grant                             | Allows                                                                                                                                           |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Read** (existing `Read GitHub`) | Reading issues, PRs, reviews, comments, diffs/files, workflows, workflow runs, jobs, tailed job logs, commits, releases, and repo-scoped search. |
-| **Issues & Comments** | Creating, updating, labeling, closing/reopening issues, and commenting on issues or PRs. |
-| **Actions** | Dispatching workflows, rerunning failed/all jobs, and canceling workflow runs. |
-| **Open pull requests** | Unchanged (requires local checkout grant and `agent_change`). |
-| **Merge pull requests** | Unchanged (requires approval, passing checks, and matching head SHA). |
+| **Issues & Comments**             | Creating, updating, labeling, closing/reopening issues, and commenting on issues or PRs.                                                         |
+| **Actions**                       | Dispatching workflows, rerunning failed/all jobs, and canceling workflow runs.                                                                   |
+| **Open pull requests**            | Unchanged (requires local checkout grant and `agent_change`).                                                                                    |
+| **Merge pull requests**           | Unchanged (requires approval, passing checks, and matching head SHA).                                                                            |
 
 Every host call validates the agent's live grant before sending a
 request; revoking a grant stops both interactive calls and scheduled
@@ -191,14 +191,14 @@ cannot be bypassed via arbitrary endpoints.
 `PollSource::Github` expands beyond single-item `number` watches to
 collection and workflow feeds, all backed by the host ETag cache:
 
-| `kind` | Filters | Snapshot shape |
-| --- | --- | --- |
-| `"workflow_runs"` | `workflow?`, `branch?`, `event?`, `status?`, `limit?` | `{ repo, runs = { ... } }` |
-| `"issues"` | `state?`, `labels?`, `assignee?`, `limit?` | `{ repo, issues = { ... } }` |
-| `"pulls"` | `state?`, `base?`, `draft?`, `limit?` | `{ repo, pulls = { ... } }` |
-| `"releases"` | `limit?` | `{ repo, releases = { ... } }` |
-| `"pull"` | `number` (existing) | `{ repo, number, state, head_sha, mergeable, review, checks }` |
-| `"issue"` | `number` (existing) | `{ repo, number, title, body, state, url }` |
+| `kind`            | Filters                                               | Snapshot shape                                                 |
+| ----------------- | ----------------------------------------------------- | -------------------------------------------------------------- |
+| `"workflow_runs"` | `workflow?`, `branch?`, `event?`, `status?`, `limit?` | `{ repo, runs = { ... } }`                                     |
+| `"issues"`        | `state?`, `labels?`, `assignee?`, `limit?`            | `{ repo, issues = { ... } }`                                   |
+| `"pulls"`         | `state?`, `base?`, `draft?`, `limit?`                 | `{ repo, pulls = { ... } }`                                    |
+| `"releases"`      | `limit?`                                              | `{ repo, releases = { ... } }`                                 |
+| `"pull"`          | `number` (existing)                                   | `{ repo, number, state, head_sha, mergeable, review, checks }` |
+| `"issue"`         | `number` (existing)                                   | `{ repo, number, title, body, state, url }`                    |
 
 Because `items(snapshot)` + `key(item)` and `notify(snapshot)` already
 exist in `heiko-agents`, agents can follow CI failures, new issues, PR
