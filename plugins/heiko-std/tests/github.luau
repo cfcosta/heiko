@@ -248,3 +248,247 @@ t.case("download_log returns tailed lines from fake GitHub", function()
 	t.equal(out.res.truncated, true)
 	t.equal(out.res.text, "step 3\nFAIL test_x")
 end)
+
+t.case("issues domain filters out PRs, strips URL bloat, and supports mutations", function()
+	local fake = gh.fake({
+		routes = {
+			["GET /repos/acme/api/issues?labels=bug&state=open&per_page=10&page=1"] = {
+				json = {
+					{
+						number = 10,
+						title = "Crash on boot",
+						body = "Stack trace",
+						state = "open",
+						user = { login = "alice", followers_url = "https://api.github.com/users/alice/followers" },
+						labels = { { name = "bug", color = "f00" } },
+						assignees = { { login = "bob" } },
+						comments = 2,
+						created_at = "2026-12-01T00:00:00Z",
+						updated_at = "2026-12-02T00:00:00Z",
+						html_url = "https://github.com/acme/api/issues/10",
+						events_url = "https://api.github.com/repos/acme/api/issues/10/events",
+					},
+					{
+						number = 11,
+						title = "PR returned by /issues",
+						pull_request = { url = "https://api.github.com/repos/acme/api/pulls/11" },
+					},
+				},
+			},
+			["GET /repos/acme/api/issues/11"] = {
+				json = { number = 11, title = "PR", pull_request = {} },
+			},
+			["POST /repos/acme/api/issues"] = {
+				status = 201,
+				json = { number = 12, title = "New bug", body = "Details", state = "open", html_url = "https://github.com/acme/api/issues/12" },
+			},
+			["POST /repos/acme/api/issues/12/comments"] = {
+				status = 201,
+				json = { id = 501, user = { login = "bot" }, body = "Fixed in #13", html_url = "https://github.com/acme/api/issues/12#issuecomment-501" },
+			},
+			["PATCH /repos/acme/api/issues/12"] = {
+				status = 200,
+				json = { number = 12, title = "New bug", state = "closed", state_reason = "completed", html_url = "https://github.com/acme/api/issues/12" },
+			},
+		},
+	})
+	local run = t.run({ github = fake.handler })
+
+	local listed = run:call(function()
+		local items, err = gh.issues.list("acme/api", { labels = { "bug" }, limit = 10 })
+		return { items = items, err = err }
+	end)
+	t.equal(listed.err, nil)
+	t.equal(#listed.items, 1)
+	t.equal(listed.items[1].number, 10)
+	t.equal(listed.items[1].author, "alice")
+	t.equal(listed.items[1].labels, { "bug" })
+	t.equal(listed.items[1].assignees, { "bob" })
+	t.equal(listed.items[1].events_url, nil)
+
+	local pr_as_issue = run:call(function()
+		local item, err = gh.issues.get("acme/api", 11)
+		return { item = item, err = err }
+	end)
+	t.equal(pr_as_issue.item, nil)
+	t.contains(pr_as_issue.err, "pull request")
+
+	local closed = run:call(function()
+		local created, err1 = gh.issues.create("acme/api", { title = "New bug", body = "Details" })
+		if err1 then
+			return { err = err1 }
+		end
+		local item, err2 = gh.issues.close("acme/api", created.number, { comment = "Fixed in #13", reason = "completed" })
+		return { item = item, err = err2 }
+	end)
+	t.equal(closed.err, nil)
+	t.equal(closed.item.state, "closed")
+	t.equal(closed.item.state_reason, "completed")
+end)
+
+t.case("pulls domain projects PRs, files, and reviews cleanly", function()
+	local fake = gh.fake({
+		routes = {
+			["GET /repos/acme/api/pulls?base=main&state=open&per_page=30&page=1"] = {
+				json = {
+					{
+						number = 42,
+						title = "Add github stdlib",
+						body = "Summary",
+						state = "open",
+						draft = true,
+						user = { login = "dev" },
+						head = { ref = "feat/gh", sha = "abc123", repo = { full_name = "acme/api" } },
+						base = { ref = "main", sha = "def456", repo = { full_name = "acme/api" } },
+						requested_reviewers = { { login = "reviewer" } },
+						html_url = "https://github.com/acme/api/pull/42",
+					},
+				},
+			},
+			["GET /repos/acme/api/pulls/42/files?per_page=30&page=1"] = {
+				json = {
+					{ filename = "src/lib.rs", status = "modified", additions = 12, deletions = 3, changes = 15, patch = "@@ -1 +1 @@" },
+				},
+			},
+			["GET /repos/acme/api/pulls/42/reviews?per_page=30&page=1"] = {
+				json = {
+					{ id = 9, user = { login = "reviewer" }, state = "APPROVED", body = "LGTM", commit_id = "abc123", submitted_at = "2026-12-03T00:00:00Z" },
+				},
+			},
+		},
+	})
+	local run = t.run({ github = fake.handler })
+
+	local out = run:call(function()
+		local prs, err1 = gh.pulls.list("acme/api", { base = "main" })
+		local files, err2 = gh.pulls.files("acme/api", 42)
+		local reviews, err3 = gh.pulls.reviews("acme/api", 42)
+		return { prs = prs, files = files, reviews = reviews, err = err1 or err2 or err3 }
+	end)
+	t.equal(out.err, nil)
+	t.equal(out.prs[1].state, "draft")
+	t.equal(out.prs[1].head, { ref = "feat/gh", sha = "abc123", repo = "acme/api" })
+	t.equal(out.prs[1].requested_reviewers, { "reviewer" })
+	t.equal(out.files[1].path, "src/lib.rs")
+	t.equal(out.files[1].additions, 12)
+	t.equal(out.reviews[1].state, "APPROVED")
+end)
+
+t.case("actions domain lists runs, fetches failed-only run_logs, and dispatches/reruns", function()
+	local fake = gh.fake({
+		routes = {
+			["GET /repos/acme/api/actions/workflows/ci.yml/runs?branch=main&per_page=5&page=1"] = {
+				json = {
+					workflow_runs = {
+						{
+							id = 900,
+							name = "CI",
+							workflow_id = 1,
+							run_number = 77,
+							head_branch = "main",
+							head_sha = "sha900",
+							event = "push",
+							status = "completed",
+							conclusion = "failure",
+							actor = { login = "alice" },
+							html_url = "https://github.com/acme/api/actions/runs/900",
+						},
+					},
+				},
+			},
+			["GET /repos/acme/api/actions/runs/900/jobs?per_page=30&page=1"] = {
+				json = {
+					jobs = {
+						{ id = 901, run_id = 900, name = "lint", status = "completed", conclusion = "success", steps = {} },
+						{
+							id = 902,
+							run_id = 900,
+							name = "test",
+							status = "completed",
+							conclusion = "failure",
+							steps = { { name = "nextest", number = 3, status = "completed", conclusion = "failure" } },
+						},
+					},
+				},
+			},
+			["POST /repos/acme/api/actions/workflows/deploy.yml/dispatches"] = { status = 204 },
+			["POST /repos/acme/api/actions/runs/900/rerun-failed-jobs"] = { status = 201 },
+		},
+		logs = {
+			[901] = "lint ok",
+			[902] = "running 10 tests\ntest a ... ok\ntest b ... FAILED\nassertion failed",
+		},
+	})
+	local run = t.run({ github = fake.handler, github_log = fake.log_handler })
+
+	local out = run:call(function()
+		local runs, err1 = gh.actions.runs("acme/api", { workflow = "ci.yml", branch = "main", limit = 5 })
+		local logs, err2 = gh.actions.run_logs("acme/api", 900, { failed_only = true, tail_lines = 2 })
+		local disp, err3 = gh.actions.dispatch("acme/api", "deploy.yml", { ref = "main", inputs = { env = "staging" } })
+		local rerun, err4 = gh.actions.rerun("acme/api", 900, { failed_only = true })
+		return { runs = runs, logs = logs, disp = disp, rerun = rerun, err = err1 or err2 or err3 or err4 }
+	end)
+	t.equal(out.err, nil)
+	t.equal(#out.runs, 1)
+	t.equal(out.runs[1].conclusion, "failure")
+	t.equal(#out.logs, 1)
+	t.equal(out.logs[1].job_id, 902)
+	t.equal(out.logs[1].text, "test b ... FAILED\nassertion failed")
+	t.equal(out.disp.dispatched, true)
+	t.equal(out.rerun.failed_only, true)
+end)
+
+t.case("repos and search domains project releases, compare, and issue search", function()
+	local fake = gh.fake({
+		routes = {
+			["GET /repos/acme/api/releases?per_page=10&page=1"] = {
+				json = {
+					{ id = 1, tag_name = "v1.2.0", name = "1.2.0", body = "Notes", draft = false, prerelease = false, author = { login = "rel" }, html_url = "https://github.com/acme/api/releases/tag/v1.2.0" },
+				},
+			},
+			["GET /repos/acme/api/compare/v1.2.0...main"] = {
+				json = {
+					status = "ahead",
+					ahead_by = 2,
+					behind_by = 0,
+					total_commits = 2,
+					commits = { { sha = "c1", commit = { message = "feat: x", author = { name = "Alice", date = "2026-12-01Z" } }, author = { login = "alice" } } },
+					files = { { filename = "README.md", status = "modified", additions = 3, deletions = 1, changes = 4 } },
+					html_url = "https://github.com/acme/api/compare/v1.2.0...main",
+				},
+			},
+			["GET /search/issues?per_page=5&q=repo%3Aacme%2Fapi%20is%3Aopen"] = {
+				json = {
+					total_count = 1,
+					incomplete_results = false,
+					items = {
+						{
+							number = 5,
+							repository_url = "https://api.github.com/repos/acme/api",
+							title = "Open task",
+							state = "open",
+							user = { login = "alice" },
+							labels = { { name = "P1" } },
+							html_url = "https://github.com/acme/api/issues/5",
+						},
+					},
+				},
+			},
+		},
+	})
+	local run = t.run({ github = fake.handler })
+
+	local out = run:call(function()
+		local rels, err1 = gh.repos.releases("acme/api", { limit = 10 })
+		local cmp, err2 = gh.repos.compare("acme/api", "v1.2.0", "main")
+		local found, err3 = gh.search.issues("repo:acme/api is:open", { limit = 5 })
+		return { rels = rels, cmp = cmp, found = found, err = err1 or err2 or err3 }
+	end)
+	t.equal(out.err, nil)
+	t.equal(out.rels[1].tag, "v1.2.0")
+	t.equal(out.cmp.ahead_by, 2)
+	t.equal(out.cmp.commits[1].author, "alice")
+	t.equal(out.found.total_count, 1)
+	t.equal(out.found.items[1].repo, "acme/api")
+	t.equal(out.found.items[1].is_pull, false)
+end)

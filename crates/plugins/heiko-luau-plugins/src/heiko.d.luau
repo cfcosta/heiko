@@ -350,6 +350,45 @@ type HeikoGithub = {
 	graphql_pages: (query: string, vars: { [string]: any }?, opts: { [string]: any }) -> ({ any }?, any?, { pages: number, truncated: boolean }?),
 	download_log: (repo: string, job_id: number, opts: { tail_lines: number?, timeout: number? }?) -> (GithubLogResponse?, any?),
 	fake: (seed: { [string]: any }?) -> { [string]: any },
+	issues: {
+		list: (repo: string, opts: { [string]: any }?) -> ({ [number]: any }?, any?),
+		get: (repo: string, number: number, opts: { [string]: any }?) -> ({ [string]: any }?, any?),
+		comments: (repo: string, number: number, opts: { [string]: any }?) -> ({ [number]: any }?, any?),
+		create: (repo: string, spec: { title: string, body: string?, labels: { string }?, assignees: { string }? }) -> ({ [string]: any }?, any?),
+		update: (repo: string, number: number, patch: { [string]: any }) -> ({ [string]: any }?, any?),
+		comment: (repo: string, number: number, body: string) -> ({ [string]: any }?, any?),
+		add_labels: (repo: string, number: number, labels: { string }) -> ({ string }?, any?),
+		remove_label: (repo: string, number: number, label: string) -> ({ string }?, any?),
+		close: (repo: string, number: number, opts: { reason: string?, comment: string? }?) -> ({ [string]: any }?, any?),
+	},
+	pulls: {
+		list: (repo: string, opts: { [string]: any }?) -> ({ [number]: any }?, any?),
+		get: (repo: string, number: number, opts: { [string]: any }?) -> ({ [string]: any }?, any?),
+		files: (repo: string, number: number, opts: { [string]: any }?) -> ({ [number]: any }?, any?),
+		reviews: (repo: string, number: number, opts: { [string]: any }?) -> ({ [number]: any }?, any?),
+		comments: (repo: string, number: number, opts: { [string]: any }?) -> ({ [number]: any }?, any?),
+		comment: (repo: string, number: number, body: string) -> ({ [string]: any }?, any?),
+	},
+	actions: {
+		workflows: (repo: string, opts: { [string]: any }?) -> ({ [number]: any }?, any?),
+		runs: (repo: string, opts: { [string]: any }?) -> ({ [number]: any }?, any?),
+		run: (repo: string, run_id: number, opts: { [string]: any }?) -> ({ [string]: any }?, any?),
+		jobs: (repo: string, run_id: number, opts: { [string]: any }?) -> ({ [number]: any }?, any?),
+		job_logs: (repo: string, job_id: number, opts: { tail_lines: number?, timeout: number? }?) -> (GithubLogResponse?, any?),
+		run_logs: (repo: string, run_id: number, opts: { failed_only: boolean?, max_jobs: number?, tail_lines: number?, timeout: number? }?) -> ({ [number]: any }?, any?),
+		dispatch: (repo: string, workflow: string | number, opts: { ref: string, inputs: { [string]: any }? }) -> ({ [string]: any }?, any?),
+		rerun: (repo: string, run_id: number, opts: { failed_only: boolean? }?) -> ({ [string]: any }?, any?),
+		cancel: (repo: string, run_id: number) -> ({ [string]: any }?, any?),
+	},
+	repos: {
+		get: (repo: string, opts: { [string]: any }?) -> ({ [string]: any }?, any?),
+		releases: (repo: string, opts: { [string]: any }?) -> ({ [number]: any }?, any?),
+		commits: (repo: string, opts: { [string]: any }?) -> ({ [number]: any }?, any?),
+		compare: (repo: string, base: string, head: string, opts: { [string]: any }?) -> ({ [string]: any }?, any?),
+	},
+	search: {
+		issues: (query: string, opts: { sort: string?, order: string?, limit: number? }?) -> ({ [string]: any }?, any?),
+	},
 }
 
 type HeikoSchema = {
