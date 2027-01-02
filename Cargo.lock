@@ -4110,6 +4110,7 @@ dependencies = [
  "heiko-artifacts",
  "heiko-crdt",
  "heiko-luau-plugins",
+ "heiko-net",
  "heiko-perf",
  "heiko-phones",
  "heiko-remote",

@@ -65,6 +65,8 @@ pub mod names {
     pub const REPO_TREE: &str = "heiko.repo-tree";
     /// Active plugins declaring `uses.infer = true` ([`crate::model::InferPlugins`]).
     pub const INFER_PLUGINS: &str = "heiko.infer-plugins";
+    /// Shared host-managed GitHub API transport (`heiko_net::github::GithubTransport`, ADR 0095).
+    pub const GITHUB_TRANSPORT: &str = "heiko.github-transport";
 
     /// Every service the host offers by name.
     pub const ALL: &[&str] = &[
@@ -93,6 +95,7 @@ pub mod names {
         ARTIFACTS,
         REPO_TREE,
         INFER_PLUGINS,
+        GITHUB_TRANSPORT,
     ];
 }
 

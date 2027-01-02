@@ -24,6 +24,8 @@ pub mod exec;
 #[cfg(feature = "host")]
 pub mod find;
 #[cfg(feature = "host")]
+pub mod github;
+#[cfg(feature = "host")]
 pub mod grep;
 #[cfg(feature = "host")]
 mod half;

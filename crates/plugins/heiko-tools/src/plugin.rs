@@ -101,6 +101,10 @@ pub struct CodingTools {
     artifacts: Option<Bytes>,
     launcher: Option<Arc<dyn Launcher>>,
     http: Option<SecretStore>,
+    github: Option<(
+        heiko_ui_plugin::agents::AgentId,
+        Arc<dyn heiko_ui_plugin::Conversations>,
+    )>,
     processes: Processes,
     notifier: Option<exec::Notifier>,
 }
@@ -125,6 +129,7 @@ impl CodingTools {
             artifacts: None,
             launcher: None,
             http: None,
+            github: None,
             processes: Processes::new(),
             notifier: None,
         }
@@ -141,6 +146,17 @@ impl CodingTools {
     /// `store`: an agent's runs have it, no others.
     pub fn with_http(mut self, store: SecretStore) -> Self {
         self.http = Some(store);
+        self
+    }
+
+    /// Adds `github` (ADR 0095), for codemode scripts only, scoped to
+    /// `agent`'s per-repo grants through `conversations`.
+    pub fn with_github(
+        mut self,
+        agent: heiko_ui_plugin::agents::AgentId,
+        conversations: Arc<dyn heiko_ui_plugin::Conversations>,
+    ) -> Self {
+        self.github = Some((agent, conversations));
         self
     }
 
@@ -225,6 +241,13 @@ impl Plugin for CodingTools {
             tools.push(Arc::new(match &self.artifacts {
                 Some(bytes) => http.with_artifacts(bytes.clone()),
                 None => http,
+            }));
+        }
+        if let Some((agent, conversations)) = &self.github {
+            let gh = crate::github::Github::new(*agent, conversations.clone());
+            tools.push(Arc::new(match &self.artifacts {
+                Some(bytes) => gh.with_artifacts(bytes.clone()),
+                None => gh,
             }));
         }
         tools

@@ -254,12 +254,88 @@ fn prelude_bytecode() -> &'static [u8] {
         .as_ref()
 }
 
+/// `github`, in a run that has the nested `github` tool (ADR 0095):
+/// first-class scoped domain helpers (`github.issues.*`, `github.pulls.*`,
+/// `github.actions.*`, `github.repos.*`, `github.search.*`). Raw `rest` and
+/// `graphql` are intentionally omitted so per-repo capability grants cannot
+/// be bypassed.
+const GITHUB: &str = r#"
+local tools, pairs, type, freeze = tools, pairs, type, table.freeze
+local function call(op, base, opts)
+    local req = { op = op }
+    if type(base) == "table" then
+        for k, v in pairs(base) do
+            req[k] = v
+        end
+    end
+    if type(opts) == "table" then
+        for k, v in pairs(opts) do
+            if req[k] == nil then
+                req[k] = v
+            end
+        end
+    end
+    return tools.github(req)
+end
+return freeze({
+    issues = freeze({
+        list = function(repo, opts) return call("issues_list", { repo = repo }, opts) end,
+        get = function(repo, number) return call("issues_get", { repo = repo, number = number }) end,
+        comments = function(repo, number, opts) return call("issues_comments", { repo = repo, number = number }, opts) end,
+        create = function(repo, spec) return call("issues_create", { repo = repo }, spec) end,
+        update = function(repo, number, patch) return call("issues_update", { repo = repo, number = number }, patch) end,
+        comment = function(repo, number, body) return call("issues_comment", { repo = repo, number = number, body = body }) end,
+        add_labels = function(repo, number, labels) return call("issues_add_labels", { repo = repo, number = number, labels = labels }) end,
+        remove_label = function(repo, number, label) return call("issues_remove_label", { repo = repo, number = number, label = label }) end,
+        close = function(repo, number, opts) return call("issues_close", { repo = repo, number = number }, opts) end,
+    }),
+    pulls = freeze({
+        list = function(repo, opts) return call("pulls_list", { repo = repo }, opts) end,
+        get = function(repo, number) return call("pulls_get", { repo = repo, number = number }) end,
+        files = function(repo, number, opts) return call("pulls_files", { repo = repo, number = number }, opts) end,
+        reviews = function(repo, number, opts) return call("pulls_reviews", { repo = repo, number = number }, opts) end,
+        comments = function(repo, number, opts) return call("pulls_comments", { repo = repo, number = number }, opts) end,
+        comment = function(repo, number, body) return call("pulls_comment", { repo = repo, number = number, body = body }) end,
+    }),
+    actions = freeze({
+        workflows = function(repo, opts) return call("actions_workflows", { repo = repo }, opts) end,
+        runs = function(repo, opts) return call("actions_runs", { repo = repo }, opts) end,
+        run = function(repo, run_id) return call("actions_run", { repo = repo, run_id = run_id }) end,
+        jobs = function(repo, run_id, opts) return call("actions_jobs", { repo = repo, run_id = run_id }, opts) end,
+        job_logs = function(repo, job_id, opts) return call("actions_job_logs", { repo = repo, job_id = job_id }, opts) end,
+        run_logs = function(repo, run_id, opts) return call("actions_run_logs", { repo = repo, run_id = run_id }, opts) end,
+        dispatch = function(repo, workflow, opts) return call("actions_dispatch", { repo = repo, workflow = workflow }, opts) end,
+        rerun = function(repo, run_id, opts) return call("actions_rerun", { repo = repo, run_id = run_id }, opts) end,
+        cancel = function(repo, run_id) return call("actions_cancel", { repo = repo, run_id = run_id }) end,
+    }),
+    repos = freeze({
+        get = function(repo) return call("repos_get", { repo = repo }) end,
+        releases = function(repo, opts) return call("repos_releases", { repo = repo }, opts) end,
+        commits = function(repo, opts) return call("repos_commits", { repo = repo }, opts) end,
+        compare = function(repo, base, head) return call("repos_compare", { repo = repo, base = base, head = head }) end,
+    }),
+    search = freeze({
+        issues = function(query, opts) return call("search_issues", { query = query }, opts) end,
+    }),
+})
+"#;
+
 fn http_bytecode() -> &'static [u8] {
     static BYTES: OnceLock<Arc<[u8]>> = OnceLock::new();
     BYTES
         .get_or_init(|| {
             crate::bytecode::compile(HTTP)
                 .expect("static HTTP prelude compiles")
+        })
+        .as_ref()
+}
+
+fn github_bytecode() -> &'static [u8] {
+    static BYTES: OnceLock<Arc<[u8]>> = OnceLock::new();
+    BYTES
+        .get_or_init(|| {
+            crate::bytecode::compile(GITHUB)
+                .expect("static GITHUB prelude compiles")
         })
         .as_ref()
 }
@@ -2316,6 +2392,15 @@ fn install(
             .call(())?;
         http.set_readonly(true);
         globals.set("http", http)?;
+    }
+    if state.by_name.contains_key("github") {
+        let github: Table = lua
+            .load(github_bytecode())
+            .set_name("=github")
+            .set_mode(ChunkMode::Binary)
+            .call(())?;
+        github.set_readonly(true);
+        globals.set("github", github)?;
     }
     let t = tag.clone();
     globals.set(

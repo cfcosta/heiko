@@ -20,6 +20,8 @@ mod exec_launch;
 #[cfg(feature = "host")]
 mod find;
 #[cfg(feature = "host")]
+mod github;
+#[cfg(feature = "host")]
 mod grep;
 #[cfg(feature = "host")]
 mod http;

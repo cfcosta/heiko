@@ -72,6 +72,11 @@ pub(super) enum Ask {
         read: github::Read,
         done: oneshot::Sender<anyhow::Result<serde_json::Value>>,
     },
+    GithubOp {
+        agent: AgentId,
+        op: github::Operation,
+        done: oneshot::Sender<anyhow::Result<github::OpOutput>>,
+    },
     Start {
         opening: Opening,
         done: oneshot::Sender<anyhow::Result<RunId>>,
@@ -281,6 +286,14 @@ impl Conversations for HostConversations {
         read: github::Read,
     ) -> HostFuture<'_, anyhow::Result<serde_json::Value>> {
         self.ask(move |done| Ask::Github { caller, read, done })
+    }
+
+    fn github_op(
+        &self,
+        agent: AgentId,
+        op: github::Operation,
+    ) -> HostFuture<'_, anyhow::Result<github::OpOutput>> {
+        self.ask(move |done| Ask::GithubOp { agent, op, done })
     }
 
     fn agent_work(

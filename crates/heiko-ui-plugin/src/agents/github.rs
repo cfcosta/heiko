@@ -140,3 +140,290 @@ pub enum PullAction {
     Open { proposal: DraftId },
     Merge { number: Number, head_sha: Head },
 }
+
+/// Output of a scoped agent GitHub operation (`github.*` in codemode).
+/// When an Actions job log exceeds the inline budget, `log_bytes` carries the
+/// scrubbed full log so the tool wrapper can publish it as an artifact.
+#[derive(Debug, Clone)]
+pub struct OpOutput {
+    pub value: serde_json::Value,
+    pub log_bytes: Option<Vec<u8>>,
+}
+
+/// Typed domain operations exposed to agent codemode as `github.*` (ADR 0095).
+/// No raw `rest` or `graphql` variant exists so per-repo capability checks
+/// cannot be bypassed.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Operation {
+    IssuesList {
+        repo: RepositoryName,
+        #[serde(default)]
+        state: Option<String>,
+        #[serde(default)]
+        labels: Option<Vec<String>>,
+        #[serde(default)]
+        assignee: Option<String>,
+        #[serde(default)]
+        since: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    IssuesGet {
+        repo: RepositoryName,
+        number: Number,
+    },
+    IssuesComments {
+        repo: RepositoryName,
+        number: Number,
+        #[serde(default)]
+        since: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    IssuesCreate {
+        repo: RepositoryName,
+        title: String,
+        #[serde(default)]
+        body: Option<String>,
+        #[serde(default)]
+        labels: Option<Vec<String>>,
+        #[serde(default)]
+        assignees: Option<Vec<String>>,
+    },
+    IssuesUpdate {
+        repo: RepositoryName,
+        number: Number,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        body: Option<String>,
+        #[serde(default)]
+        state: Option<String>,
+        #[serde(default)]
+        state_reason: Option<String>,
+        #[serde(default)]
+        labels: Option<Vec<String>>,
+        #[serde(default)]
+        assignees: Option<Vec<String>>,
+    },
+    IssuesComment {
+        repo: RepositoryName,
+        number: Number,
+        body: String,
+    },
+    IssuesAddLabels {
+        repo: RepositoryName,
+        number: Number,
+        labels: Vec<String>,
+    },
+    IssuesRemoveLabel {
+        repo: RepositoryName,
+        number: Number,
+        label: String,
+    },
+    IssuesClose {
+        repo: RepositoryName,
+        number: Number,
+        #[serde(default)]
+        reason: Option<String>,
+        #[serde(default)]
+        comment: Option<String>,
+    },
+    PullsList {
+        repo: RepositoryName,
+        #[serde(default)]
+        state: Option<String>,
+        #[serde(default)]
+        base: Option<String>,
+        #[serde(default)]
+        head: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    PullsGet {
+        repo: RepositoryName,
+        number: Number,
+    },
+    PullsFiles {
+        repo: RepositoryName,
+        number: Number,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    PullsReviews {
+        repo: RepositoryName,
+        number: Number,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    PullsComments {
+        repo: RepositoryName,
+        number: Number,
+        #[serde(default)]
+        since: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    PullsComment {
+        repo: RepositoryName,
+        number: Number,
+        body: String,
+    },
+    ActionsWorkflows {
+        repo: RepositoryName,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    ActionsRuns {
+        repo: RepositoryName,
+        #[serde(default)]
+        workflow: Option<String>,
+        #[serde(default)]
+        branch: Option<String>,
+        #[serde(default)]
+        event: Option<String>,
+        #[serde(default)]
+        status: Option<String>,
+        #[serde(default)]
+        actor: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    ActionsRun {
+        repo: RepositoryName,
+        run_id: Number,
+    },
+    ActionsJobs {
+        repo: RepositoryName,
+        run_id: Number,
+        #[serde(default)]
+        filter: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    ActionsJobLogs {
+        repo: RepositoryName,
+        job_id: Number,
+        #[serde(default)]
+        tail_lines: Option<u32>,
+    },
+    ActionsRunLogs {
+        repo: RepositoryName,
+        run_id: Number,
+        #[serde(default)]
+        failed_only: Option<bool>,
+        #[serde(default)]
+        max_jobs: Option<u32>,
+        #[serde(default)]
+        tail_lines: Option<u32>,
+    },
+    ActionsDispatch {
+        repo: RepositoryName,
+        workflow: String,
+        #[serde(rename = "ref")]
+        git_ref: String,
+        #[serde(default)]
+        inputs: Option<serde_json::Value>,
+    },
+    ActionsRerun {
+        repo: RepositoryName,
+        run_id: Number,
+        #[serde(default)]
+        failed_only: Option<bool>,
+    },
+    ActionsCancel {
+        repo: RepositoryName,
+        run_id: Number,
+    },
+    ReposGet {
+        repo: RepositoryName,
+    },
+    ReposReleases {
+        repo: RepositoryName,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    ReposCommits {
+        repo: RepositoryName,
+        #[serde(default)]
+        sha: Option<String>,
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        author: Option<String>,
+        #[serde(default)]
+        since: Option<String>,
+        #[serde(default)]
+        until: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    ReposCompare {
+        repo: RepositoryName,
+        base: String,
+        head: String,
+    },
+    SearchIssues {
+        query: String,
+        #[serde(default)]
+        sort: Option<String>,
+        #[serde(default)]
+        order: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+}
+
+impl Operation {
+    pub fn required_capability(&self) -> super::work::GitHubCapability {
+        use super::work::GitHubCapability::*;
+        match self {
+            Self::IssuesCreate { .. }
+            | Self::IssuesUpdate { .. }
+            | Self::IssuesComment { .. }
+            | Self::IssuesAddLabels { .. }
+            | Self::IssuesRemoveLabel { .. }
+            | Self::IssuesClose { .. }
+            | Self::PullsComment { .. } => IssuesWrite,
+            Self::ActionsDispatch { .. }
+            | Self::ActionsRerun { .. }
+            | Self::ActionsCancel { .. } => ActionsWrite,
+            _ => Read,
+        }
+    }
+
+    pub fn repo(&self) -> Option<&RepositoryName> {
+        match self {
+            Self::IssuesList { repo, .. }
+            | Self::IssuesGet { repo, .. }
+            | Self::IssuesComments { repo, .. }
+            | Self::IssuesCreate { repo, .. }
+            | Self::IssuesUpdate { repo, .. }
+            | Self::IssuesComment { repo, .. }
+            | Self::IssuesAddLabels { repo, .. }
+            | Self::IssuesRemoveLabel { repo, .. }
+            | Self::IssuesClose { repo, .. }
+            | Self::PullsList { repo, .. }
+            | Self::PullsGet { repo, .. }
+            | Self::PullsFiles { repo, .. }
+            | Self::PullsReviews { repo, .. }
+            | Self::PullsComments { repo, .. }
+            | Self::PullsComment { repo, .. }
+            | Self::ActionsWorkflows { repo, .. }
+            | Self::ActionsRuns { repo, .. }
+            | Self::ActionsRun { repo, .. }
+            | Self::ActionsJobs { repo, .. }
+            | Self::ActionsJobLogs { repo, .. }
+            | Self::ActionsRunLogs { repo, .. }
+            | Self::ActionsDispatch { repo, .. }
+            | Self::ActionsRerun { repo, .. }
+            | Self::ActionsCancel { repo, .. }
+            | Self::ReposGet { repo }
+            | Self::ReposReleases { repo, .. }
+            | Self::ReposCommits { repo, .. }
+            | Self::ReposCompare { repo, .. } => Some(repo),
+            Self::SearchIssues { .. } => None,
+        }
+    }
+}

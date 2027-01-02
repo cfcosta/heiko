@@ -516,6 +516,19 @@ pub trait Conversations: Send + Sync {
         Box::pin(async { anyhow::bail!("GitHub is unavailable") })
     }
 
+    /// Execute a scoped domain GitHub operation (`github.*` in codemode)
+    /// within the agent's live per-repository capability grants (ADR 0095).
+    fn github_op(
+        &self,
+        _agent: crate::agents::AgentId,
+        _op: crate::agents::github::Operation,
+    ) -> crate::registry::HostFuture<
+        '_,
+        anyhow::Result<crate::agents::github::OpOutput>,
+    > {
+        Box::pin(async { anyhow::bail!("GitHub is unavailable") })
+    }
+
     /// Supervise a change or publish a pull from a live tool. The host
     /// resolves the caller's role and original grant again at execution.
     fn agent_work(

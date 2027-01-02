@@ -468,6 +468,11 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
                 host.github_read(caller, read).await
             });
         }
+        conversations::Ask::GithubOp { agent, op, done } => {
+            reply(host, out, done, async move |host| {
+                host.github_op(agent, op).await
+            });
+        }
         conversations::Ask::Start { opening, done } => {
             start_for_plugin(host, opening, Answer::new(done), out);
         }

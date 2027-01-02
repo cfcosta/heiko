@@ -151,13 +151,19 @@ impl HostHalf for ToolsHost {
             None => tools.without(Tool::ExecCommand).without(Tool::WriteStdin),
             Some(RunCommands::Direct) => tools,
         };
+        let agent = run.owner.actor().id;
         // `http` reaches the network with keys named from the agent's own
         // secret store (ADR 0037).
         let tools = match &host.config {
             Some(config) => {
-                let agent = run.owner.actor().id;
                 tools.with_http(SecretStore::of_agent(config, agent))
             }
+            None => tools,
+        };
+        // `github` reaches GitHub through the host's signed-in connection,
+        // scoped to `agent`'s per-repo grants (ADR 0095).
+        let tools = match host.cx.conversations() {
+            Some(conversations) => tools.with_github(agent, conversations),
             None => tools,
         };
         Ok(vec![Box::new(tools)])

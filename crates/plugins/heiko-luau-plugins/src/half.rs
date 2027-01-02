@@ -279,6 +279,10 @@ impl HostHalf for LuauPluginsHost {
                 },
             )),
         );
+        services.offer(
+            heiko_ui_plugin::services::names::GITHUB_TRANSPORT,
+            host.github().clone(),
+        );
     }
 
     /// Fills the slots a Luau plugin may fill with stand-ins that ask

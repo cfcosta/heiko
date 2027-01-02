@@ -31,6 +31,7 @@ heiko-agent = { workspace = true, features = ["serde"] }
 heiko-ai.workspace = true
 heiko-artifacts.workspace = true
 heiko-crdt.workspace = true
+heiko-net.workspace = true
 heiko-store.workspace = true
 heiko-ui-client.workspace = true
 heiko-ui-data.workspace = true
