@@ -4,19 +4,14 @@
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::{NavCommand as NavDispatch, PhoneAction};
-use heiko_ui_plugin::{luau::Act, points};
+use heiko_ui_plugin::luau::Act;
 use heiko_ui_state::{pairing::PairStep, route::Route};
 
 use crate::{
     RuneShellState,
     ShellAction,
     effect::ShellEffect,
-    plugins::{
-        choose_plugin_role,
-        contributions_by,
-        link_to_route,
-        plugin_roles,
-    },
+    plugins::{choose_plugin_role, plugin_roles},
     shell::luau_root::{
         phone_layout,
         ui_state::nav::{
@@ -177,20 +172,11 @@ fn apply_sidebar(
         }
         SidebarTarget::Search => state.apply(ShellAction::OpenSearch),
         SidebarTarget::Chat => effects.extend(super::agent_chat(state)),
+        // An agent is its chat, whatever it has built or was doing.
         SidebarTarget::Owner(id) => {
-            if let Some((plugin, link)) =
-                contributions_by(state, points::OWNER_APPS, &id)
-                    .into_iter()
-                    .next()
-            {
-                let route = link_to_route(
-                    state,
-                    plugin,
-                    link.to.param("owner", id.to_string()),
-                );
-                state.apply(ShellAction::Navigate(route));
-            } else {
-                state.select_owner(id);
+            state.select_owner(id);
+            if state.active_owner() == id && state.route() != Route::Home {
+                state.apply(ShellAction::Navigate(Route::Home));
             }
         }
     }

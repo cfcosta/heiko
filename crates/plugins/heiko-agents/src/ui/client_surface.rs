@@ -2,23 +2,26 @@
 
 use std::collections::BTreeSet;
 
-use heiko_ui_plugin::client_surface::{
-    ActionResult,
-    AgentRepositories,
-    ClientActionHost,
-    ClientSurface,
-    ClientSurfaceExt,
-    ClientSurfaceHost,
-    ClientSurfaceOutput,
-    InputKind,
-    InputSlot,
-    OperationId,
-    SurfaceRoute,
-    canonical_digest as digest,
-    display_capped as display,
-    plugin_input_key,
-    str_field,
-    submission::{Reply, Submission},
+use heiko_ui_plugin::{
+    agents::management::AgentSection,
+    client_surface::{
+        ActionResult,
+        AgentRepositories,
+        ClientActionHost,
+        ClientSurface,
+        ClientSurfaceExt,
+        ClientSurfaceHost,
+        ClientSurfaceOutput,
+        InputKind,
+        InputSlot,
+        OperationId,
+        SurfaceRoute,
+        canonical_digest as digest,
+        display_capped as display,
+        plugin_input_key,
+        str_field,
+        submission::{Reply, Submission},
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,6 +29,7 @@ use serde_json::{Value, json};
 use super::{Form, NAME_INPUT, NEW, OVERVIEW, PURPOSE_INPUT};
 use crate::{
     Act,
+    Agent,
     AgentAction,
     AgentId,
     NAME,
@@ -296,6 +300,35 @@ impl Page {
     }
 }
 
+/// The first of what wakes the agent. The rest is on a page of its own.
+fn routines(agent: &Agent) -> Vec<Value> {
+    const LIMIT: usize = 6;
+    let mut rows: Vec<Value> = agent
+        .triggers
+        .iter()
+        .take(LIMIT)
+        .map(|trigger| {
+            json!({
+                "kind": trigger.kind_label(),
+                "label": display(&trigger.label(&agent.name), 120),
+                "error": trigger.error().is_some(),
+            })
+        })
+        .collect();
+    for item in agent
+        .scheduled
+        .iter()
+        .take(LIMIT.saturating_sub(rows.len()))
+    {
+        rows.push(json!({
+            "kind": item.timer.when.label(),
+            "label": display(item.name.as_str(), 120),
+            "error": false,
+        }));
+    }
+    rows
+}
+
 #[derive(Debug, Default)]
 pub struct AgentSettingsSurface;
 
@@ -331,6 +364,15 @@ impl ClientSurface for AgentSettingsSurface {
                 .mount(),
             );
             view["repositories"] = json!(repositories);
+            let catalog = host.catalog_plugin_data(NAME);
+            let agent = catalog
+                .as_ref()
+                .and_then(|data| data.get::<Overview>().owner(id.scope()));
+            if let Some(agent) = agent {
+                view["routines"] = json!({
+                    "token": digest(id), "rows": routines(agent),
+                });
+            }
         }
         if let Target::Agent { id, .. } = &page.target
             && host.agent_folder_available()
@@ -392,6 +434,7 @@ impl ClientSurface for AgentSettingsSurface {
             kind,
             "agent_settings_select"
                 | "agent_open_folder"
+                | "agent_settings_wakes"
                 | "agent_create"
                 | "agent_creation_options"
         ) {
@@ -415,6 +458,13 @@ impl ClientSurface for AgentSettingsSurface {
                 } else {
                     host.save_local_ui(NAME, FOLDER_ERROR, &id);
                 }
+            }
+        } else if kind == "agent_settings_wakes" {
+            if let Target::Agent { id, .. } = page.target
+                && payload["token"] == digest(id)
+            {
+                let link = AgentSection::Wakes.link(id);
+                host.navigate_plugin(NAME, &link.page, link.params);
             }
         } else if kind == "agent_settings_select" {
             if let Some(id) = str_field(payload, "choice_id") {

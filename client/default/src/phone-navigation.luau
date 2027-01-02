@@ -47,25 +47,29 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 			mark = sidebar.face(owner_name, false),
 			variant = "ghost",
 		})
+	local team = state.agent_team
+	local place: { route: string }? = state.route
+	local on_chat = team ~= nil and place ~= nil and place.route == "home"
+	local function settings(): heiko.Piece
+		return ui.style(ui.button("", { kind = "agent_workspace_settings", token = team.token }, "team-settings"),
+			{ variant = "icon", icon = "settings", accessible_name = "Agent settings" })
+	end
 	local actions = kit.row({
 		ui.style(ui.button("", kit.dispatch({ kind = "phone_nav", action = "search" }), "phone-search"), {
 			accessible_name = "Search",
 			icon = "search",
 			variant = "ghost",
 		}),
-		ui.style(ui.button("", kit.dispatch({ kind = "phone_nav", action = "chat" }), "phone-chat"), {
-			accessible_name = "Message your agent",
-			icon = "pencil",
-			variant = "ghost",
-		}),
+		if on_chat and not team.first_request then settings() else ui.style(
+			ui.button("", kit.dispatch({ kind = "phone_nav", action = "chat" }), "phone-chat"),
+			{ accessible_name = "Message your agent", icon = "pencil", variant = "ghost" }
+		),
 	}, "small")
 	local primary_row = ui.style(ui.row({leading, actions}), {justify = "between"})
 	local secondary: {heiko.Piece} = {}
 	local halves = tabs.sizes(window)
-	local team = state.agent_team
 	if team and halves then
-		table.insert(secondary, ui.style(ui.button("", { kind = "agent_workspace_settings", token = team.token }, "team-settings"),
-			{ variant = "icon", icon = "settings", accessible_name = "Agent settings" }))
+		table.insert(secondary, settings())
 	end
 	if phone.details then
 		local details_action = if inspector_drawer ~= nil

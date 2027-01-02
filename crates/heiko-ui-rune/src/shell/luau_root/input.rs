@@ -131,6 +131,7 @@ impl Input {
         // hidden by it, and other screens show it when there is room.
         let chat_shows = match ui_state::nav::tab_sizes(state, viewport.0) {
             Some(sizes) => sizes.now != TabSize::Thing,
+            None if matches!(route, heiko_ui_state::route::Route::Home) => true,
             None => !compact && viewport.0 >= ui_state::nav::TWO_HALVES,
         };
         let visible_team_view = chat_shows

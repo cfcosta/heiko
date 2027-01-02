@@ -880,6 +880,10 @@ fn capture_phone_navigation(
             page,
             params,
         } => phone_plugin_title(state, active, plugin, page, params, &ws_route),
+        // The page of an agent is its chat.
+        Route::Home if owner_name.is_some() => {
+            owner_name.clone().unwrap_or_default()
+        }
         _ => crate::shell::active_route_title(state),
     };
     let has_run_banners = run.as_deref().is_some_and(|run_id| {

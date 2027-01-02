@@ -711,7 +711,7 @@ pub const SIDEBAR: Point<AtApp, NavEntry> = Point::new("heiko.sidebar");
 /// Entries of the sidebar's Everywhere, after History: Phones.
 pub const EVERYWHERE: Point<AtApp, NavEntry> =
     Point::new("heiko.sidebar.everywhere");
-/// Pages provided by an owner. Choosing the owner opens the first one.
+/// Pages provided by an owner.
 pub const OWNER_APPS: Point<OwnerId, NavEntry> = Point::new("heiko.owner.apps");
 /// Navigation entries for the selected owner.
 pub const SIDEBAR_OWNER: Point<OwnerId, NavEntry> =

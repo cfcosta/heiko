@@ -23,6 +23,7 @@ type View = {
 		reads: { { remote: string, toggle: Toggle, issues_write: Toggle, actions_write: Toggle } },
 		error: string?,
 	}?,
+	routines: { token: string, rows: { { kind: string, label: string, error: boolean } } }?,
 	folder: string?,
 	folder_error: string?,
 	creation: Creation?,
@@ -87,6 +88,26 @@ local function render_repository(repo: Repository): heiko.Piece
 		table.insert(items, permission(name, "github_merge", github.merge, "Merge pull requests", "Squash this agent’s own PRs after approval and passing checks."))
 	end
 	return kit.card(items, "normal")
+end
+
+-- What wakes the agent without a message from the person.
+local function render_routines(token: string, rows: { { kind: string, label: string, error: boolean } }): heiko.Piece
+	local items: { heiko.Piece } = {
+		kit.between({
+			kit.heading("Routines"),
+			kit.button("Triggers and timers", { kind = "agent_settings_wakes", token = token }, "agent-settings-wakes", "ghost"),
+		}, "small", "center"),
+	}
+	for _, row in rows do
+		table.insert(items, kit.row({
+			kit.mono(row.kind, if row.error then "bad" else "info"),
+			kit.body(row.label, if row.error then "bad" else "neutral"),
+		}, "small", "center"))
+	end
+	if #rows == 0 then
+		table.insert(items, kit.caption("None yet. Ask the agent in its chat to do something on a schedule or when something happens."))
+	end
+	return kit.stack(items, "small")
 end
 
 local function render(
@@ -155,6 +176,8 @@ local function render(
 	for _, row in data.rows do
 		table.insert(items, render_row(row))
 	end
+	local routines = data.routines
+	if routines then table.insert(items, render_routines(routines.token, routines.rows)) end
 	local access = data.repositories
 	if access then
 		table.insert(items, kit.heading("GitHub"))

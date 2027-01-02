@@ -19,11 +19,7 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 		return require("./setup").render(window, state.setup, navigation, children)
 	elseif state.route ~= nil and state.route.route == "home" then
 		if state.agent_team then
-			return require("./agent-home").render(
-				state.agent_team,
-				require("./agent-team").apps(window, children, "inline"),
-				window
-			)
+			return require("./agent-team").home(state.agent_team, window, children)
 		end
 		return unavailable()
 	elseif state.repository_rows then
@@ -151,8 +147,8 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 		local banner = if #banners == 1 then banners[1] else kit.stack(banners, "small")
 		content = heiko.ui.with_header(banner, content)
 	end
-	if state.agent_team then
-		content = require("./agent-team").wrap(state.agent_team, content, window, children, overlays)
+	if state.agent_team and not (state.route and state.route.route == "home") then
+		content = require("./agent-team").wrap(state.agent_team, content, window, children)
 	end
 	if state.tabs then
 		local tabs = require("./tabs")

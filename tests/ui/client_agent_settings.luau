@@ -237,11 +237,11 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		t.equal(addition[1].agent, agent)
 		t.equal(addition[1].remote, "acme/tools")
 		t.equal(addition[1].action.kind, "grant")
-		no_clone.Catalog.github_reads = { [agent] = { version = initial, grants = { ["acme/tools"] = read_id } } }
+		no_clone.Catalog.github_reads = { [agent] = { version = initial, grants = { ["acme/tools"] = { read = read_id } } } }
 		app:host_update(no_clone)
 		change_access(app, "acme/tools · Read GitHub · On")
 		t.equal(ui.events(app, "AgentRepository"), {
-			{ scope = "github", agent = agent, remote = "acme/tools", action = { kind = "revoke", version = read_id } },
+			{ scope = "github", agent = agent, remote = "acme/tools", capability = "read", action = { kind = "revoke", version = read_id } },
 		})
 		refresh(initial, nil, "another")
 		require_client_root(app)

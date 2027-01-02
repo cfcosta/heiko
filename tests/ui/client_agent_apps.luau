@@ -105,7 +105,7 @@ for _, mode in { "desktop", "phone" } do
 		app:desktop()
 		app:open("client-home")
 		edit("orbit")
-		app:click("Milo")
+		app:click("Address book")
 		if mode == "phone" then app:phone() end
 		app:click("New contact")
 		app:click("app-field-team")
@@ -131,7 +131,7 @@ for _, mode in { "desktop", "phone" } do
 		app:desktop()
 		app:open("client-home")
 		local catalog = publish(app, "Address book", nil, nil, nil, nil, "orbit")
-		app:click("Milo")
+		app:click("Address book")
 		app[mode](app)
 		app:click("New contact")
 		app:click("app-field-team")
@@ -173,7 +173,7 @@ for _, mode in { "desktop", "phone" } do
 		app:desktop()
 		app:open("client-home")
 		edit("orbit")
-		app:click("Milo")
+		app:click("Address book")
 		app[mode](app)
 		app:click("New contact")
 		app:click("app-field-team")
@@ -217,7 +217,7 @@ for _, mode in { "desktop", "phone" } do
 		app:desktop()
 		app:open("client-home")
 		local catalog = publish(app, "Address book")
-		app:click("Milo")
+		app:click("Address book")
 		app[mode](app)
 		app:click("New contact")
 		ui.assert_button_absent(app, "Review unsent text")
@@ -236,7 +236,6 @@ for _, mode in { "desktop", "phone" } do
 		local pages = book.view.pages
 		table.insert(pages, 2, { title = "Pipeline", body = { piece = "heading", text = "Active deals" } })
 		pages[3].body.children[3].children[1].id = "group"
-		agents[2].apps = { book }
 		app:host_update(catalog)
 		finish(app, sent)
 		app:assert_hittable("app-field-group")
@@ -256,10 +255,9 @@ for _, mode in { "desktop", "phone" } do
 
 		if mode == "phone" then app:click("More") end
 		app:click("Atlas")
-		app:assert_text("Orbit")
 		ui.assert_button_absent(app, "Review unsent text")
 		if mode == "phone" then app:click("More") end
-		app:click("Milo")
+		app:click("Address book")
 		ui.click_button(app, "Review unsent text")
 		ui.click_button(app, "Discard old draft")
 		ui.assert_button_absent(app, "Review unsent text")
@@ -272,7 +270,7 @@ for _, mode in { "desktop", "phone" } do
 		ui.assert_button_absent(app, "Review unsent text")
 	end)
 
-	t.screen("client_agent_apps " .. mode .. " Inbox opens a published app and its added tab", function(app)
+	t.screen("client_agent_apps " .. mode .. " opens a published app and its added page", function(app)
 		app:desktop()
 		app:open("client-home")
 		publish(app, nil)
@@ -284,27 +282,23 @@ for _, mode in { "desktop", "phone" } do
 		local sent = send(app, "Send")
 		t.equal(sent.action, { act = "for", agent = f.actor("beta"), operation = { say = "Build an address book" } })
 		finish(app, sent)
-		ui.assert_button_absent(app, "Open Address book · Contacts")
 		publish(app, "Address book", nil, "milo-chat")
 		ui.assert_default_root(app)
 		app:assert_layout_clean()
-		ui.click_button(app, "Open Address book · Contacts")
+		if mode == "phone" then app:click("More") end
+		app:click("Address book")
 		app:assert_text("Orbit")
-		app:open("client-home")
-		local previous = assert(ui.button_id(app, "Open Address book · New contact"))
 		publish(app, "Address book", "0199b283-f06a-722b-8c75-476700ee0220", "milo-chat", nil, {
 			title = "Pipeline", body = { piece = "heading", text = "Active deals" },
 		})
-		ui.assert_not_hittable(app, previous, "previous installation shortcut was retired")
-		ui.click_button(app, "Open Address book · Pipeline")
+		ui.click_button(app, "Pipeline")
 		app:assert_text("Active deals")
-		t.equal(app:active_owner(), f.scope("beta"))
 		ui.click_button(app, "Contacts")
 		app:assert_text("Orbit")
 		t.equal(ui.pick(app:take_events(), "PluginAct"), {})
 	end)
 
-	t.screen("client_agent_apps " .. mode .. " lists multiple apps on agent home", function(app)
+	t.screen("client_agent_apps " .. mode .. " lists every app in the menu", function(app)
 		app:desktop()
 		app:open("client-home")
 		publish(app, nil)
@@ -316,19 +310,16 @@ for _, mode in { "desktop", "phone" } do
 				installation = "0199b283-f06a-722b-8c75-476700ee023" .. index,
 				target = { app = string.lower(name), version = version },
 				can_revert = false,
-				view = { title = name, pages = { { title = "All", body = { piece = "text", text = name } } } },
+				view = { title = name, pages = { { title = "All", body = { piece = "text", text = name .. " page" } } } },
 			})
 		end
-		publish(app, "Address book", "0199b283-f06a-722b-8c75-476700ee0220", "milo-chat", nil, {
-			title = "Pipeline", body = { piece = "heading", text = "Active deals" },
-		}, nil, others)
+		publish(app, "Address book", "0199b283-f06a-722b-8c75-476700ee0220", "milo-chat", nil, nil, nil, others)
 		ui.assert_default_root(app)
 		app:assert_layout_clean()
-		app:assert_text("Open Notes")
-		ui.click_button(app, "Open Address book · Pipeline")
-		app:assert_text("Active deals")
-		app:open("client-home")
-		app:assert_text("Open Notes")
+		if mode == "phone" then app:click("More") end
+		for _, name in { "Address book", "Inventory", "Notes" } do app:assert_text(name) end
+		app:click("Notes")
+		app:assert_text("Notes page")
 	end)
 
 	t.screen("client_agent_apps " .. mode .. " keeps record details together and dispatches in view order", function(app)
@@ -364,7 +355,7 @@ for _, mode in { "desktop", "phone" } do
 				{ piece = "badge", text = "Low", hot = true },
 			} } },
 		} })
-		app:click("Milo")
+		app:click("Inventory")
 		if mode == "phone" then
 			app:phone()
 			app:click("More")
@@ -400,8 +391,7 @@ for _, mode in { "desktop", "phone" } do
 		app:open("client-home")
 		publish(app, "Address book")
 		t.equal(ui.has_text(app, "Address book"), true)
-		app:click("Milo")
-        -- An agent with a published app opens right into the work.
+		app:click("Address book")
         t.equal(app:active_owner(), f.scope("beta"))
         t.equal(ui.has_text(app,"Orbit"),true)
 		if mode == "phone" then
@@ -454,7 +444,7 @@ for _, mode in { "desktop", "phone" } do
 	end)
 end
 
-t.screen("client_agent_apps a reminder and app links share the Inbox across a resize", function(app)
+t.screen("client_agent_apps a note stays above the chat across a resize", function(app)
 	app:desktop()
 	app:open("client-home")
 	publish(app, nil)
@@ -466,17 +456,12 @@ t.screen("client_agent_apps a reminder and app links share the Inbox across a re
 		text = "Follow up with Orbit",
 	} }
 	app:host_update(catalog)
-	app:phone()
-	local open = "Open Address book · Contacts"
-	app:assert_text("Follow up with Orbit")
-	app:click(ui.only_hittable_button(app, open))
-	app:assert_text("Orbit")
-	app:desktop()
-	app:open("client-home")
-	app:assert_layout_clean()
-	app:assert_text("Follow up with Orbit")
-	app:click(ui.only_hittable_button(app, open))
-	app:assert_text("Orbit")
+	for _, size in { "phone", "desktop" } do
+		app[size](app)
+		app:assert_layout_clean()
+		app:assert_text("Follow up with Orbit")
+		app:assert_hittable("team-message")
+	end
 end)
 
 t.screen("client_agent_apps talk to the owner without leaving the page",function(app)
@@ -486,7 +471,7 @@ t.screen("client_agent_apps talk to the owner without leaving the page",function
     local chat = f.live_run("milo-chat",f.scope("beta"))
     chat.items = {{User="Build a customer tracker"},{Heiko="Private event"},{Text="The address book is ready."}}
     app:host_update({Run=chat})
-    app:click("Milo")
+    app:click("Address book")
     ui.assert_default_root(app)
     ui.assert_button_absent(app, "Full chat")
     t.equal(ui.has_text(app,"Build a customer tracker"),true)
@@ -524,8 +509,8 @@ end)
 t.screen("client_agent_apps owner changes separate messages and expose the right tools",function(app)
     app:desktop()
     app:open("client-home")
-    publish(app,"Issues")
-    app:click("Milo")
+    publish(app,"Address book")
+    app:click("Address book")
     t.equal(ui.has_text(app,"Orbit"),true)
     app:click("team-message")
     app:type("Follow up with Orbit")
@@ -558,7 +543,7 @@ for _, mode in { "desktop", "phone" } do
 		app:desktop()
 		app:open("client-home")
 		publish(app, "Address book")
-		app:click("Milo")
+		app:click("Address book")
 		if mode == "phone" then app:phone() end
 		app:click("New contact")
 		app:take_events()
@@ -708,7 +693,7 @@ for _, mode in { "desktop", "phone" } do
 		app:desktop()
 		app:open("client-home")
 		publish(app, "CRM", nil, nil, overview_body, pipeline_page)
-		app:click("Milo")
+		app:click("CRM")
 		if mode == "phone" then
 			app:phone()
 			app:click("More")
@@ -803,48 +788,50 @@ for _, mode in { "desktop", "phone" } do
 	end)
 end
 
-for _, mode in { "desktop", "phone" } do
-	t.screen("client_agent_apps " .. mode .. " shows agent home with nothing built yet", function(app)
-		app:desktop()
-		app:open("client-home")
-		publish(app, nil, nil, "milo-chat")
-		local chat = f.live_run("milo-chat", f.scope("beta"))
-		chat.status = { Finished = "Stop" }
-		chat.items = { { User = "Hello" }, { Text = "Ready to help." }, { TurnEnd = { turn = 1 } } }
-		app:host_update({ Run = chat })
-		app:click("Milo")
-		if mode == "phone" then app:phone() end
-		ui.assert_default_root(app)
-		app:assert_layout_clean()
+-- The page of an agent is the conversation with it, at every size and
+-- whatever the agent has already done. Nothing stands in its place.
+for _, width in { 390, 900, 1440 } do
+	for _, history in { "no chat", "a chat", "apps" } do
+		t.screen("client_agent_apps the agent's page is its chat at " .. width .. " with " .. history, function(app)
+			app:desktop()
+			app:open("client-home")
+			publish(app, if history == "apps" then "Address book" else nil, nil, if history == "no chat" then nil else "milo-chat")
+			if history ~= "no chat" then
+				local chat = f.live_run("milo-chat", f.scope("beta"))
+				chat.status = { Finished = "Stop" }
+				chat.items = { { User = "Hello" }, { Text = "Ready to help." }, { TurnEnd = { turn = 1 } } }
+				app:host_update({ Run = chat })
+			end
+			app:click("Milo")
+			app:resize(width, 844)
+			ui.assert_default_root(app)
+			app:assert_layout_clean()
+			app:assert_route("Home")
+			if history ~= "no chat" then app:assert_text("Ready to help.") end
+			ui.assert_not_text(app, "No apps yet")
+			ui.assert_not_text(app, "Milo’s apps")
+			ui.assert_button_absent(app, "Chat with Milo")
+			if width == 390 then
+				app:assert_text("Milo")
+				ui.assert_not_text(app, "Home")
+			end
 
-		-- The agent, its empty apps card and what you can ask for.
-		app:assert_text("Milo")
-		app:assert_text("Manage sales")
-		app:assert_text("No apps yet")
-		if mode == "desktop" then
-			-- Desktop chat rail is open, so quick suggestions prefill the chat composer.
-			ui.click_button(app, "Build an app")
+			app:click("team-message")
+			app:type("What is next?")
 			app:take_events()
 			local sent = send(app, "Send")
-			t.equal(sent.action.operation.say, "Build me an app for tracking projects, deadlines and next steps.")
-			finish(app, sent)
-		else
-			-- Phone has no inline chat composer, so composer-prefill suggestions stay hidden.
-			ui.assert_button_absent(app, "Build an app")
-			ui.assert_button_absent(app, "Set a routine")
-		end
-
-		ui.click_button(app, "View issues")
-		app:assert_route("Issues { view: Board, column: None, filters: {} }")
-	end)
+			t.equal(sent.action.operation.say, "What is next?")
+			assert(ui.only_hittable_button(app, "Agent settings"))
+		end)
+	end
 end
 
-t.screen("client_agent_apps agent home lists routines, status, and opens triggers page", function(app)
+t.screen("client_agent_apps the agent's settings list what wakes it", function(app)
 	app:desktop()
 	app:open("client-home")
 	local catalog = publish(app, nil, nil, "milo-chat")
 	local milo = catalog.Catalog.plugin_data["heiko-agents"].agents[1]
-	milo.status = { state = "working" }
+	milo.status = { state = "paused" }
 	milo.scheduled = {
 		{
 			name = "weekly-review",
@@ -857,21 +844,16 @@ t.screen("client_agent_apps agent home lists routines, status, and opens trigger
 	}
 	app:host_update(catalog)
 	app:click("Milo")
-	ui.assert_default_root(app)
-	app:assert_layout_clean()
-
-	app:assert_text("Milo")
-	app:assert_text("Working")
+	app:assert_text("Paused")
+	ui.click_button(app, "Agent settings")
 	app:assert_text("Routines")
 	app:assert_text("weekly-review")
-	ui.assert_not_text(app, "All caught up")
-	ui.assert_button_absent(app, "Set a routine")
-
-	ui.click_button(app, "See all")
+	app:assert_layout_clean()
+	ui.click_button(app, "Triggers and timers")
 	app:assert_text("Milo / Triggers and timers")
 	app:assert_layout_clean()
 
-	-- Brand-new agent (Atlas) still lands on first_request smoothly.
+	-- A new agent still starts with what it can do first.
 	app:click("Atlas")
 	app:assert_text("What should Atlas do first?")
 	app:assert_layout_clean()
@@ -901,7 +883,7 @@ t.screen("client_agent_apps renders many drawers with confirm buttons without ex
 	app:desktop()
 	app:open("client-home")
 	publish(app, "Mission Control", nil, "milo-chat", { piece = "stack", children = cards })
-	app:click("Milo")
+	app:click("Mission Control")
 	ui.assert_default_root(app)
 	app:assert_layout_clean()
 	app:assert_text("agent-5")

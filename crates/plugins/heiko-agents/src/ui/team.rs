@@ -31,7 +31,7 @@ use crate::{
     NAME,
     Overview,
     Setting,
-    apps::{App, Page, Proposed, Step, write_about},
+    apps::{Proposed, Step, write_about},
 };
 
 const TEAM: &str = "agent_team";
@@ -90,53 +90,6 @@ fn proposal_on_show<'a>(
 
 pub(super) struct TeamSurface;
 
-// Never carry a page number across publications. A tab might have
-// moved, or another app might use the same name.
-fn tab_token(owner: AgentId, app: &App, page: &Page) -> String {
-    digest((owner, app.installation, &app.target, &page.title))
-}
-
-fn app_links(agent: &Agent) -> Vec<Value> {
-    agent
-        .apps
-        .iter()
-        .map(|app| {
-            let tabs = app
-                .view
-                .pages()
-                .iter()
-                .map(|page| {
-                    json!({
-                        "title": page.title,
-                        "token": tab_token(agent.id, app, page),
-                    })
-                })
-                .collect::<Vec<_>>();
-            json!({"title": app.view.title(), "tabs": tabs})
-        })
-        .collect()
-}
-
-fn open_tab(host: &mut dyn ClientActionHost, token: &str) {
-    let Some(catalog) = host.catalog_plugin_data(NAME) else {
-        return;
-    };
-    let Some(agent) = selected(host, &catalog) else {
-        return;
-    };
-    for app in &agent.apps {
-        if let Some(page) = app
-            .view
-            .pages()
-            .iter()
-            .find(|page| tab_token(agent.id, app, page) == token)
-        {
-            super::apps::open_tab(host, agent, app, page);
-            return;
-        }
-    }
-}
-
 /// Whether the agent has given work to another, or has work from one.
 fn shares_work(overview: &Overview, agent: AgentId) -> bool {
     overview.handoffs.iter().any(|order| {
@@ -146,43 +99,7 @@ fn shares_work(overview: &Overview, agent: AgentId) -> bool {
     })
 }
 
-fn routines(agent: &Agent) -> Vec<Value> {
-    const LIMIT: usize = 6;
-    let mut rows: Vec<Value> = agent
-        .triggers
-        .iter()
-        .take(LIMIT)
-        .map(|trigger| {
-            json!({
-                "kind": trigger.kind_label(),
-                "label": display(&trigger.label(&agent.name), 120),
-                "error": trigger.error().is_some(),
-            })
-        })
-        .collect();
-    for item in agent
-        .scheduled
-        .iter()
-        .take(LIMIT.saturating_sub(rows.len()))
-    {
-        rows.push(json!({
-            "kind": item.timer.when.label(),
-            "label": display(item.name.as_str(), 120),
-            "error": false,
-        }));
-    }
-    rows
-}
-
-fn capture_home_fields(
-    view: &mut Value,
-    host: &dyn ClientSurfaceHost,
-    agent: &Agent,
-) {
-    if !agent.apps.is_empty() {
-        view["apps"] = Value::Array(app_links(agent));
-    }
-    view["can_suggest"] = json!(can_suggest(host, agent.id));
+fn capture_status(view: &mut Value, agent: &Agent) {
     match &agent.status {
         crate::Status::Waiting => {}
         crate::Status::Working => {
@@ -205,10 +122,6 @@ fn capture_home_fields(
             }
         }
     }
-    let items = routines(agent);
-    if !items.is_empty() {
-        view["routines"] = Value::Array(items);
-    }
 }
 
 impl ClientSurface for TeamSurface {
@@ -230,12 +143,10 @@ impl ClientSurface for TeamSurface {
         let mut view = json!({
             "name": agent.name, "purpose":agent.purpose, "token":digest(agent.id),
         });
-        if matches!(host.route(), SurfaceRoute::Home) {
-            capture_home_fields(&mut view, host, agent);
-        }
+        view["can_suggest"] = json!(can_suggest(host, agent.id));
+        capture_status(&mut view, agent);
         if matches!(host.route(), SurfaceRoute::Home)
             && agent.chat.is_none()
-            && agent.apps.is_empty()
             && !shares_work(catalog.get::<Overview>(), agent.id)
             && agent.queued == 0
             && !agent.needs_you()
@@ -275,12 +186,6 @@ impl ClientSurface for TeamSurface {
         payload: &Value,
         host: &mut dyn ClientActionHost,
     ) -> bool {
-        if kind == "agent_open_tab" {
-            if let Some(token) = payload["token"].as_str() {
-                open_tab(host, token);
-            }
-            return true;
-        }
         if kind == "agent_drop_about" {
             if let Some(agent) = verified_agent(host, payload)
                 && let Some(at) = payload["at"]
@@ -336,18 +241,6 @@ impl ClientSurface for TeamSurface {
             "agent_workspace_settings" => |agent, host| {
                 let link = heiko_ui_plugin::agents::settings_link(agent);
                 host.navigate_plugin(NAME, &link.page, link.params);
-            },
-            "agent_workspace_wakes" => |agent, host| {
-                let link =
-                    heiko_ui_plugin::agents::management::AgentSection::Wakes
-                        .link(agent);
-                host.navigate_plugin(NAME, &link.page, link.params);
-            },
-            "agent_open_chat" => |agent, host| {
-                host.emit_plugin_act(
-                    NAME,
-                    json!(AgentAction::Chat.for_agent(agent)),
-                )
             },
             "agent_open_proposer" => |_, host| {
                 let run = host.catalog_plugin_data(NAME).and_then(|catalog| {

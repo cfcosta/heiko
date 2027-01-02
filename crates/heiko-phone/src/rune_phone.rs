@@ -3063,11 +3063,11 @@ return {
                 .find(|el| {
                     !el.exiting
                         && el.role == "button"
-                        && el.label.as_deref() == Some("career")
+                        && el.label.as_deref() == Some("Job tracker")
                 })
                 .and_then(|el| el.key.clone())
-                .expect("career sidebar entry");
-            runner.click(&key).expect("open career agent on desktop");
+                .expect("the app in the sidebar");
+            runner.click(&key).expect("open the app on desktop");
         });
         phone.shell.select_owner(agent_id.scope());
         phone.shell.navigate_workspace(Route::Home);

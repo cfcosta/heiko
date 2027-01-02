@@ -244,12 +244,11 @@ impl Route {
     pub fn tab(&self) -> Tab {
         match self {
             Self::Active => Tab::Active,
-            Self::Home | Self::Issues { .. } | Self::Issue { .. } => {
-                Tab::Issues
-            }
-            Self::Run(_) | Self::PullRequest(_) | Self::Conversations => {
-                Tab::Chats
-            }
+            Self::Issues { .. } | Self::Issue { .. } => Tab::Issues,
+            Self::Home
+            | Self::Run(_)
+            | Self::PullRequest(_)
+            | Self::Conversations => Tab::Chats,
             Self::Plugins
             | Self::Models
             | Self::Accounts

@@ -598,30 +598,8 @@ impl RuneShellState {
     /// search or the sidebar), and says which control to focus once shown.
     /// A phone focuses none: its keyboard would cover the chat.
     pub(crate) fn open_agent_chat(&mut self) -> Option<&'static str> {
-        let (route, input) = match self.chat_apart_from_home() {
-            Some(run) => (Route::Run(run), "composer-input"),
-            None => (Route::Home, "team-message"),
-        };
-        self.apply(ShellAction::Navigate(route));
-        (!self.is_compact()).then_some(input)
-    }
-
-    /// The chat of the agent on show, where its home has no room for it and
-    /// so has no message to write in either.
-    fn chat_apart_from_home(&self) -> Option<heiko_agent::tool::RunId> {
-        use heiko_agent::tool::RunId;
-
-        use crate::shell::{TWO_HALVES, luau_root::read_overview};
-        if !self.is_compact() && self.window_size.0 >= TWO_HALVES {
-            return None;
-        }
-        self.with_workspace(|ws| {
-            let agent = read_overview(ws)?.owner(ws.owner)?;
-            let id = RunId(agent.chat.as_deref()?.into());
-            let run = ws.owned_run(&id)?;
-            let open = !ws.synced.is_closed(&id) && run.ending.is_none();
-            open.then_some(id)
-        })
+        self.apply(ShellAction::Navigate(Route::Home));
+        (!self.is_compact()).then_some("team-message")
     }
 
     /// Switches to a top-level phone [`Tab`](heiko_ui_state::route::Tab),
@@ -1792,13 +1770,6 @@ impl RuneShellState {
         let Some(agent) = self.active_owner().agent() else {
             return;
         };
-        if self.chat_apart_from_home().is_some() {
-            self.open_agent_chat();
-            if let Some(joined) = put_before(text, self.composer_text()) {
-                self.set_composer_text(joined);
-            }
-            return;
-        }
         let field = self
             .plugin_inputs
             .entry(heiko_ui_plugin::agents::inbox_draft_key(agent))
