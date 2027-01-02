@@ -128,7 +128,7 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 	local banners: { heiko.Piece } = {}
 	local agents: agent_panel.Page? = state.agents
 	if agents and agents.page == "notices" and kit.enabled(window, "heiko-agents") then
-		local notice_banner = require("./agents-notices").render(agents.notices, window, navigation, children)
+		local notice_banner = require("./agents-notices").render(agents.notices, window, navigation, children, nil, true)
 		if notice_banner ~= nil then
 			table.insert(banners, notice_banner)
 		end

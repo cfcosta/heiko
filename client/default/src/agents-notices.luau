@@ -155,14 +155,20 @@ local function render(
 	window: heiko.Window,
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren,
-	narrow: boolean?
+	narrow: boolean?,
+	above_page: boolean?
 ): heiko.Piece
 	local compact = narrow == true or window.viewport.width < 720
 	local sections = {
 		kit.row({ kit.heading("Needs you"), ui.badge(tostring(#data), true) }, "small"),
 	}
 	for _, row in data do
-		table.insert(sections, render_notice(row, compact, children))
+		local notice = render_notice(row, compact, children)
+		-- Above a page it is in a header, and a card there holds content.
+		if above_page and row.kind ~= "repository" then
+			notice = kit.card({ notice }, "none")
+		end
+		table.insert(sections, notice)
 	end
 
 	return ui.style(ui.stack(sections), { spacing = "small" })

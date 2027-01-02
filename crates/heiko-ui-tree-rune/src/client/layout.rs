@@ -535,6 +535,12 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         };
         let child_chrome = if style.align.is_some() && chrome == Chrome::Main {
             Chrome::MainAligned
+        } else if style.surface == Some(Surface::Card)
+            && chrome == Chrome::Header
+        {
+            // The words of a bar keep to one line. A card in it holds
+            // content, such as a note of any length.
+            Chrome::Main
         } else {
             chrome
         };

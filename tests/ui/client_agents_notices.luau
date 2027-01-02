@@ -335,3 +335,55 @@ t.screen("a note of any length wraps, with its button beside it", function(app)
 		end
 	end
 end)
+
+-- Above any other page of the agent, there is the chat beside it too.
+t.screen("a note or a request above a page stays inside it", function(app)
+	local said
+	local kinds = {
+		note = function(words)
+			said = string.rep("finding ", words - 1) .. "end"
+			return notice_entry(note, 300, said, nil)
+		end,
+		question = function(words)
+			said = string.rep("finding ", words - 1) .. "end?"
+			return notice_entry(question, 300, said, { "Yes", "Not now" })
+		end,
+		repository = function()
+			said = "Access lasts until you turn it off in Agent settings. GitHub permissions stay the same."
+			return {
+				id = shared, at = 300, kind = "repository", text = "Fix login",
+				request = { repo = "acme/site", listing = { kind = "unlisted" }, via = json.null },
+			}
+		end,
+	}
+	local last = { note = "Dismiss", question = "Not now", repository = "Decline" }
+	app:desktop()
+	app:open("issues")
+	for _, width in ipairs({ 900, 1440, 1920 }) do
+		app:resize(width, 900)
+		for _, kind in ipairs({ "note", "question", "repository" }) do
+			local make = kinds[kind]
+			for _, words in ipairs(if kind == "repository" then { 1 } else { 1, 20, 60, 150 }) do
+				local entry = make(words)
+				app:host_update(fixtures.catalog({
+					owners = fixtures.owners({ { id = "agent-" .. fixtures.actor("alpha"), name = "alpha" } }),
+					plugin_data = { ["heiko-agents"] = { agents = { agent_entry("alpha", { entry }) } } },
+				}))
+				app:assert_layout_clean()
+				local text, button
+				for _, el in ipairs(app:elements()) do
+					if el.text == said then text = text or el end
+					if el.kind == "button" and el.text == last[kind] then button = el end
+				end
+				local case = string.format("%s of %d words at %d", kind, words, width)
+				t.equal(text ~= nil and button ~= nil, true, case .. ": it shows")
+				local clear = text.x + text.w <= button.x or text.y + text.h <= button.y
+				t.equal(clear, true, case .. ": the words end before the button")
+				-- 60 words are wider than any of these windows. On one line
+				-- their end would be cut off.
+				t.equal(words < 60 or text.h >= 30, true, case .. ": the words wrap")
+				t.equal(text.x + text.w <= width and button.x + button.w <= width, true, case .. ": it is in the window")
+			end
+		end
+	end
+end)
