@@ -30,13 +30,11 @@ pub struct AtSetup;
 
 impl PointCx for AtSetup {}
 
-/// A forge runs at first launch when not yet connected (optional and
-/// skippable) and on demand before picking repositories. Other setup pages run
-/// at first launch.
+/// A forge runs before picking repositories when it is not connected yet.
+/// Other setup pages run at first launch, after a model is connected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SetupAt {
-    Model,
     Forge,
     #[default]
     Extension,
@@ -52,52 +50,15 @@ pub struct SetupView {
     pub at: SetupAt,
     /// What the step bar calls it: `Memories`.
     pub title: String,
-    /// What setup's provider tabs call it when several plugins offer the
-    /// model's step: `ChatGPT`. None takes its title.
-    pub tab: Option<String>,
     /// The screen's headline, and the sentence under it.
     pub heading: String,
     pub detail: String,
     /// Under the headline: what the person chooses. It ends the step
-    /// with [`crate::Handle::setup_done`]; heiko draws a way to skip it,
-    /// unless it is `required`.
+    /// with [`crate::Handle::setup_done`]; heiko draws a way to skip it.
     pub body: Node,
-    /// Whether setup cannot go on without it: the model's step.
-    pub required: bool,
-    /// How heiko's link to the service the step connects stands, for the
-    /// handshake drawn above it; none draws it plain.
-    pub link: Option<SetupLink>,
-    /// When set, the step is shown as disabled in the provider switcher with
-    /// this short note (for example, `"Soon"`) and skipped during onboarding
-    /// navigation.
+    /// Why the step cannot be taken (for example, `"Soon"`): the first run
+    /// passes over it.
     pub disabled: Option<String>,
-}
-
-/// How heiko's link to a service stands in a setup step ([`SetupView`]):
-/// what the handshake above it shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SetupLink {
-    pub state: LinkState,
-    /// What the line between heiko and the service says, above it and
-    /// below: `plan usage`, `connected`.
-    pub above: Option<String>,
-    pub below: Option<String>,
-}
-
-/// The link's state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LinkState {
-    /// Not connected yet.
-    Idle,
-    /// Waiting on the person elsewhere, such as in the browser.
-    Waiting,
-    Connected,
-    /// Connected, but the service holds back what heiko needs.
-    Declined,
-    /// The service refuses this account outright.
-    Blocked,
-    /// The last attempt failed.
-    Failed,
 }
 
 /// A run.

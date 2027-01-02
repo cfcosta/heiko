@@ -26,8 +26,6 @@ struct RawSetupStep {
     #[serde(default)]
     title: Option<String>,
     #[serde(default)]
-    tab: Option<String>,
-    #[serde(default)]
     heading: Option<String>,
     #[serde(default)]
     detail: Option<String>,
@@ -63,8 +61,7 @@ fn nav_detail(value: Option<&Value>) -> Option<String> {
 
 /// The step of first-run setup one of heiko's own plugins draws (ADR 0050,
 /// gap E): `{ step, at, title, heading, detail, body }`, `at` one of
-/// `model`, `forge` and `extension`. A person's
-/// plugin draws none: setup runs before theirs load.
+/// `forge` and `extension`. A person's plugin draws none: setup runs before theirs load.
 pub(super) fn setup_steps(overview: &Overview) -> Vec<SetupView> {
     overview
         .active()
@@ -86,12 +83,9 @@ pub(super) fn setup_steps(overview: &Overview) -> Vec<SetupView> {
                 )),
                 at: raw.at,
                 title: raw.title.unwrap_or_default(),
-                tab: raw.tab,
                 heading: raw.heading.unwrap_or_default(),
                 detail: raw.detail.unwrap_or_default(),
                 body,
-                required: false,
-                link: None,
                 disabled: None,
             })
         })

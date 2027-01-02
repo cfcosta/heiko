@@ -3,6 +3,7 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use heiko_ui_client::bridge::ModelsCommand as ModelsDispatchEvent;
+use heiko_ui_plugin::keys::Act;
 use heiko_ui_state::{
     route::Route,
     workspace::{HostCommand, WorkspaceEvent},
@@ -20,7 +21,7 @@ use super::super::{
         ProviderIndex,
         ProviderTracker,
     },
-    ui_state::models::{decide_settings, models_page},
+    ui_state::models::{connect, decide_settings, models_page},
 };
 use crate::{RuneShellState, plugins::plugin_setup_meta};
 
@@ -215,24 +216,21 @@ pub(super) fn apply(state: &mut RuneShellState, event: ModelsDispatchEvent) {
                 );
             });
         }
-        ModelsDispatchEvent::ChatgptContinue => {
-            with_oauth::<ChatGpt>(state, |state, tracker, index| {
-                if index.view.placement == Placement::Setup
-                    && index.view.can_continue.unwrap_or(false)
-                {
-                    tracker.on_leave(state);
-                    let steps = plugin_setup_meta(state);
-                    state.update_workspace(|ws| {
-                        (
-                            (),
-                            ws.plugin_setup_step_done(
-                                ChatGpt::CONFIG.plugin,
-                                &steps,
-                            ),
-                        )
-                    });
-                }
-            });
+        ModelsDispatchEvent::ConnectOpen { provider } => {
+            connect::open_entry(state, provider.as_deref());
+        }
+        ModelsDispatchEvent::ConnectUse { id } => {
+            connect::act(state, Act::Use { id });
+        }
+        ModelsDispatchEvent::ConnectRemove { id } => {
+            connect::act(state, Act::Remove { id });
+        }
+        ModelsDispatchEvent::ConnectDismiss => {
+            connect::act(state, Act::Dismiss);
+        }
+        ModelsDispatchEvent::ConnectDone => {
+            let steps = plugin_setup_meta(state);
+            state.update_workspace(|ws| ((), ws.models_connected(&steps)));
         }
         ModelsDispatchEvent::DecideOpenKeyPage => {
             if matches!(state.route(), Route::Models | Route::Accounts) {

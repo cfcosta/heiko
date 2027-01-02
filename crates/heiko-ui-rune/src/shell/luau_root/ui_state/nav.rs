@@ -523,6 +523,10 @@ impl Menu<'_> {
                     self.route == Route::Repositories
                         || self.state.with_workspace(|ws| ws.is_setup_import())
                 }
+                Route::Models => matches!(
+                    self.route,
+                    Route::Models | Route::Accounts | Route::Connect
+                ),
                 Route::Plugins => {
                     self.route == Route::Plugins || is_plugin_entry(&self.route)
                 }

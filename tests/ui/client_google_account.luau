@@ -22,7 +22,7 @@ t.screen("client_google_account_signin_consent_cancel_and_switch_with_fake_provi
 	for _, width in { 390, 1440 } do
 		app:fresh()
 		app:resize(width, 900)
-		app:open("client-setup-welcome")
+		app:open("client-setup-connect")
 		if app:root().platform == "phone" then
 			return
 		end
@@ -32,14 +32,12 @@ t.screen("client_google_account_signin_consent_cancel_and_switch_with_fake_provi
 			sign_in = { state = "none" },
 			accounts = json.decode("[]"),
 		})
-		click(app, "Get started")
-		click(app, "Google")
-		owner(app, 'Setup(Plugin(SetupPage { plugin: "heiko-google", step: "sign-in", at: Model }))')
-		app:assert_text("Connect Google AI Ultra")
+		owner(app, "Setup(Connect)")
+		app:assert_text("Gemini models")
 		app:take_events()
 
 		-- Normal sign-in preserves force_consent = false.
-		click(app, "Sign in with Google")
+		click(app, "Sign in with Google AI Ultra")
 		t.equal(ui.plugin_actions(app, "heiko-google"), { { ["do"] = "sign_in", force_consent = false } })
 
 		-- Waiting -> Cancel.
@@ -53,17 +51,12 @@ t.screen("client_google_account_signin_consent_cancel_and_switch_with_fake_provi
 		click(app, "Cancel")
 		t.equal(ui.plugin_actions(app, "heiko-google"), { { ["do"] = "cancel" } })
 
-		-- Failed -> Retry preserves force_consent = true across provider tab round-trip.
+		-- Failed -> Retry preserves force_consent = true.
 		publish_google(app, {
 			configured = true,
 			sign_in = { state = "failed", error = "Consent required" },
 			accounts = json.decode("[]"),
 		})
-		click(app, "ChatGPT")
-		owner(app, 'Setup(Plugin(SetupPage { plugin: "heiko-chatgpt", step: "sign-in", at: Model }))')
-		click(app, "Google")
-		owner(app, 'Setup(Plugin(SetupPage { plugin: "heiko-google", step: "sign-in", at: Model }))')
-		app:take_events()
 		click(app, "Try again")
 		t.equal(ui.plugin_actions(app, "heiko-google"), { { ["do"] = "sign_in", force_consent = true } })
 
@@ -131,19 +124,17 @@ t.screen("client_google_account_rejects_stale_wrong_provider_callback_and_hides_
 				assert(not element.text:find("Sign in with Google", 1, true), "actual phone must not expose Google sign-in")
 			end
 		else
-			app:open("client-setup-welcome")
-			click(app, "Get started")
-			click(app, "Google")
-			owner(app, 'Setup(Plugin(SetupPage { plugin: "heiko-google", step: "sign-in", at: Model }))')
+			app:open("client-setup-connect")
+			owner(app, "Setup(Connect)")
 			app:take_events()
 
-			-- Switch away to ChatGPT and back: paste buffer must not submit stale callback.
+			-- Leave the page and come back: paste buffer must not submit stale callback.
 			click(app, "google-paste")
 			app:type(CALLBACK_CANARY)
-			click(app, "ChatGPT")
-			owner(app, 'Setup(Plugin(SetupPage { plugin: "heiko-chatgpt", step: "sign-in", at: Model }))')
-			click(app, "Google")
-			owner(app, 'Setup(Plugin(SetupPage { plugin: "heiko-google", step: "sign-in", at: Model }))')
+			app:open("client-models")
+			app:open("client-setup-connect")
+			owner(app, "Setup(Connect)")
+			app:take_events()
 			click(app, "google-paste")
 			app:key("Enter")
 			quiet(app)

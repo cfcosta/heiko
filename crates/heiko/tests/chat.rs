@@ -109,16 +109,9 @@ fn chatgpt_setup_opens_the_same_authorization_page_on_retry() {
     let data = tempfile::tempdir().unwrap();
     let (host, events) =
         crate::common::host::host_in_memory(data.path(), ScriptedModel::new());
-    let mut ui = HostScreen::new(
-        host,
-        events,
-        Route::Setup(SetupStep::Plugin(heiko_ui_state::setup::SetupPage {
-            plugin: heiko_chatgpt::NAME,
-            step: "sign-in",
-            at: heiko_ui_plugin::points::SetupAt::Model,
-        })),
-    );
-    click_button(&mut ui.screen, "Continue with ChatGPT →");
+    let mut ui =
+        HostScreen::new(host, events, Route::Setup(SetupStep::Connect));
+    click_button(&mut ui.screen, "Sign in with ChatGPT");
     let url = ui.wait_for(|_, output| match output {
         HostOut::OpenUrl(url) => Some(url.clone()),
         _ => None,
@@ -131,5 +124,5 @@ fn chatgpt_setup_opens_the_same_authorization_page_on_retry() {
             == [DesktopAction::OpenUrl(url)]
     );
     click_button(&mut ui.screen, "Cancel");
-    ui.wait_for_text("Continue with ChatGPT →");
+    ui.wait_for_text("Sign in with ChatGPT");
 }

@@ -26,7 +26,6 @@ type View = card.View<Account> & {
 	ineligible_detail: string?,
 	can_enable_plan_use: boolean,
 	can_reauth: boolean,
-	can_continue: boolean,
 }
 
 local function account_state_label(state: AccountState): string
@@ -103,9 +102,6 @@ local function render(view: View, window: heiko.Window, _nav: heiko.Navigation, 
 	local actions: { heiko.Piece } = {}
 
 	local setup = view.placement == "setup"
-	if setup and view.can_continue then
-		table.insert(actions, kit.button("Continue", kit.dispatch({ kind = "chatgpt_continue" }), "chatgpt-continue", "primary"))
-	end
 	local footer_actions: { heiko.Piece } = {}
 	if view.can_enable_plan_use then
 		table.insert(if setup then actions else footer_actions, kit.button("Enable ChatGPT plan use",

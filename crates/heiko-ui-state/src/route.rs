@@ -39,6 +39,9 @@ pub enum Route {
     /// phone shows them: its Models screen has the height for the
     /// models alone. A wider window draws the Models screen for it.
     Accounts,
+    /// The providers heiko can take models from, to connect one more. The
+    /// first run has the same page as [`SetupStep::Connect`].
+    Connect,
     /// The registered checkouts.
     Repositories,
     /// Active work (ADR 0080): every open run of every workspace, by what
@@ -149,10 +152,11 @@ impl Route {
             "conversations" => Some(Self::Conversations),
             "more" => Some(Self::More),
             "models" => Some(Self::Models),
+            "connect" => Some(Self::Connect),
             "plugins" => Some(Self::Plugins),
             "repositories" | "repos" => Some(Self::Repositories),
             "active" => Some(Self::Active),
-            "setup" => Some(Self::Setup(SetupStep::Welcome)),
+            "setup" => Some(Self::Setup(SetupStep::Connect)),
             "pairing" => Some(Self::Pair(PairStep::Welcome)),
             _ => None,
         }
@@ -178,6 +182,7 @@ impl Route {
             // The accounts' own page is the Models screen's: it has no
             // slug of its own, and a wider window draws Models for it.
             Self::Models | Self::Accounts => "models".to_owned(),
+            Self::Connect => "connect".to_owned(),
             Self::Plugins => "plugins".to_owned(),
             Self::Repositories => "repositories".to_owned(),
             Self::Active => "active".to_owned(),
@@ -224,6 +229,7 @@ impl Route {
         match self {
             Self::Active
             | Self::Accounts
+            | Self::Connect
             | Self::Models
             | Self::More
             | Self::Pair(_)
@@ -252,6 +258,7 @@ impl Route {
             Self::Plugins
             | Self::Models
             | Self::Accounts
+            | Self::Connect
             | Self::More
             | Self::Plugin { .. }
             | Self::Repositories
@@ -273,6 +280,7 @@ impl Route {
             Self::PullRequest(_) => "Changes",
             Self::Models => "Models",
             Self::Accounts => "Accounts",
+            Self::Connect => "Add a provider",
             Self::Repositories => "Repositories",
             Self::Active => "Active work",
             Self::Issues { .. } => "Issues",
@@ -308,7 +316,7 @@ impl From<&Route> for client::Route {
             Route::Plugins => Self::Plugins,
             Route::Setup(step) => Self::Setup {
                 step: match step {
-                    SetupStep::Welcome => client::SetupStep::Welcome,
+                    SetupStep::Connect => client::SetupStep::Connect,
                     SetupStep::Repos => client::SetupStep::Repos,
                     SetupStep::Cloning => client::SetupStep::Cloning,
                     SetupStep::Plugin(crate::setup::SetupPage {
@@ -335,6 +343,7 @@ impl From<&Route> for client::Route {
             },
             Route::Models => Self::Models,
             Route::Accounts => Self::Accounts,
+            Route::Connect => Self::Connect,
             Route::Repositories => Self::Repositories,
             Route::Active => Self::Active,
             Route::Issues {
@@ -390,7 +399,7 @@ impl Route {
             client::Route::More => Self::More,
             client::Route::Plugins => Self::Plugins,
             client::Route::Setup { step } => Self::Setup(match step {
-                client::SetupStep::Welcome => SetupStep::Welcome,
+                client::SetupStep::Connect => SetupStep::Connect,
                 client::SetupStep::Repos => SetupStep::Repos,
                 client::SetupStep::Cloning => SetupStep::Cloning,
                 client::SetupStep::Plugin { package, step } => {
@@ -416,6 +425,7 @@ impl Route {
             }
             client::Route::Models => Self::Models,
             client::Route::Accounts => Self::Accounts,
+            client::Route::Connect => Self::Connect,
             client::Route::Repositories => Self::Repositories,
             client::Route::Active => Self::Active,
             client::Route::Issues {
@@ -491,6 +501,7 @@ mod tests {
             Route::PullRequest(run),
             Route::Models,
             Route::Accounts,
+            Route::Connect,
             Route::Repositories,
             Route::Active,
             Route::issue(identifier.clone()),
@@ -504,7 +515,7 @@ mod tests {
             },
         ];
         routes.extend(
-            [SetupStep::Welcome, SetupStep::Repos, SetupStep::Cloning]
+            [SetupStep::Connect, SetupStep::Repos, SetupStep::Cloning]
                 .into_iter()
                 .chain(KNOWN.iter().copied())
                 .map(Route::Setup),

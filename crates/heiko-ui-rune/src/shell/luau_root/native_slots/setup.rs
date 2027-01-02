@@ -1,37 +1,17 @@
 //! Onboarding native provider contribution slot and setup inputs for Luau setup slices.
 
 use heiko_ui_kit_rune::{
-    assets::{Icon, State, icon},
-    pieces::{self, SquareLook},
-    theme::{
-        IconSize,
-        Theme,
-        Type,
-        Weight,
-        radius,
-        size,
-        sp,
-        text_style,
-        text_style_weighted,
-    },
+    assets::{Icon, icon},
+    pieces,
+    theme::{IconSize, Theme, Type, size, sp, text_style},
 };
-use heiko_ui_plugin::points::{LinkState, SetupView};
+use heiko_ui_plugin::points::SetupView;
 use heiko_ui_state::{
     plugins::{Origin, registry},
     route::Route,
     setup::{SetupPage, SetupStep},
 };
-use rune::{
-    El,
-    ScrollSpec,
-    col,
-    edit_access,
-    el,
-    hairline,
-    row,
-    text,
-    text_input,
-};
+use rune::{El, ScrollSpec, col, edit_access, row, text, text_input};
 
 use crate::{
     RuneShellState,
@@ -48,7 +28,6 @@ use crate::{
 pub(crate) const SLOT: &str = "native/setup-provider";
 pub(crate) const FETCH_PREFIX: &str = "heiko-setup-child/";
 
-const WIDTH: f32 = 560.0;
 const STEP_WIDTH: f32 = 880.0;
 
 #[derive(PartialEq)]
@@ -120,100 +99,6 @@ fn headline(title: &str, sub: &str, compact: bool, t: &Theme) -> El {
         )
 }
 
-fn link_card(view: &SetupView, t: &Theme) -> Option<El> {
-    let link = view.link.as_ref()?;
-    let (color, state_opt) = match link.state {
-        LinkState::Idle => (t.border_strong, None),
-        LinkState::Waiting => (t.accent_text, Some(State::Working)),
-        LinkState::Connected => (t.green, Some(State::Met)),
-        LinkState::Declined => (t.accent_text, Some(State::Asks)),
-        LinkState::Blocked | LinkState::Failed => (t.red, Some(State::Failing)),
-    };
-    let service = view
-        .tab
-        .clone()
-        .filter(|tab| !tab.is_empty())
-        .unwrap_or_else(|| view.title.clone());
-    let initial: String = service.chars().take(1).collect();
-
-    let mut wire_col = col().grow(1.0).min_w(48.0).items_center().gap(sp(1.0));
-    if let Some(above) = &link.above {
-        wire_col = wire_col.child(
-            text(above)
-                .font(text_style(Type::CAPTION))
-                .color(t.dim)
-                .truncate(),
-        );
-    }
-    let mut line_row = row()
-        .w_full()
-        .center()
-        .gap(sp(1.5))
-        .child(hairline(color).grow(1.0));
-    if let Some(st) = state_opt {
-        line_row = line_row.child(pieces::status_icon(st, t));
-    }
-    line_row = line_row.child(hairline(color).grow(1.0));
-    wire_col = wire_col.child(line_row);
-    if let Some(below) = &link.below {
-        wire_col = wire_col.child(
-            text(below)
-                .font(text_style(Type::CAPTION))
-                .color(color)
-                .truncate(),
-        );
-    }
-
-    Some(
-        row()
-            .key("setup-link")
-            .w_full()
-            .min_w(0.0)
-            .center_y()
-            .gap(sp(3.0))
-            .px(sp(4.0))
-            .py(sp(3.5))
-            .fill(t.card)
-            .border(size::LINE, t.border)
-            .radius(radius::CARD)
-            .child(
-                row()
-                    .center_y()
-                    .shrink_by(0.0)
-                    .gap(sp(2.0))
-                    .child(pieces::brand_mark(t))
-                    .child(
-                        text("heiko")
-                            .font(text_style_weighted(
-                                Type::CONTROL,
-                                Weight::SEMIBOLD,
-                            ))
-                            .color(t.text),
-                    ),
-            )
-            .child(wire_col)
-            .child(
-                row()
-                    .center_y()
-                    .shrink_by(0.0)
-                    .gap(sp(2.0))
-                    .child(pieces::workspace_square(
-                        initial,
-                        SquareLook::Dim,
-                        t,
-                    ))
-                    .child(
-                        text(service)
-                            .font(text_style_weighted(
-                                Type::CONTROL,
-                                Weight::SEMIBOLD,
-                            ))
-                            .color(t.text),
-                    ),
-            ),
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 fn provider_body(
     s: &RuneShellState,
@@ -225,16 +110,12 @@ fn provider_body(
     t: &Theme,
     scope: TreeScope,
 ) -> El {
-    let mut out = col().w_full().min_w(0.0).child(headline(
+    let out = col().w_full().min_w(0.0).child(headline(
         &view.heading,
         &view.detail,
         compact,
         t,
     ));
-
-    if let Some(card) = link_card(view, t) {
-        out = out.child(el().w_full().mt(sp(6.0)).child(card));
-    }
 
     let id = format!("{plugin}-setup-{step}");
     let tree_el = plugin_tree_scoped(
@@ -289,11 +170,7 @@ fn scoped_provider_body(
     scope: TreeScope,
 ) -> El {
     let compact = frame.layout.is_phone();
-    let width = if view.link.is_some() {
-        WIDTH
-    } else {
-        STEP_WIDTH
-    };
+    let width = STEP_WIDTH;
     let content_w = if compact {
         (state.screen_width() - sp(8.0)).max(200.0)
     } else {
@@ -320,6 +197,32 @@ fn scoped_provider_body(
 }
 
 pub(crate) fn setup_repo_filter(s: &RuneShellState, t: &Theme) -> El {
+    filter_field(
+        t,
+        &s.repo_filter.edit,
+        "input-repo-filter",
+        "Filter your repositories",
+        |st| &mut st.repo_filter.edit,
+    )
+}
+
+pub(crate) fn provider_search(s: &RuneShellState, t: &Theme) -> El {
+    filter_field(
+        t,
+        &s.provider_filter.edit,
+        "input-provider-search",
+        "Search providers",
+        |st| &mut st.provider_filter.edit,
+    )
+}
+
+fn filter_field(
+    t: &Theme,
+    edit: &rune::TextEdit,
+    key: &'static str,
+    label: &'static str,
+    of: fn(&mut RuneShellState) -> &mut rune::TextEdit,
+) -> El {
     draw_bordered_input_col(
         t,
         row()
@@ -329,16 +232,14 @@ pub(crate) fn setup_repo_filter(s: &RuneShellState, t: &Theme) -> El {
             .gap(sp(2.0))
             .child(icon(Icon::Search, IconSize::BASE, t.dim))
             .child(
-                text_input(&s.repo_filter.edit, text_style(Type::BODY))
-                    .key("input-repo-filter")
-                    .label("Filter your repositories")
+                text_input(edit, text_style(Type::BODY))
+                    .key(key)
+                    .label(label)
                     .color(t.text)
-                    .placeholder("Filter your repositories", t.dim)
+                    .placeholder(label, t.dim)
                     .w_full()
                     .min_w(0.0)
-                    .on_edit(edit_access(|st: &mut RuneShellState| {
-                        &mut st.repo_filter.edit
-                    })),
+                    .on_edit(edit_access(of)),
             ),
     )
     .min_h(size::BUTTON)

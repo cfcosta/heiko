@@ -315,11 +315,11 @@ Nothing moves a run to another way of paying after a plan error.
   "Sign out" (revokes; says so when OpenAI did not confirm), "Manage
   usage", and for a sign-in without plan usage "Enable ChatGPT plan use"
   (signs in again with `prompt=consent`).
-- Setup's first step, heiko-chatgpt's (`SetupAt::Model`, required):
-  "Continue with ChatGPT" opens the browser on the computer
-  (`HostCx::open_url`); while it waits, the page can be opened again or
-  the redirect pasted. The step's link drives the handshake above it
-  (`SetupView::link`). A phone cannot ask it anything
+- The page that [connects a model](model-providers.md), first in the setup
+  and later under Models, offers it beside the other providers: "Sign in"
+  opens the browser on the computer (`HostCx::open_url`); while it waits,
+  the page can be opened again or the redirect pasted. A phone cannot ask
+  it anything
   (`Declaration::computer_only`).
 - A run stopped by a usage limit: "Usage limit reached — Review your
   plan or this app's limit in ChatGPT settings." with "Manage usage";

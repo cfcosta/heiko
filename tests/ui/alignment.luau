@@ -46,9 +46,9 @@ t.screen("the columns of the team stand under their headings", function(app)
 	t.equal(math.abs(cell.x - text_at(app, "Last").x) <= 1, true, "the last line stands under Last")
 end)
 
-t.screen("the setup and the pairing stay narrow in a wide window", function(app)
+t.screen("the pairing stays narrow in a wide window", function(app)
 	app:resize(1920, 900)
-	for _, screen in ipairs({ "github", "model", "pair", "welcome" }) do
+	for _, screen in ipairs({ "pair", "pair-address" }) do
 		app:open(screen)
 		ui.assert_default_root(app)
 		for _, el in ipairs(app:elements()) do
@@ -59,6 +59,22 @@ t.screen("the setup and the pairing stay narrow in a wide window", function(app)
 			end
 		end
 	end
+end)
+
+t.screen("the page that connects a model keeps its column in a wide window", function(app)
+	app:resize(1920, 900)
+	app:open("setup")
+	local tiles = {}
+	for _, el in ipairs(app:elements()) do
+		if (el.kind == "button" or el.kind == "text") and el.text ~= "heiko" then
+			local inside = el.x >= 1920 / 2 - 553 and el.x + el.w <= 1920 / 2 + 553
+			t.equal(inside, true, tostring(el.text) .. " stays in the column")
+		end
+		if el.kind == "button" and string.find(el.text or "", ", %d+ models?$") then tiles[math.floor(el.x)] = true end
+	end
+	local columns = 0
+	for _ in tiles do columns += 1 end
+	t.equal(columns, 5, "the providers stand in five columns")
 end)
 
 t.screen("the line of a session runs along every step", function(app)

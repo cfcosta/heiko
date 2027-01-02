@@ -86,6 +86,16 @@ const STATE_FLAG_SLOTS: &[(&str, &str, &str)] = &[
     ),
     ("agent_keys", "has_entry_slot", agent_keys::SLOT),
     (
+        "connect",
+        "has_entry_slot",
+        ui_state::models::connect::ENTRY_SLOT,
+    ),
+    (
+        "connect",
+        "searchable",
+        ui_state::models::connect::SEARCH_SLOT,
+    ),
+    (
         "openrouter_account",
         "has_signin_slot",
         ui_state::models::openrouter_account::SIGNIN_SLOT,

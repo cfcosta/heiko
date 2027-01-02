@@ -19,7 +19,7 @@ use heiko_crdt::{
     merkle::{NibblePrefix, NodeSummary, RootDigest},
     sync::{Domain, MerkleChunk, VerifiedReconciler},
 };
-use heiko_ui_plugin::{OwnerId, UiEvent, points::SetupAt};
+use heiko_ui_plugin::{OwnerId, UiEvent, keys, points::SetupAt};
 
 use super::{
     AppliedUpdate,
@@ -71,6 +71,7 @@ pub struct WorkspaceFields {
     /// A computer's typed address.
     pub pair_address: TextFieldState,
     pub repo_filter: TextFieldState,
+    pub provider_filter: TextFieldState,
 }
 
 /// The switcher can explain why an unavailable provider cannot be chosen.
@@ -256,10 +257,6 @@ pub struct HeadlessWorkspace {
     tabs_of: &'static str,
     /// What onboarding knows: the forge's repositories and the clones.
     pub setup: Setup,
-    /// True when the active setup flow was opened for repository import
-    /// (`pick_repos` / `Repos` / `Cloning`) rather than first-launch
-    /// onboarding.
-    setup_import: bool,
     pub pairing: Pairing,
     /// Replies of each run the person has seen on this device.
     seen_replies: HashMap<RunId, usize>,
@@ -292,7 +289,6 @@ impl HeadlessWorkspace {
             back_stack: Vec::new(),
             tabs_of: DESKTOP,
             setup: Setup::default(),
-            setup_import: false,
             pairing: Pairing::default(),
             seen_replies: HashMap::new(),
             owner: OwnerId::default(),
@@ -914,7 +910,6 @@ impl HeadlessWorkspace {
         }
         if !matches!(self.route, Route::Setup(_)) {
             self.setup.reset();
-            self.setup_import = false;
         } else if self.route == Route::Setup(SetupStep::Repos) {
             // Returning from progress ends this view of the prior requests.
             // Late results still update the catalog but cannot finish the next batch.
@@ -922,6 +917,20 @@ impl HeadlessWorkspace {
                 self.setup.reset();
             }
             events.push(self.retry_repos());
+        }
+        if matches!(
+            self.route,
+            Route::Connect | Route::Setup(SetupStep::Connect)
+        ) {
+            // heiko looks for keys on this page only (ADR 0098).
+            events.push(WorkspaceEvent::Command(HostCommand::PluginAct {
+                plugin: keys::NAME.to_owned(),
+                action: serde_json::json!(keys::Act::Look),
+                setup_scope: None,
+                request: None,
+            }));
+        } else {
+            self.fields.provider_filter.clear();
         }
         let pairing = matches!(
             self.route,
@@ -1059,50 +1068,42 @@ impl HeadlessWorkspace {
 
     // Onboarding.
 
-    /// True when the current setup route belongs to a repository import flow
-    /// rather than first-launch onboarding.
+    /// Whether the setup step on show adds a repository to a heiko that is
+    /// already set up. Only the first run connects a model or shows an
+    /// extension's step.
     pub fn is_setup_import(&self) -> bool {
-        match self.route {
-            Route::Setup(SetupStep::Repos | SetupStep::Cloning) => true,
-            Route::Setup(SetupStep::Plugin(SetupPage {
-                at: SetupAt::Forge,
-                ..
-            })) => self.setup_import,
-            _ => false,
-        }
-    }
-
-    fn next_onboarding_forge(
-        &self,
-        steps: &[PluginSetupStep],
-    ) -> Option<SetupPage> {
-        (!self.synced.catalog.pull_requests)
-            .then(|| next_setup_page(steps, SetupAt::Forge, None))
-            .flatten()
+        matches!(
+            self.route,
+            Route::Setup(
+                SetupStep::Repos
+                    | SetupStep::Cloning
+                    | SetupStep::Plugin(SetupPage {
+                        at: SetupAt::Forge,
+                        ..
+                    })
+            )
+        )
     }
 
     /// Opens onboarding at `step`, with no way back until it is done.
     pub fn start_setup(&mut self, step: SetupStep) -> Vec<WorkspaceEvent> {
         self.back_stack.clear();
         self.setup.reset();
-        self.setup_import =
-            matches!(step, SetupStep::Repos | SetupStep::Cloning);
         self.route = Route::Setup(step);
         self.entered()
     }
 
-    pub fn start_setup_steps(
+    /// Goes on from the first page, which needs one model.
+    pub fn models_connected(
         &mut self,
         steps: &[PluginSetupStep],
     ) -> Vec<WorkspaceEvent> {
-        if self.route != Route::Setup(SetupStep::Welcome) {
+        if self.route != Route::Setup(SetupStep::Connect)
+            || !self.synced.catalog.models.access.signed_in
+        {
             return Vec::new();
         }
-        self.setup_import = false;
-        let next = next_setup_page(steps, SetupAt::Model, None)
-            .or_else(|| self.next_onboarding_forge(steps))
-            .or_else(|| next_setup_page(steps, SetupAt::Extension, None));
-        self.continue_setup(next)
+        self.continue_setup(next_setup_page(steps, SetupAt::Extension, None))
     }
 
     fn continue_setup(
@@ -1145,69 +1146,30 @@ impl HeadlessWorkspace {
         if page.plugin != plugin {
             return Vec::new();
         }
-        let next = match page.at {
-            SetupAt::Forge if self.setup_import => {
-                return match outcome {
-                    SetupOutcome::Connected => self.forge_signed_in(),
-                    SetupOutcome::Skipped => self.leave_setup(),
-                };
-            }
-            SetupAt::Forge => next_setup_page(steps, SetupAt::Extension, None),
-            SetupAt::Model => {
-                if matches!(outcome, SetupOutcome::Skipped)
-                    && !self.synced.catalog.models.access.signed_in
-                    && let Some(next) =
-                        next_setup_page(steps, SetupAt::Model, Some(page))
-                {
-                    return self.continue_setup(Some(next));
-                }
-                self.next_onboarding_forge(steps).or_else(|| {
-                    next_setup_page(steps, SetupAt::Extension, None)
-                })
-            }
-            SetupAt::Extension => {
-                next_setup_page(steps, SetupAt::Extension, Some(page))
-            }
-        };
-        self.continue_setup(next)
+        match (page.at, outcome) {
+            (SetupAt::Forge, SetupOutcome::Connected) => self.forge_signed_in(),
+            (SetupAt::Forge, SetupOutcome::Skipped) => self.leave_setup(),
+            (SetupAt::Extension, _) => self.continue_setup(next_setup_page(
+                steps,
+                SetupAt::Extension,
+                Some(page),
+            )),
+        }
     }
 
     /// An unrelated catalog update must never turn setup into a clone request.
     pub fn forge_signed_in(&mut self) -> Vec<WorkspaceEvent> {
-        if self.setup_import
-            && matches!(
-                self.route,
-                Route::Setup(SetupStep::Plugin(SetupPage {
-                    at: SetupAt::Forge,
-                    ..
-                }))
-            )
-        {
+        if matches!(
+            self.route,
+            Route::Setup(SetupStep::Plugin(SetupPage {
+                at: SetupAt::Forge,
+                ..
+            }))
+        ) {
             self.navigate(Route::Setup(SetupStep::Repos))
         } else {
             Vec::new()
         }
-    }
-
-    pub fn select_setup_step(
-        &mut self,
-        page: SetupPage,
-        steps: &[PluginSetupStep],
-    ) -> Vec<WorkspaceEvent> {
-        if !matches!(
-            self.route,
-            Route::Setup(SetupStep::Plugin(SetupPage {
-                at: SetupAt::Model,
-                ..
-            }))
-        ) || page.at != SetupAt::Model
-            || !steps.iter().any(|s| s.page == page && !s.disabled)
-            || self.route == Route::Setup(SetupStep::Plugin(page))
-        {
-            return Vec::new();
-        }
-        self.route = Route::Setup(SetupStep::Plugin(page));
-        self.entered()
     }
 
     /// Goes back to the screen an onboarding step was opened from.
@@ -1226,7 +1188,6 @@ impl HeadlessWorkspace {
         plugin_steps: &[PluginSetupStep],
     ) -> Vec<WorkspaceEvent> {
         self.setup.reset();
-        self.setup_import = true;
         let step = match next_setup_page(plugin_steps, SetupAt::Forge, None) {
             Some(page) if !self.synced.catalog.pull_requests => {
                 SetupStep::Plugin(page)

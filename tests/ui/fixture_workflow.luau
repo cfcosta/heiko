@@ -18,7 +18,8 @@ local families = {
 	Plugins = "plugins",
 	Models = "models",
 	Accounts = "accounts",
-	Setup = "welcome setup github repo-sign-in token model github-signed-in plan-signing-in model-signed-in plan-declined not-eligible ready repos",
+	Connect = "add-provider",
+	Setup = "setup provider-failed github token github-signed-in plan-signing-in model-signed-in plan-declined not-eligible ready repos",
 	PullRequest = "pr ship-review ship-local pr-opened ship-draft ship-outdated ship-stale ship-ready ship-checks",
 	Issues = "issues issues-board issues-list issues-proposed",
 	Issue = "issue issue-pr issue-empty issue-edit",
@@ -38,10 +39,7 @@ local function selection(app)
 end
 
 local function setup(app, name)
-	if name == "welcome" or name == "setup" then
-		click(app, "Get started")
-		app:assert_route('Setup(Plugin(SetupPage { plugin: "heiko-chatgpt", step: "sign-in", at: Model }))')
-	elseif name == "ready" then
+	if name == "ready" then
 		click(app, "Back to repositories")
 		app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	elseif name == "repos" then
@@ -52,15 +50,15 @@ local function setup(app, name)
 		app:assert_route("Setup(Repos)")
 		t.equal(selection(app), before)
 		t.equal(#app:take_events(), 0)
-	elseif name == "repo-sign-in" then
+	elseif name == "github" or name == "github-signed-in" or name == "token" then
 		click(app, "Cancel")
 		app:assert_route("Home")
-	elseif name == "github" or name == "github-signed-in" or name == "token" then
-		click(app, "Skip for now")
-		app:assert_route("Home")
+	elseif name == "model-signed-in" then
+		click(app, "Open your company")
+		t.equal(string.match(app:route(), "^Setup"), nil)
 	else
-		click(app, "OpenRouter")
-		app:assert_route('Setup(Plugin(SetupPage { plugin: "heiko-openrouter", step: "sign-in", at: Model }))')
+		ui.assert_not_visible(app, "Open your company")
+		app:assert_route("Setup(Connect)")
 	end
 end
 

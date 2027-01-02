@@ -16,6 +16,7 @@ use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::sp,
 };
+use heiko_ui_state::{route::Route, setup::SetupStep};
 use heiko_ui_tree_rune::client::{Draw, control_id};
 use rune::{El, col, row, text};
 
@@ -36,12 +37,14 @@ use crate::{
 
 /// How wide a page of the setup or the pairing grows in a wide window.
 const SETUP_PAGE: f32 = 640.;
+/// The page that connects a model lists dozens of providers.
+const CONNECT_PAGE: f32 = 1104.;
 
 /// A page without a sidebar: the brand on the window's ground and the page
 /// on the same panel that holds every other one.
-fn alone(page: El, frame: &ContentFrame<'_>) -> El {
+fn alone(page: El, width: f32, frame: &ContentFrame<'_>) -> El {
     let theme = frame.theme;
-    let page = page.max_w(SETUP_PAGE).key("luau-setup-page");
+    let page = page.max_w(width).key("luau-setup-page");
     if frame.layout.is_phone() {
         return page.px(sp(3.)).pt(sp(6.)).pb(sp(2.));
     }
@@ -308,7 +311,11 @@ impl Live {
                 .as_ref()
                 .is_some_and(|input| input.ui_state.is_alone())
             {
-                view = alone(view, &frame);
+                let connects = state.with_workspace(|ws| {
+                    ws.route() == &Route::Setup(SetupStep::Connect)
+                });
+                let width = if connects { CONNECT_PAGE } else { SETUP_PAGE };
+                view = alone(view, width, &frame);
             }
             let view = view.key("luau-window-root");
             let search = current

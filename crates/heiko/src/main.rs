@@ -1133,7 +1133,7 @@ fn build_live_state(
     }
     if !signed_in {
         state.update_workspace(|ws| {
-            let events = ws.start_setup(SetupStep::Welcome);
+            let events = ws.start_setup(SetupStep::Connect);
             ((), events)
         });
     }
@@ -1676,9 +1676,9 @@ mod tests {
                 &args,
                 Some(Catalog::default()),
                 false,
-                Route::Setup(SetupStep::Welcome),
+                Route::Setup(SetupStep::Connect),
             ),
-            (&args, None, false, Route::Setup(SetupStep::Welcome)),
+            (&args, None, false, Route::Setup(SetupStep::Connect)),
             (
                 &Args {
                     open: Some("models".into()),

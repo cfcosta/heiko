@@ -20,7 +20,11 @@ use crate::{
                 SecretSlotSpec,
                 draw_secret_entry_slot,
             },
-            ui_state::models::{decide_settings, models_page::Accounts},
+            ui_state::models::{
+                connect,
+                decide_settings,
+                models_page::Accounts,
+            },
         },
     },
 };
@@ -92,6 +96,23 @@ pub(crate) fn draw_decide_key_entry(
             cancel_key: "decide-key-cancel",
         },
         move |s| decide_settings::confirm_key(s, &save_state, ticket),
+    ))
+}
+
+pub(crate) fn draw_provider_key_entry(
+    state: &RuneShellState,
+    frame: &ContentFrame<'_>,
+    entry_state: &Arc<Mutex<connect::KeyEntryState>>,
+) -> Option<El> {
+    let (ticket, spec) = connect::entry_spec(state, entry_state)?;
+    let save_state = Arc::clone(entry_state);
+    Some(draw_secret_entry_slot(
+        state,
+        frame.theme,
+        entry_state,
+        ticket,
+        spec,
+        move |s| connect::confirm(s, &save_state, ticket),
     ))
 }
 

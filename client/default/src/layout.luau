@@ -26,6 +26,8 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 		return require("./repository-rows").render(state.repository_rows, window, navigation, children)
 	elseif state.models_page then
 		return require("./models-page").render(state.models_page, window, navigation, children)
+	elseif state.connect and state.connect.placement == "page" then
+		return require("./connect-model").render(state.connect, window, navigation, children)
 	elseif state.model_accounts then
 		return require("./models-page").render_accounts(state.model_accounts, window, navigation, children)
 	elseif state.plugin_directory then

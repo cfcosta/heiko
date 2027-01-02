@@ -1012,7 +1012,7 @@ carries out `actions[action]`. A test draws a page of the app with
 
 Built-in plugins can contribute `setup(app, model, env)` for first-run
 setup. Return `{ step, at, title, heading, detail, body }` with `at` set to
-`"model"`, `"forge"` or `"extension"`.
+`"forge"` or `"extension"`.
 The plugin renders its own configuration. Repository choices stay in the
 picker. Use `models(app)` for the Models screen. Their buttons may name `heiko.copy` (`text`,
 and a `url` to open after), `heiko.open_url` (an `https` one) and

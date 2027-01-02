@@ -1,5 +1,5 @@
 //! Unified trusted native secret-entry state and slot renderer shared by
-//! `agent_keys` and `decide_settings`.
+//! `agent_keys`, `decide_settings` and `connect`.
 //!
 //! Secret values live exclusively in window-local `plugin_inputs` keyed by a
 //! per-session [`MountId`] ticket, are wiped on cancel/reconcile/submit, and
@@ -32,6 +32,8 @@ pub(crate) struct SecretEntries {
     pub(crate) decide:
         Arc<Mutex<super::ui_state::models::decide_settings::KeyEntryState>>,
     pub(crate) agent_keys: Arc<Mutex<super::agent_keys::KeyEntryState>>,
+    pub(crate) provider:
+        Arc<Mutex<super::ui_state::models::connect::KeyEntryState>>,
 }
 
 impl SecretEntries {
@@ -43,6 +45,10 @@ impl SecretEntries {
         Arc::clone(&state.secret_entries.agent_keys)
             .lock()
             .expect("agent key editor")
+            .reconcile(state);
+        Arc::clone(&state.secret_entries.provider)
+            .lock()
+            .expect("provider key editor")
             .reconcile(state);
     }
 }

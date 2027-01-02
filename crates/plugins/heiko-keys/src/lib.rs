@@ -5,7 +5,6 @@
 //! its own. A key is tried before it is kept, in a file only its owner can
 //! read, and nothing it is shown to holds it.
 
-#[cfg(feature = "host")]
 mod computer;
 #[cfg(feature = "host")]
 mod half;
@@ -15,7 +14,6 @@ mod provider;
 mod saved;
 mod ui;
 
-#[cfg(feature = "host")]
 pub use computer::{Computer, LocalServer, ThisComputer};
 #[cfg(feature = "host")]
 pub use half::KeysHost;

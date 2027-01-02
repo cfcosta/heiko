@@ -60,8 +60,7 @@ watcher            watcher-open      7  --finished
 reasoning          note-open         7  --steps 9
 history            history           7
 search             search            8
-welcome            welcome           7
-model              model             7
+connect            setup             7
 phones             phones            7
 phone-issue        issue             8  --phone
 phone-board        issues-board      7  --phone

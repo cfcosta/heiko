@@ -4,17 +4,11 @@ local ui = require("ui")
 
 t.screen("client_setup_ownership_empty_home_providers_repos_to_ready", function(app)
 	app:desktop()
-	app:open("welcome")
+	app:open("setup")
 	app:take_events()
-	app:assert_route("Setup(Welcome)")
+	app:assert_route("Setup(Connect)")
 	app:root()
 	app:assert_layout_clean()
-
-	-- Advance from Welcome into the provider sign-in step.
-	ui.click(app, "Get started")
-	app:root()
-	app:assert_layout_clean()
-	app:take_events()
 
 	app:open("repos")
 	app:take_events()

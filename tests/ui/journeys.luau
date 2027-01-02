@@ -115,8 +115,8 @@ end
 
 t.screen("desktop onboarding recovers from repository and clone failures and opens the workspace", function(app)
 	app:fresh()
-	app:assert_route("Setup(Welcome)")
-	app:assert_visible("Get started")
+	app:assert_route("Setup(Connect)")
+	app:assert_text("Connect at least one to continue.")
 	app:assert_layout_clean()
 
 	local host = ScriptedHost.new(app, "desktop", {
@@ -125,13 +125,10 @@ t.screen("desktop onboarding recovers from repository and clone failures and ope
 		fail_first_clone = true,
 	})
 
-	-- Advance from Welcome into ChatGPT model setup, sign in via the scripted host, then request a checkout separately.
-	app:click("Get started")
-	app:assert_text("ChatGPT")
-	app:click("Continue with ChatGPT →")
+	-- Sign in to ChatGPT via the scripted host, then request a checkout separately.
+	app:click("Sign in with ChatGPT")
 	host:step()
-	app:assert_visible("Continue")
-	app:click("Continue")
+	app:click("Open your company")
 	app:assert_route("Home")
 	for _, event in app:take_events() do assert(event ~= "RefreshRepos") end
 	app:click("Repositories")
@@ -182,8 +179,7 @@ t.screen("desktop chat journey opens, switches, steers, and cancels runs", funct
 	host:push_catalog()
 
 	-- Setup ends in the agent's chat.
-	app:click("Get started")
-	app:click("Continue")
+	app:click("Open your company")
 	app:assert_route("Home")
 	-- The agent starts two changes. Neither takes you away from its chat.
 	host:start("Add rate limiting to API")
@@ -222,21 +218,17 @@ end)
 t.screen("phone onboarding clones a selected repository and opens the workspace", function(app)
 	app:fresh()
 	app:phone()
-	app:assert_route("Setup(Welcome)")
-	app:assert_visible("Get started")
+	app:assert_route("Setup(Connect)")
+	app:assert_text("Connect at least one to continue.")
 	app:assert_layout_clean()
 
 	local host = ScriptedHost.new(app, "phone", { signed_in = false, pull_requests = true })
 
-	-- Welcome -> ChatGPT model sign-in -> Continue -> Inbox.
-	app:click("Get started")
-	app:assert_text("ChatGPT")
-	app:assert_layout_clean()
-	app:click("Continue with ChatGPT →")
+	-- ChatGPT sign-in, then the agent's chat.
+	app:click("Sign in with ChatGPT")
 	host:step()
-	app:assert_visible("Continue")
 	app:assert_layout_clean()
-	app:click("Continue")
+	app:click("Open your company")
 	app:assert_route("Home")
 	for _, event in app:take_events() do assert(event ~= "RefreshRepos") end
 	app:click("More")
@@ -275,8 +267,7 @@ t.screen("phone chat journey opens, switches, steers, and cancels runs", functio
 	host:push_catalog()
 
 	-- Setup ends in the agent's chat.
-	app:click("Get started")
-	app:click("Continue")
+	app:click("Open your company")
 	app:assert_route("Home")
 	-- The agent starts two changes. Neither takes you away from its chat.
 	host:start("Fix safe area inset")

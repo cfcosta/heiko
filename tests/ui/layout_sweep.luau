@@ -70,8 +70,7 @@ t.screen("every screen has the sidebar until heiko is set up", function(app)
 		app:open(screen)
 		assert_words_whole(app, screen)
 		local route = app:route()
-		local importing = screen == "repo-sign-in" or route == "Setup(Repos)" or route == "Setup(Cloning)"
-		local first = not importing and (string.find(route, "^Setup%(") or string.find(route, "^Pair%(")) ~= nil
+		local first = route == "Setup(Connect)" or string.find(route, "^Pair%(") ~= nil
 		local sidebar = ui.find_button(app, "Conversations") ~= nil
 		t.equal(sidebar, not first, screen .. " at " .. route)
 		t.equal(ui.has_text(app, "This page is unavailable."), false, screen .. " shows its page")

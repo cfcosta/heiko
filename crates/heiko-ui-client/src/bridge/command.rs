@@ -33,6 +33,7 @@ impl UiCommand {
             || kind.starts_with("google_")
             || kind.starts_with("chatgpt_")
             || kind.starts_with("decide_")
+            || kind.starts_with("connect_")
         {
             serde_json::from_value(value).ok().map(Self::Models)
         } else if kind.starts_with("issues_") || kind.starts_with("issue_") {
@@ -139,7 +140,21 @@ pub enum ModelsCommand {
         id: String,
     },
     ChatgptSignOut,
-    ChatgptContinue,
+    /// Opens the form of a provider, or of another address.
+    ConnectOpen {
+        #[serde(default)]
+        provider: Option<String>,
+    },
+    /// Uses what heiko found on this computer.
+    ConnectUse {
+        id: String,
+    },
+    ConnectRemove {
+        id: String,
+    },
+    ConnectDismiss,
+    /// Goes on from the first page of the first run.
+    ConnectDone,
     DecideOpenKeyPage,
     DecideRequestEntry,
     DecideForget,
@@ -220,8 +235,6 @@ pub enum MoveChoice {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SetupCommand {
-    SetupStart,
-    SetupSelect { package: String, step: String },
     SetupSkip,
     SetupCancel,
     SetupReposToggle { row: String },
@@ -473,6 +486,20 @@ mod tests {
             UiCommand::from_value(json!({ "kind": "models_refresh" })),
             Some(UiCommand::Models(ModelsCommand::ModelsRefresh))
         );
+        for (command, provider) in [
+            (json!({ "kind": "connect_open" }), None),
+            (
+                json!({ "kind": "connect_open", "provider": "groq" }),
+                Some("groq".to_owned()),
+            ),
+        ] {
+            assert_eq!(
+                UiCommand::from_value(command),
+                Some(UiCommand::Models(ModelsCommand::ConnectOpen {
+                    provider
+                }))
+            );
+        }
         assert_eq!(
             UiCommand::from_value(
                 json!({ "kind": "issues_board_new_issue", "owner":"agent-0199b283-f06a-722b-8c75-476700ee1000" })
@@ -482,8 +509,8 @@ mod tests {
             }))
         );
         assert_eq!(
-            UiCommand::from_value(json!({ "kind": "setup_start" })),
-            Some(UiCommand::Setup(SetupCommand::SetupStart))
+            UiCommand::from_value(json!({ "kind": "setup_skip" })),
+            Some(UiCommand::Setup(SetupCommand::SetupSkip))
         );
         assert_eq!(
             UiCommand::from_value(

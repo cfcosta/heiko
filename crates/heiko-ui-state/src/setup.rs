@@ -1,5 +1,5 @@
-//! First launch connects a model and optionally a forge. Adding a checkout is
-//! a separate flow.
+//! First launch connects a model. Adding a checkout, with the sign-in it may
+//! need, is a flow of its own.
 //! The host fills it in as sign-ins and clones progress, through
 //! [`Workspace::update_setup`](crate::Workspace::update_setup).
 
@@ -23,7 +23,7 @@ pub struct SetupPage {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetupStep {
-    Welcome,
+    Connect,
     Plugin(SetupPage),
     Repos,
     Cloning,
@@ -32,7 +32,7 @@ pub enum SetupStep {
 impl SetupStep {
     pub fn title(self) -> &'static str {
         match self {
-            Self::Welcome => "Welcome",
+            Self::Connect => "Connect a model",
             Self::Repos => "Add a repository",
             Self::Plugin(_) => "Set up",
             Self::Cloning => "Cloning repositories",
@@ -632,94 +632,103 @@ mod tests {
         assert!(s.clones().is_empty());
     }
 
-    #[test]
-    fn first_launch_offers_forge_when_disconnected_and_allows_skipping() {
-        use crate::{
-            route::Route,
-            workspace::headless::{HeadlessWorkspace, PluginSetupStep},
-        };
-        let mut ws = HeadlessWorkspace::new(
+    fn workspace() -> crate::workspace::headless::HeadlessWorkspace {
+        crate::workspace::headless::HeadlessWorkspace::new(
             heiko_crdt::dot::ReplicaId::from_bytes([7; 16]),
-        );
-        let page = |plugin, at, disabled| PluginSetupStep {
+        )
+    }
+
+    fn page(
+        plugin: &'static str,
+        at: SetupAt,
+        disabled: bool,
+    ) -> crate::workspace::headless::PluginSetupStep {
+        crate::workspace::headless::PluginSetupStep {
             page: SetupPage {
                 plugin,
                 step: "sign-in",
                 at,
             },
             disabled,
-        };
+        }
+    }
+
+    #[test]
+    fn first_launch_needs_a_model_and_never_asks_for_a_forge() {
+        use crate::route::Route;
+        let mut ws = workspace();
         let pages = [
             page("github", SetupAt::Forge, false),
-            page("missing", SetupAt::Model, true),
-            page("provider", SetupAt::Model, false),
+            page("missing", SetupAt::Extension, true),
             page("ext", SetupAt::Extension, false),
         ];
+        let connect = Route::Setup(SetupStep::Connect);
+        ws.start_setup(SetupStep::Connect);
+        assert!(!ws.is_setup_import());
+        assert!(ws.models_connected(&pages).is_empty());
+        assert_eq!(ws.route(), &connect, "nothing is connected yet");
 
-        // When not yet signed in to GitHub, onboarding offers Forge after Model
-        // and lets the user skip it in one click without entering Repos.
-        ws.synced.catalog.pull_requests = false;
-        ws.start_setup(SetupStep::Welcome);
-        ws.start_setup_steps(&pages);
+        ws.synced.catalog.models.access.signed_in = true;
+        assert_eq!(ws.route(), &connect, "the person says when to go on");
+        ws.models_connected(&pages);
         assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[2].page)));
         assert!(!ws.is_setup_import());
-        ws.plugin_setup_step_done("provider", &pages);
-        assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[0].page)));
-        assert!(!ws.is_setup_import());
-        // Signing in during onboarding does not hijack into the repo picker.
-        assert!(ws.forge_signed_in().is_empty());
-        assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[0].page)));
-        // Skipping GitHub advances to Extension, then default workspace route.
-        assert!(ws.skip_plugin_setup_step("github", &pages).is_empty());
-        assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[3].page)));
         ws.skip_plugin_setup_step("ext", &pages);
         assert_eq!(ws.route(), &Route::board());
         assert!(ws.back_stack().next().is_none());
 
-        // Connecting GitHub during onboarding also advances to Extension -> default route
-        // without opening Repos.
-        ws.start_setup(SetupStep::Welcome);
-        ws.start_setup_steps(&pages);
-        ws.plugin_setup_step_done("provider", &pages);
-        assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[0].page)));
-        assert!(ws.plugin_setup_step_done("github", &pages).is_empty());
-        assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[3].page)));
+        ws.start_setup(SetupStep::Connect);
+        ws.models_connected(&pages[..2]);
+        assert_eq!(ws.route(), &Route::board());
+        assert!(ws.models_connected(&pages).is_empty());
+        assert_eq!(ws.route(), &Route::board());
     }
 
     #[test]
-    fn first_launch_skips_forge_when_already_signed_in() {
+    fn a_forge_sign_in_belongs_to_adding_a_repository() {
+        use crate::route::Route;
+        let mut ws = workspace();
+        let pages = [page("github", SetupAt::Forge, false)];
+        ws.navigate(Route::Repositories);
+        ws.pick_repos(&pages);
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[0].page)));
+        assert!(ws.is_setup_import());
+        ws.skip_plugin_setup_step("github", &pages);
+        assert_eq!(ws.route(), &Route::Repositories);
+
+        ws.pick_repos(&pages);
+        ws.plugin_setup_step_done("github", &pages);
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Repos));
+        assert!(ws.is_setup_import());
+    }
+
+    /// Opening either page that connects a model has the host look for keys.
+    #[test]
+    fn only_the_pages_that_connect_a_model_look_for_keys() {
         use crate::{
             route::Route,
-            workspace::headless::{HeadlessWorkspace, PluginSetupStep},
+            workspace::{HostCommand, WorkspaceEvent},
         };
-        let mut ws = HeadlessWorkspace::new(
-            heiko_crdt::dot::ReplicaId::from_bytes([7; 16]),
-        );
-        let page = |plugin, at, disabled| PluginSetupStep {
-            page: SetupPage {
-                plugin,
-                step: "sign-in",
-                at,
-            },
-            disabled,
+        let looks = |events: &[WorkspaceEvent]| {
+            events
+                .iter()
+                .filter(|event| {
+                    matches!(
+                        event,
+                        WorkspaceEvent::Command(HostCommand::PluginAct {
+                            plugin, action, ..
+                        }) if plugin == heiko_ui_plugin::keys::NAME
+                            && action == &serde_json::json!({"do": "look"})
+                    )
+                })
+                .count()
         };
-        let pages = [
-            page("github", SetupAt::Forge, false),
-            page("missing", SetupAt::Model, true),
-            page("provider", SetupAt::Model, false),
-            page("other", SetupAt::Model, false),
-        ];
-        ws.synced.catalog.pull_requests = true;
-        ws.start_setup(SetupStep::Welcome);
-        ws.start_setup_steps(&pages);
-        assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[2].page)));
-        assert!(ws.plugin_setup_step_done("github", &pages).is_empty());
-        ws.plugin_setup_step_done("provider", &pages);
-        assert_eq!(ws.route(), &Route::board());
-        assert!(ws.back_stack().next().is_none());
-        ws.start_setup(SetupStep::Welcome);
-        ws.start_setup_steps(&pages[..2]);
-        assert_eq!(ws.route(), &Route::board());
+        let mut ws = workspace();
+        assert_eq!(looks(&ws.start_setup(SetupStep::Connect)), 1);
+        assert_eq!(looks(&ws.navigate(Route::Connect)), 1);
+        ws.fields.provider_filter.set_text("gro");
+        assert_eq!(looks(&ws.navigate(Route::Models)), 0);
+        assert_eq!(ws.fields.provider_filter.text(), "");
     }
 
     struct SetupModel {

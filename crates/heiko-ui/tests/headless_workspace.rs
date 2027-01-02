@@ -283,11 +283,6 @@ fn navigation_back_stack_switcher_and_unread_laws(tc: TestCase) {
 }
 
 // Synthetic static plugin step descriptors — never real plugin names.
-const SYNTHETIC_MODELS: [(&str, &str); 3] = [
-    ("provider-a", "sign-in"),
-    ("provider-b", "sign-in"),
-    ("provider-c", "api-key"),
-];
 const SYNTHETIC_FORGES: [(&str, &str); 2] =
     [("forge-a", "sign-in"), ("forge-b", "token")];
 const SYNTHETIC_AFTERS: [(&str, &str); 2] =
@@ -296,7 +291,6 @@ const SYNTHETIC_AFTERS: [(&str, &str); 2] =
 fn draw_plugin_steps(tc: &TestCase) -> Vec<PluginSetupStep> {
     let mut steps = Vec::new();
     for (pages, at) in [
-        (&SYNTHETIC_MODELS[..], SetupAt::Model),
         (&SYNTHETIC_FORGES[..], SetupAt::Forge),
         (&SYNTHETIC_AFTERS[..], SetupAt::Extension),
     ] {
@@ -315,6 +309,7 @@ fn draw_plugin_steps(tc: &TestCase) -> Vec<PluginSetupStep> {
 struct OnboardingModel {
     ws: HeadlessWorkspace,
     plugin_steps: Vec<PluginSetupStep>,
+    /// A repository is being added, which the first run never does.
     import_requested: bool,
 }
 
@@ -335,7 +330,7 @@ impl OnboardingModel {
                 },
             ]));
         }
-        ws.start_setup(SetupStep::Welcome);
+        ws.start_setup(SetupStep::Connect);
         Self {
             ws,
             plugin_steps,
@@ -349,15 +344,18 @@ impl OnboardingModel {
     #[rule(weight = 3)]
     fn start_or_advance(&mut self, tc: TestCase) {
         match *self.ws.route() {
-            Route::Setup(SetupStep::Welcome) => {
-                self.ws.start_setup_steps(&self.plugin_steps)
+            Route::Setup(SetupStep::Connect) => {
+                let connected = self.ws.synced.catalog.models.access.signed_in;
+                let events = self.ws.models_connected(&self.plugin_steps);
+                assert_eq!(
+                    self.ws.route() != &Route::Setup(SetupStep::Connect),
+                    connected
+                );
+                events
             }
             Route::Setup(SetupStep::Plugin(page)) => {
                 let plugin = page.plugin;
                 if tc.draw(gs::booleans()) {
-                    if page.at == SetupAt::Model {
-                        self.ws.synced.catalog.models.access.signed_in = true;
-                    }
                     self.ws.plugin_setup_step_done(plugin, &self.plugin_steps)
                 } else {
                     self.ws.skip_plugin_setup_step(plugin, &self.plugin_steps)
@@ -380,26 +378,11 @@ impl OnboardingModel {
     }
 
     #[rule(weight = 2)]
-    fn switch_provider_tab(&mut self, tc: TestCase) {
-        if self.plugin_steps.is_empty() {
-            return;
-        }
-        let idx = tc.draw(
-            gs::integers::<usize>().max_value(self.plugin_steps.len() - 1),
-        );
-        let target = self.plugin_steps[idx];
-        let stack_before = self.ws.back_stack().cloned().collect::<Vec<_>>();
-        let route_before = self.ws.route().clone();
-        self.ws.select_setup_step(target.page, &self.plugin_steps);
-        // Switching tabs never pushes onto the back stack, and disabled steps
-        // are never entered.
-        assert_eq!(
-            self.ws.back_stack().cloned().collect::<Vec<_>>(),
-            stack_before
-        );
-        if target.disabled {
-            assert_eq!(self.ws.route(), &route_before);
-        }
+    fn a_model_is_connected_or_lost(&mut self, tc: TestCase) {
+        let route = self.ws.route().clone();
+        self.ws.synced.catalog.models.access.signed_in =
+            tc.draw(gs::booleans());
+        assert_eq!(self.ws.route(), &route, "only the person goes on");
     }
 
     #[rule(weight = 3)]

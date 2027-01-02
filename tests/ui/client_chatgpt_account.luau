@@ -34,20 +34,19 @@ t.screen("client_chatgpt_account_three_states_switch_reauth_consent_and_cancel",
 	for _, width in { 390, 1440 } do
 		app:fresh()
 		app:resize(width, 900)
-		app:open("client-setup-welcome")
+		app:open("client-setup-connect")
 		if app:root().platform == "phone" then
 			return
 		end
 
 		publish_chatgpt(app, { sign_in = { state = "none" }, accounts = json.decode("[]") })
-		click(app, "Get started")
-		owner(app, 'Setup(Plugin(SetupPage { plugin: "heiko-chatgpt", step: "sign-in", at: Model }))')
-		app:assert_text("Connect heiko to ChatGPT")
+		owner(app, "Setup(Connect)")
+		app:assert_text("Plus or Pro plan")
 		app:take_events()
 
-		-- Setup: Continue with ChatGPT uses consent=false; Waiting -> Cancel.
+		-- Setup: Sign in uses consent=false; Waiting -> Cancel.
 		local NULL = json.decode("null")
-		start_and_reopen(app, "Continue with ChatGPT →")
+		start_and_reopen(app, "Sign in with ChatGPT")
 		app:assert_text("Finish in your browser")
 		click(app, "Cancel")
 		t.equal(ui.plugin_actions(app, "heiko-chatgpt"), { { ["do"] = "cancel" } })

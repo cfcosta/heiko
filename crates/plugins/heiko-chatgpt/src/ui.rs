@@ -1,14 +1,11 @@
 //! heiko-chatgpt's UI half (ADR 0045): shared sign-in state and actions.
 
-pub use heiko_ui_plugin::provider::OAUTH_STEP as STEP;
 use heiko_ui_plugin::{
     Declaration,
     Manifest,
     UiPlugin,
     ViewCx,
-    points::{self, AtSetup, SetupAt, SetupView},
     provider::{PROVIDER, handle_oauth_action},
-    tree::Node,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -121,7 +118,7 @@ impl UiPlugin for ChatGptUi {
     }
 
     fn manifest(&self) -> Manifest<Self> {
-        Manifest::new().contribute(points::SETUP, step)
+        Manifest::new()
     }
 
     fn on_action(
@@ -134,20 +131,4 @@ impl UiPlugin for ChatGptUi {
             url,
         });
     }
-}
-
-/// Onboarding step metadata for ChatGPT; Luau renders the sign-in UI.
-fn step(_: &AtSetup, _: &mut ViewCx<'_, ChatGptUi>) -> Option<SetupView> {
-    Some(SetupView {
-        step: STEP,
-        at: SetupAt::Model,
-        title: "Model".into(),
-        tab: Some("ChatGPT".into()),
-        heading: "Connect heiko to ChatGPT".into(),
-        detail: String::new(),
-        body: Node::stack(Vec::new()),
-        required: true,
-        link: None,
-        disabled: None,
-    })
 }

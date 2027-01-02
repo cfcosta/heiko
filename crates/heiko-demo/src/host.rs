@@ -39,6 +39,20 @@ use tokio::{runtime::Runtime, sync::mpsc};
 /// order they come.
 const SCORES: [f64; 6] = [0.94, 0.41, 0.06, 0.12, 0.33, 0.71];
 
+/// A computer with one key in its environment and no model server, whatever
+/// the one that runs the demo has.
+struct DemoComputer;
+
+impl heiko_keys::Computer for DemoComputer {
+    fn variable(&self, name: &str) -> Option<String> {
+        (name == "ANTHROPIC_API_KEY").then(|| "not-a-key".to_owned())
+    }
+
+    fn servers(&self) -> Vec<heiko_keys::LocalServer> {
+        Vec::new()
+    }
+}
+
 /// The plugins' host halves for the demo.
 pub struct DemoHost {
     cx: UnscopedHostCx,
@@ -105,6 +119,7 @@ impl DemoHost {
             .with(saved)
             .with(ConfigDir(dir.path().join("config")))
             .with(heiko_ui_plugin::SkillsDir(skills))
+            .with(Arc::new(DemoComputer) as Arc<dyn heiko_keys::Computer>)
             .with(heiko_decide::Upstream(decide.clone()))
             .with(decide);
         let (pushes, pushed) = mpsc::unbounded_channel();

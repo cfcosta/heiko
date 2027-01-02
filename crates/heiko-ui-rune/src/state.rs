@@ -334,6 +334,7 @@ pub struct RuneShellState {
     /// Runs for which a `Cancel` request is currently in flight.
     cancelling_runs: HashSet<RunId>,
     pub(crate) repo_filter: SyncedEdit,
+    pub(crate) provider_filter: SyncedEdit,
     pub(crate) pair_address: SyncedEdit,
     pub(crate) pair_code: TextEdit,
     pub search_input: TextEdit,
@@ -457,6 +458,7 @@ impl RuneShellState {
             pair_scope: Revisioned::default(),
             cancelling_runs: HashSet::new(),
             repo_filter: SyncedEdit::default(),
+            provider_filter: SyncedEdit::default(),
             pair_address: SyncedEdit::default(),
             pair_code: TextEdit::new("").secure(),
             search_input: TextEdit::default(),
@@ -576,6 +578,8 @@ impl RuneShellState {
             // `clone_selected`) see what the user typed and never clobber it.
             self.repo_filter
                 .push_to_workspace(|v| ws.fields.repo_filter.set_text(v));
+            self.provider_filter
+                .push_to_workspace(|v| ws.fields.provider_filter.set_text(v));
             self.pair_address
                 .push_to_workspace(|v| ws.fields.pair_address.set_text(v));
             f(&mut ws)
@@ -822,6 +826,8 @@ impl RuneShellState {
         );
         self.repo_filter
             .pull_from_workspace(ws.fields.repo_filter.text().to_owned());
+        self.provider_filter
+            .pull_from_workspace(ws.fields.provider_filter.text().to_owned());
         self.pr_inputs.retain(|(run, id), _| {
             matches!(ws.synced.reviews.get(run), Some(ChangeReview::Draft(p)) if p.id == *id)
         });

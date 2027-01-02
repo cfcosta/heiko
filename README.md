@@ -73,18 +73,18 @@ nix build .#heiko
 open result/Applications/Heiko.app
 ```
 
-For live sessions, [sign in with ChatGPT](docs/reference/chatgpt-sign-in.md)
-using a plan that supports it. You can also connect OpenRouter under
-**Models and accounts** (Google AI Ultra is also supported when
-`HEIKO_GOOGLE_CLIENT_ID` and `HEIKO_GOOGLE_CLIENT_SECRET` are set). To
-enable plugins that use the
+For live sessions, [connect a model](docs/reference/model-providers.md): sign
+in with ChatGPT or OpenRouter, paste an API key of one of 45 providers, or use
+Ollama, LM Studio or another server of your own. (Google AI Ultra is also
+supported when `HEIKO_GOOGLE_CLIENT_ID` and `HEIKO_GOOGLE_CLIENT_SECRET` are
+set.) To enable plugins that use the
 [TypeSafe decider](crates/plugins/heiko-decide/README.md), add a TypeSafe
 key under **Models and accounts**.
 
 ## Start with `ceo`
 
-On first launch, sign in with ChatGPT or OpenRouter (and optionally connect
-GitHub if you want repository work). You land directly in **`ceo`**’s
+On first launch, connect a model. GitHub comes later, if you want repository
+work. You land directly in **`ceo`**’s
 workspace, ready to ask in plain English:
 
 > Build me a job tracker with a pipeline board and follow-up dates, and hire

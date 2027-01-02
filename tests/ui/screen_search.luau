@@ -172,8 +172,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app:assert_route(origin)
 		t.equal(#app:take_events(), 0)
 
-		app:open("welcome")
-		app:assert_hittable("Get started")
+		app:open("setup")
+		app:assert_text("Connect a model")
 	end)
 end
 

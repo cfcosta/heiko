@@ -234,8 +234,8 @@ fn build_demo_api(
         "navigate",
         lua.create_function(move |_, target: String| {
             let effect = match target.as_str() {
-                "setup:welcome" => {
-                    Some(DemoEffect::StartSetup(SetupStep::Welcome))
+                "setup:connect" => {
+                    Some(DemoEffect::StartSetup(SetupStep::Connect))
                 }
                 "setup:repos" => Some(DemoEffect::StartSetup(SetupStep::Repos)),
                 "setup:ready" => {
@@ -308,7 +308,7 @@ mod tests {
         let script = r#"
             local M = {}
             function M.init(demo)
-                demo.navigate("setup:welcome")
+                demo.navigate("setup:connect")
             end
             function M.on_event(demo, ev)
                 if ev == "RefreshRepos" then
@@ -326,6 +326,6 @@ mod tests {
             ScriptedDemoHost::from_source(script, "custom_onboarding.luau")
                 .expect("custom script loads");
         host.init(&mut state, 1).expect("custom script initializes");
-        assert!(state.route_debug().contains("Setup(Welcome)"));
+        assert!(state.route_debug().contains("Setup(Connect)"));
     }
 }

@@ -171,10 +171,11 @@ tagged!(Route, "route" {
     16 => Issue = "issue" { 0 => issue: String },
     17 => Plugin = "plugin" { 0 => address: PageAddress },
     18 => Accounts = "accounts",
+    19 => Connect = "connect",
 });
 
 tagged!(SetupStep, "kind" {
-    0 => Welcome = "welcome",
+    0 => Connect = "connect",
     1 => Repos = "repos",
     2 => Plugin = "plugin" { 0 => package: PackageId, 1 => step: String },
     3 => Cloning = "cloning",

@@ -5,11 +5,16 @@ client's pool and retry allowance. A session owns the settings and input
 cache for one conversation. The agent uses the same `Llm` and `LlmSession`
 traits as a standalone caller.
 
-| Client                   | Route                                            | What carries across turns                                                                            |
-| ------------------------ | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| `client::OpenAi`         | ChatGPT plan, Responses over WebSocket           | The server can retain a previous response on the connection. Eligible turns send only the new input. |
-| `google::Google`         | Google AI plan, Interactions over HTTPS with SSE | Reuse the HTTP pool and locally converted steps. Send the full conversation.                         |
-| `openrouter::OpenRouter` | OpenRouter Responses over HTTPS with SSE         | Reuse the HTTP pool and locally converted Responses items. Send the full input.                      |
+| Client                   | Route                                                                                                  | What carries across turns                                                                            |
+| ------------------------ | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `client::OpenAi`         | ChatGPT plan, Responses over WebSocket                                                                 | The server can retain a previous response on the connection. Eligible turns send only the new input. |
+| `google::Google`         | Google AI plan, Interactions over HTTPS with SSE                                                       | Reuse the HTTP pool and locally converted steps. Send the full conversation.                         |
+| `openrouter::OpenRouter` | OpenRouter Responses over HTTPS with SSE                                                               | Reuse the HTTP pool and locally converted Responses items. Send the full input.                      |
+| `keyed::Keyed`           | Any provider with an API key, or a server: chat completions, Messages or Responses over HTTPS with SSE | Reuse the HTTP pool. Send the full conversation.                                                     |
+
+`providers::providers()` lists the providers that come with heiko and the
+models each one sells. See
+[Model providers](../../docs/reference/model-providers.md).
 
 For OpenAI, `OpenAi::chatgpt` uses WebSockets. The separate
 [`OpenAi::chatgpt_with_http_fallback` constructor](../../docs/decisions/0090-chatgpt-http-fallback.md)

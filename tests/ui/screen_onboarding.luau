@@ -33,61 +33,21 @@ t.screen("a filtered repository list keeps the hidden selection", function(app)
 	app:assert_route("Setup(Cloning)")
 end)
 
-t.screen("first launch connects a model and GitHub remains optional", function(app)
+t.screen("GitHub is asked for on the way to add a repository", function(app)
 	app:desktop()
-	app:open("welcome")
-	app:click("Get started")
-	local after_welcome = app:route()
-	t.equal(after_welcome ~= "Setup(Welcome)", true, "Get started advances past Welcome")
-
-	-- Model step is required (no skip), and shows ChatGPT sign-in.
-	app:open("model")
-	app:assert_text("ChatGPT")
-	app:assert_layout_clean()
-
-	-- Skipping GitHub advances cleanly to Inbox without showing Cancel.
-	app:open("github")
-	app:assert_visible("Skip for now")
-	require("ui").assert_not_hittable(app, "Cancel")
-	app:click("Skip for now")
-	app:assert_route("Home")
-	app:assert_layout_clean()
-
-	-- Already signed in to GitHub lets the user continue cleanly without opening Repos.
-	app:open("github-signed-in")
-	app:take_events()
-	app:assert_text("Signed in to GitHub")
-	app:assert_visible("Continue")
-	app:click("Continue")
-	app:assert_route("Home")
-	for _, ev in ipairs(app:take_events()) do
-		t.equal(ev ~= "RefreshRepos", true, "onboarding Continue must not request RefreshRepos")
-	end
-	app:assert_layout_clean()
-end)
-
-t.screen("onboarding welcome advances to model setup and renders plugin steps", function(app)
-	app:desktop()
-	app:open("welcome")
-	app:assert_layout_clean()
-	app:assert_visible("Get started")
-
-	app:take_events()
-	app:click("Get started")
-	local route = app:route()
-	t.equal(route ~= "Setup(Welcome)", true, "clicking Get started leaves Setup(Welcome), got: " .. route)
-
-	app:open("model")
-	app:assert_layout_clean()
-	app:assert_text("ChatGPT")
-
 	app:open("github")
 	app:assert_layout_clean()
 	app:assert_text("GitHub")
+	require("ui").assert_not_hittable(app, "Skip for now")
+	app:click("Cancel")
+	app:assert_route("Home")
 
-	app:open("repos")
+	app:open("github-signed-in")
+	app:take_events()
+	app:assert_text("Signed in to GitHub")
+	app:click("Continue")
+	app:assert_route("Setup(Repos)")
 	app:assert_layout_clean()
-	app:assert_visible("Cancel")
 
 	app:open("ready")
 	app:assert_layout_clean()
@@ -104,13 +64,11 @@ end)
 t.screen("chatgpt onboarding states render cleanly and sign-in emits PluginAct", function(app)
 	app:desktop()
 
-	-- Signed out state has "Continue with ChatGPT →" button that emits PluginAct.
-	app:open("model")
+	app:open("setup")
 	app:assert_text("ChatGPT")
-	app:assert_visible("Continue with ChatGPT →")
 	app:assert_layout_clean()
 	app:take_events()
-	app:click("Continue with ChatGPT →")
+	app:click("Sign in with ChatGPT")
 	local events = app:take_events()
 	local saw_chatgpt_act = false
 	for _, ev in ipairs(events) do
@@ -118,7 +76,7 @@ t.screen("chatgpt onboarding states render cleanly and sign-in emits PluginAct",
 			saw_chatgpt_act = true
 		end
 	end
-	t.equal(saw_chatgpt_act, true, "clicking Continue with ChatGPT emits heiko-chatgpt PluginAct")
+	t.equal(saw_chatgpt_act, true, "signing in to ChatGPT emits heiko-chatgpt PluginAct")
 
 	-- Other ChatGPT plan states render without layout issues.
 	for _, name in ipairs({ "plan-signing-in", "model-signed-in", "plan-declined", "not-eligible" }) do

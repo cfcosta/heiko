@@ -53,6 +53,16 @@ impl Live {
                     &state.secret_entries.decide,
                 )
             }
+            ui_state::models::connect::ENTRY_SLOT => {
+                native_slots::models::draw_provider_key_entry(
+                    state,
+                    child_frame,
+                    &state.secret_entries.provider,
+                )
+            }
+            ui_state::models::connect::SEARCH_SLOT => {
+                Some(native_slots::setup::provider_search(state, frame.theme))
+            }
             agent_keys::SLOT => agent_keys::draw(
                 state,
                 child_frame,

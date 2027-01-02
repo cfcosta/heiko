@@ -302,7 +302,7 @@ mod tests {
             for route in [
                 Route::board(),
                 Route::Run(run.clone()),
-                Route::Setup(SetupStep::Welcome),
+                Route::Setup(SetupStep::Connect),
             ] {
                 let state = runner.state_mut();
                 state.navigate_workspace(route.clone());
@@ -699,7 +699,7 @@ return ui.root {{
 
         runner
             .state_mut()
-            .navigate_workspace(Route::Setup(SetupStep::Welcome));
+            .navigate_workspace(Route::Setup(SetupStep::Connect));
         runner.invalidate();
         runner.settle();
         assert_eq!(runner.root(), Choice::Installed(below.clone()));

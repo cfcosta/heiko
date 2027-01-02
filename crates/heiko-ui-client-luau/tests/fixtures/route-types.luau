@@ -18,7 +18,7 @@ return ui.root {
 			ui.button("Conversations", nav.go({route = "conversations"}), "conversations"),
 			ui.button("More", nav.go({route = "more"}), "more"),
 			ui.button("Plugins", nav.go({route = "plugins"}), "plugins"),
-			ui.button("Setup welcome", nav.go({route = "setup", step = {kind = "welcome"}}), "setup_welcome"),
+			ui.button("Setup connect", nav.go({route = "setup", step = {kind = "connect"}}), "setup_connect"),
 			ui.button("Setup repos", nav.go({route = "setup", step = {kind = "repos"}}), "setup_repos"),
 			ui.button("Setup plugin", nav.go({route = "setup", step = {kind = "plugin", package = "config", step = "ready"}}), "setup_plugin"),
 			ui.button("Setup cloning", nav.go({route = "setup", step = {kind = "cloning"}}), "setup_cloning"),
@@ -29,6 +29,7 @@ return ui.root {
 			ui.button("Pair unreachable", nav.go({route = "pair", step = "unreachable"}), "pair_unreachable"),
 			ui.button("Pull request", nav.go({route = "pull_request", run = "PR"}), "pull_request"),
 			ui.button("Models", nav.go({route = "models"}), "models"),
+			ui.button("Connect", nav.go({route = "connect"}), "connect"),
 			ui.button("Repositories", nav.go({route = "repositories"}), "repositories"),
 			ui.button("Active", nav.go({route = "active"}), "active"),
 

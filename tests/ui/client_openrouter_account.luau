@@ -21,16 +21,14 @@ t.screen("client_openrouter_account_replays_setup_and_models_lifecycle_and_same_
 	for _, width in { 390, 1440 } do
 		app:fresh()
 		app:resize(width, 900)
-		app:open("client-setup-welcome")
+		app:open("client-setup-connect")
 		if app:root().platform == "phone" then
 			return
 		end
 
 		publish_openrouter(app, { sign_in = { state = "none" }, accounts = json.decode("[]") })
-		click(app, "Get started")
-		click(app, "OpenRouter")
-		owner(app, 'Setup(Plugin(SetupPage { plugin: "heiko-openrouter", step: "sign-in", at: Model }))')
-		app:assert_text("Connect OpenRouter")
+		owner(app, "Setup(Connect)")
+		app:assert_text("Any model, paid per use")
 		app:take_events()
 
 		-- Start -> Waiting -> Cancel -> Retry -> Callback
@@ -107,19 +105,17 @@ t.screen("client_openrouter_account_rejects_late_callback_redacts_tokens_and_blo
 				assert(not element.text:find("Sign in with OpenRouter", 1, true), "actual phone must not expose OpenRouter sign-in")
 			end
 		else
-			app:open("client-setup-welcome")
-			click(app, "Get started")
-			click(app, "OpenRouter")
-			owner(app, 'Setup(Plugin(SetupPage { plugin: "heiko-openrouter", step: "sign-in", at: Model }))')
+			app:open("client-setup-connect")
+			owner(app, "Setup(Connect)")
 			app:take_events()
 
-			-- Switch away to ChatGPT and back: paste buffer must not submit stale callback.
+			-- Leave the page and come back: paste buffer must not submit stale callback.
 			click(app, "openrouter-paste")
 			app:type(CALLBACK_CANARY)
-			click(app, "ChatGPT")
-			owner(app, 'Setup(Plugin(SetupPage { plugin: "heiko-chatgpt", step: "sign-in", at: Model }))')
-			click(app, "OpenRouter")
-			owner(app, 'Setup(Plugin(SetupPage { plugin: "heiko-openrouter", step: "sign-in", at: Model }))')
+			app:open("client-models")
+			app:open("client-setup-connect")
+			owner(app, "Setup(Connect)")
+			app:take_events()
 			click(app, "openrouter-paste")
 			app:key("Enter")
 			quiet(app)

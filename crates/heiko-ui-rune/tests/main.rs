@@ -131,7 +131,7 @@ impl ShellStateMachine {
                 Route::Plugins,
                 Route::Repositories,
                 Route::Active,
-                Route::Setup(SetupStep::Welcome),
+                Route::Setup(SetupStep::Connect),
                 Route::Pair(PairStep::Welcome),
             ])
             .print_as_debug(),

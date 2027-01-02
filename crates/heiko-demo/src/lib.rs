@@ -428,13 +428,6 @@ pub const GITHUB_STEP: SetupStep =
         at: heiko_ui_plugin::points::SetupAt::Forge,
     });
 
-pub const CHATGPT_STEP: SetupStep =
-    SetupStep::Plugin(heiko_ui_state::setup::SetupPage {
-        plugin: heiko_chatgpt::NAME,
-        step: heiko_chatgpt::ui::STEP,
-        at: heiko_ui_plugin::points::SetupAt::Model,
-    });
-
 pub fn chatgpt_data(
     ws: &mut HeadlessWorkspace,
     host: &DemoHost,
@@ -473,6 +466,39 @@ pub fn chatgpt(sign_in: heiko_chatgpt::ui::SignIn) -> heiko_chatgpt::ui::Data {
 pub fn connected() -> heiko_chatgpt::ui::SignIn {
     heiko_chatgpt::ui::SignIn::Connected {
         account: chatgpt_accounts()[0].label.clone(),
+    }
+}
+
+/// What heiko finds on the demo's computer, and the providers in use.
+pub fn model_providers(
+    connected: &[(&str, &str, u32)],
+) -> heiko_ui_plugin::keys::Data {
+    use heiko_ui_plugin::keys::{Connected, Data, Found, Place};
+    Data {
+        connected: connected
+            .iter()
+            .map(|(id, name, models)| Connected {
+                id: (*id).into(),
+                name: (*name).into(),
+                models: *models,
+                address: None,
+            })
+            .collect(),
+        found: vec![
+            Found {
+                id: "anthropic".into(),
+                name: "Anthropic".into(),
+                place: Place::Variable {
+                    variable: "ANTHROPIC_API_KEY".into(),
+                },
+            },
+            Found {
+                id: "ollama".into(),
+                name: "Ollama".into(),
+                place: Place::Running { models: 4 },
+            },
+        ],
+        attempt: None,
     }
 }
 

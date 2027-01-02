@@ -57,7 +57,6 @@ impl UiPlugin for Forge {
                     step: STEP,
                     at: SetupAt::Forge,
                     title: "GitHub".into(),
-                    tab: None,
                     heading: "Sign in with GitHub".into(),
                     detail: "Clone repositories, push changes, and open pull requests.".into(),
                     body: Node::button(
@@ -66,8 +65,6 @@ impl UiPlugin for Forge {
                         "finish",
                         json!({}),
                     ),
-                    required: false,
-                    link: None,
                     disabled: None,
                 })
             },
@@ -105,9 +102,8 @@ impl UiPlugin for Provider {
             |_, view: &mut ViewCx<'_, Self>| {
                 (!*view.data).then(|| SetupView {
                     step: STEP,
-                    at: SetupAt::Model,
+                    at: SetupAt::Extension,
                     title: view.plugin.0.into(),
-                    tab: None,
                     heading: format!("Provider {}", view.plugin.0),
                     detail: String::new(),
                     body: Node::stack([
@@ -125,8 +121,6 @@ impl UiPlugin for Provider {
                             json!({}),
                         ),
                     ]),
-                    required: false,
-                    link: None,
                     disabled: None,
                 })
             },
@@ -158,7 +152,7 @@ fn setup(plugin: &'static str) -> Route {
     Route::Setup(SetupStep::Plugin(heiko_ui_state::setup::SetupPage {
         plugin,
         step: STEP,
-        at: SetupAt::Model,
+        at: SetupAt::Extension,
     }))
 }
 
@@ -239,9 +233,6 @@ return ui.root { id = "window", render = function(window, nav, body, children)
     local setup = window.state and window.state.setup
     if not setup then return body end
     local bar = { ui.button("Try unknown route", nav.go({route = "setup", step = unknown}), "unknown") }
-    for _, row in setup.providers do
-        table.insert(bar, ui.button(row.label, {kind = "setup_select", package = row.step.package, step = row.step.step}, row.label))
-    end
     if setup.skip then table.insert(bar, ui.button(setup.skip, {kind = "setup_skip"}, "skip")) end
     local child = if setup.slot then children[setup.slot] else ui.text("Contribution removed")
     return ui.with_header(ui.stack(bar), child)
@@ -298,7 +289,8 @@ end }
             .any(|el| el.key.as_deref() == Some(INPUT) && el.focused)
     );
     runner.send_key(key(Key::Text("old-secret".into())));
-    click(&mut runner, SECOND);
+    runner.state_mut().navigate_workspace(setup(SECOND));
+    runner.settle();
     assert_eq!(route(&runner), setup(SECOND));
     quiet(&mut runner);
     let late = json!({"copy":"STALE-CODE","advance":true});
@@ -306,7 +298,8 @@ end }
     quiet(&mut runner);
     assert_eq!(route(&runner), setup(SECOND));
 
-    click(&mut runner, FIRST);
+    runner.state_mut().navigate_workspace(setup(FIRST));
+    runner.settle();
     assert_eq!(route(&runner), setup(FIRST));
     let current = connect(&mut runner, FIRST);
     assert_ne!(old, current);
@@ -361,7 +354,7 @@ end }
 }
 
 #[test]
-fn forge_onboarding_step_follows_model_when_disconnected_and_can_be_skipped() {
+fn the_first_run_needs_a_model_then_offers_the_extensions_steps() {
     const FORGE: &str = "setup-forge";
     heiko_ui_state::plugins::install(
         Registry::new().with(Provider(FIRST)).with(Forge(FORGE)),
@@ -369,79 +362,47 @@ fn forge_onboarding_step_follows_model_when_disconnected_and_can_be_skipped() {
     let mut roots = Catalog::default();
     let identity = register_luau_root(
         &mut roots,
-        "setup-forge-test",
+        "setup-first-run-test",
         r#"
 local ui = require("heiko").ui
 return ui.root { id = "window", render = function(window, nav, body, children)
     local setup = window.state and window.state.setup
     if not setup then return body end
-    if setup.current.kind == "welcome" then
-        return ui.button("Get started", { kind = "setup_start" }, "start")
+    if setup.current.kind == "connect" then
+        return ui.button("Go on", { kind = "connect_done" }, "go-on")
     end
     local bar = {}
-    if setup.cancel then table.insert(bar, ui.button(setup.cancel, { kind = "setup_cancel" }, "cancel")) end
     if setup.skip then table.insert(bar, ui.button(setup.skip, { kind = "setup_skip" }, "skip")) end
     local child = if setup.slot then children[setup.slot] else ui.text("Missing")
     return ui.with_header(ui.stack(bar), child)
 end }
 "#,
     );
-    let choice = Choice::Installed(identity);
-    let forge_route =
-        Route::Setup(SetupStep::Plugin(heiko_ui_state::setup::SetupPage {
-            plugin: FORGE,
-            step: STEP,
-            at: SetupAt::Forge,
-        }));
-
     let mut state = RuneShellState::new_workspace(DESKTOP.0);
-    state.update_workspace(|ws| {
-        ws.synced.catalog.pull_requests = false;
-        ((), ws.start_setup(SetupStep::Welcome))
-    });
-    let mut runner =
-        RuneScreenRunner::with_root(state, DESKTOP, &roots, &choice).unwrap();
+    state.update_workspace(|ws| ((), ws.start_setup(SetupStep::Connect)));
+    let mut runner = RuneScreenRunner::with_root(
+        state,
+        DESKTOP,
+        &roots,
+        &Choice::Installed(identity),
+    )
+    .unwrap();
+    runner.settle();
     runner.state_mut().take_workspace_events();
-    runner.settle();
 
-    click(&mut runner, "Get started");
-    assert_eq!(route(&runner), setup(FIRST));
-    // Skipping the only model step advances to the GitHub/forge step.
-    click(&mut runner, "Skip for now");
-    assert_eq!(route(&runner), forge_route);
-    assert!(
-        runner
-            .elements()
-            .iter()
-            .all(|el| el.exiting || el.label.as_deref() != Some("Cancel")),
-        "first-launch GitHub onboarding must not show import Cancel button"
+    click(&mut runner, "Go on");
+    assert_eq!(
+        route(&runner),
+        Route::Setup(SetupStep::Connect),
+        "nothing is connected yet"
     );
-    assert!(has_text(&runner, "Sign in with GitHub"));
-    // Skipping GitHub advances straight to Inbox without requesting repos.
-    click(&mut runner, "Skip for now");
-    assert_eq!(route(&runner), Route::board());
-    quiet(&mut runner);
-
-    // Connecting GitHub during onboarding advances to Inbox without RefreshRepos.
     runner.state_mut().update_workspace(|ws| {
-        ws.synced.catalog.pull_requests = false;
-        ((), ws.start_setup(SetupStep::Welcome))
+        ws.synced.catalog.models.access.signed_in = true;
+        ((), Vec::new())
     });
     runner.settle();
-    click(&mut runner, "Get started");
-    click(&mut runner, "Skip for now");
-    assert_eq!(route(&runner), forge_route);
-    click(&mut runner, "Continue");
-    assert_eq!(route(&runner), Route::board());
-    quiet(&mut runner);
-
-    // Already signed in to GitHub: onboarding skips the forge step automatically.
-    runner.state_mut().update_workspace(|ws| {
-        ws.synced.catalog.pull_requests = true;
-        ((), ws.start_setup(SetupStep::Welcome))
-    });
-    runner.settle();
-    click(&mut runner, "Get started");
+    click(&mut runner, "Go on");
+    assert_eq!(route(&runner), setup(FIRST), "never the forge's step");
     click(&mut runner, "Skip for now");
     assert_eq!(route(&runner), Route::board());
     quiet(&mut runner);

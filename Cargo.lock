@@ -3563,6 +3563,7 @@ dependencies = [
  "heiko-crdt",
  "heiko-decide",
  "heiko-direnv",
+ "heiko-keys",
  "heiko-luau-plugins",
  "heiko-mcp",
  "heiko-net",

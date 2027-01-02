@@ -1,7 +1,6 @@
 //! heiko-openrouter's UI half (ADR 0045): shared sign-in state and actions.
 
 pub use heiko_ui_plugin::provider::{
-    OAUTH_STEP as STEP,
     OAuthAccount as Account,
     OAuthSignIn as SignIn,
 };
@@ -10,14 +9,12 @@ use heiko_ui_plugin::{
     Manifest,
     UiPlugin,
     ViewCx,
-    points::{self, AtSetup, SetupAt, SetupView},
     provider::{PROVIDER, handle_oauth_action},
-    tree::Node,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{LABEL, NAME};
+use crate::NAME;
 
 /// What heiko-openrouter knows across repositories, from its host half.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -60,7 +57,7 @@ impl UiPlugin for OpenRouterUi {
     }
 
     fn manifest(&self) -> Manifest<Self> {
-        Manifest::new().contribute(points::SETUP, step)
+        Manifest::new()
     }
 
     fn on_action(
@@ -73,20 +70,4 @@ impl UiPlugin for OpenRouterUi {
             url,
         });
     }
-}
-
-/// Onboarding step metadata for OpenRouter; Luau renders the sign-in UI.
-fn step(_: &AtSetup, _: &mut ViewCx<'_, OpenRouterUi>) -> Option<SetupView> {
-    Some(SetupView {
-        step: STEP,
-        at: SetupAt::Model,
-        title: LABEL.into(),
-        tab: Some(LABEL.into()),
-        heading: "Connect OpenRouter".into(),
-        detail: String::new(),
-        body: Node::stack(Vec::new()),
-        required: false,
-        link: None,
-        disabled: None,
-    })
 }

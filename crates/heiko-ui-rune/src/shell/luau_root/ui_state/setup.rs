@@ -8,7 +8,6 @@ use heiko_ui_client::bridge::state::setup::{
     SettingsPanelState,
     SetupClonePhase,
     SetupCloneRow,
-    SetupProviderChoice,
     SetupReadyState,
     SetupRepoRow,
     SetupReposFetchState,
@@ -17,7 +16,6 @@ use heiko_ui_client::bridge::state::setup::{
     SetupStepRef,
 };
 use heiko_ui_data::format::counted;
-use heiko_ui_plugin::points::SetupAt;
 use heiko_ui_state::{
     pairing::{PairStep, Progress as PairProgress},
     route::Route,
@@ -72,7 +70,7 @@ pub(super) fn populate(state: &RuneShellState, map: &mut Map<String, Value>) {
 
 fn step_ref(step: SetupStep) -> SetupStepRef {
     match step {
-        SetupStep::Welcome => SetupStepRef::Welcome,
+        SetupStep::Connect => SetupStepRef::Connect,
         SetupStep::Repos => SetupStepRef::Repos,
         SetupStep::Cloning => SetupStepRef::Ready,
         SetupStep::Plugin(SetupPage { plugin, step, .. }) => {
@@ -97,26 +95,10 @@ fn capture_setup(
         .iter()
         .find(|(page, _)| SetupStep::Plugin(*page) == current)
         .map(|(_, view)| view);
-    let providers: Vec<SetupProviderChoice> =
-        if active.is_some_and(|view| view.at == SetupAt::Model) {
-            contributions
-                .iter()
-                .filter(|(_, view)| view.at == SetupAt::Model)
-                .map(|(step, view)| SetupProviderChoice {
-                    step: step_ref(SetupStep::Plugin(*step)),
-                    label: provider_name(view).to_owned(),
-                    disabled: view.disabled.clone(),
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
     let provider = active.filter(|view| view.disabled.is_none());
     let skip = match (&current, provider) {
         (SetupStep::Plugin(_), None) => Some("Continue"),
-        (SetupStep::Plugin(_), Some(view))
-            if !view.required && !setup_import =>
-        {
+        (SetupStep::Plugin(_), Some(_)) if !setup_import => {
             Some("Skip for now")
         }
         _ => None,
@@ -125,7 +107,6 @@ fn capture_setup(
         current: step_ref(current),
         revision: state.setup_revision().to_string(),
         in_app: setup_import,
-        providers,
         cancel: (setup_import && current != SetupStep::Cloning)
             .then_some("Cancel"),
         skip,
@@ -353,11 +334,4 @@ fn capture_settings(
             Some(format!("Plugin '{plugin}' is not installed.")),
         ),
     })
-}
-
-fn provider_name(view: &heiko_ui_plugin::points::SetupView) -> String {
-    view.tab
-        .clone()
-        .filter(|tab| !tab.is_empty())
-        .unwrap_or_else(|| view.title.clone())
 }

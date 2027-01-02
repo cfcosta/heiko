@@ -219,17 +219,28 @@ pub static SCREENS: &[(&str, Screen)] = &[
         );
     }),
     ("issue", |ws, _| nav(ws, Route::issue("is-3f2a"))),
-    // Onboarding steps
-    ("welcome", open_welcome),
-    ("setup", open_welcome),
+    // The first run, and adding a repository
+    ("setup", |ws, host| {
+        chatgpt_at(ws, host, heiko_chatgpt::ui::SignIn::None)
+    }),
+    ("provider-failed", |ws, host| {
+        chatgpt_at(ws, host, heiko_chatgpt::ui::SignIn::None);
+        let mut data = crate::model_providers(&[]);
+        data.attempt = Some(heiko_ui_plugin::keys::Attempt {
+            id: Some("groq".into()),
+            name: "Groq".into(),
+            error: Some("Groq did not accept this key.".into()),
+        });
+        pin_providers(ws, host, data);
+    }),
+    // The same page in an app that is set up.
+    ("add-provider", |ws, host| {
+        nav(ws, Route::Models);
+        pin_providers(ws, host, crate::model_providers(&[("groq", "Groq", 3)]));
+        nav(ws, Route::Connect);
+    }),
     ("github", |ws, host| {
         github_step(ws, host, github::State::of(github::SignIn::Waiting))
-    }),
-    // The same sign-in, on the way to add a repository.
-    ("repo-sign-in", |ws, host| {
-        github_sign_in(ws, host, github::State::of(github::SignIn::Waiting));
-        let _ = ws.start_setup(SetupStep::Repos);
-        nav(ws, Route::Setup(GITHUB_STEP));
     }),
     ("token", |ws, host| {
         github_step(
@@ -243,9 +254,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
     }),
     ("github-signed-in", |ws, host| {
         github_step(ws, host, signed_in())
-    }),
-    ("model", |ws, host| {
-        chatgpt_at(ws, host, heiko_chatgpt::ui::SignIn::None)
     }),
     ("plan-signing-in", |ws, host| {
         chatgpt_at(
@@ -364,10 +372,6 @@ fn open_issues_board(ws: &mut HeadlessWorkspace, _: &DemoHost) {
     nav(ws, Route::board());
 }
 
-fn open_welcome(ws: &mut HeadlessWorkspace, _: &DemoHost) {
-    setup_at(ws, SetupStep::Welcome);
-}
-
 fn open_run_investigating(ws: &mut HeadlessWorkspace, _: &DemoHost) {
     let run = rid("last-day-audit");
     if !ws.synced.runs.iter().any(|r| r.id == run) {
@@ -408,6 +412,19 @@ fn pin_plugin_data(
     {
         host.pin(info, data);
     }
+}
+
+fn pin_providers(
+    ws: &mut HeadlessWorkspace,
+    host: &DemoHost,
+    data: heiko_ui_plugin::keys::Data,
+) {
+    pin_plugin_data(
+        ws,
+        host,
+        heiko_ui_plugin::keys::NAME,
+        PluginValue::typed(data),
+    );
 }
 
 fn set_ui_state(
@@ -561,6 +578,9 @@ fn chatgpt_at(
     host: &DemoHost,
     sign_in: heiko_chatgpt::ui::SignIn,
 ) {
+    ws.synced.catalog.models.access.signed_in =
+        matches!(sign_in, heiko_chatgpt::ui::SignIn::Connected { .. });
+    pin_providers(ws, host, crate::model_providers(&[]));
     let data = if matches!(sign_in, heiko_chatgpt::ui::SignIn::None) {
         heiko_chatgpt::ui::Data {
             sign_in,
@@ -570,7 +590,7 @@ fn chatgpt_at(
         chatgpt(sign_in)
     };
     pin_plugin_data(ws, host, heiko_chatgpt::NAME, PluginValue::typed(data));
-    setup_at(ws, CHATGPT_STEP);
+    setup_at(ws, SetupStep::Connect);
 }
 
 fn github_step(
@@ -579,7 +599,9 @@ fn github_step(
     state: github::State,
 ) {
     github_sign_in(ws, host, state);
-    setup_at(ws, GITHUB_STEP);
+    nav(ws, Route::board());
+    let _ = ws.start_setup(SetupStep::Repos);
+    nav(ws, Route::Setup(GITHUB_STEP));
 }
 
 fn outbox() -> Vec<heiko_ui_state::pairing::Waiting> {

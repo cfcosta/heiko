@@ -262,8 +262,6 @@ pub fn refusal_stopped(
     })
 }
 
-/// Standard setup step id shared by OAuth provider plugins.
-pub const OAUTH_STEP: &str = "sign-in";
 /// Standard button click action name shared by OAuth provider plugins.
 pub const OAUTH_CLICK: &str = "click";
 /// Standard pasted-redirect submit action name shared by OAuth provider plugins.

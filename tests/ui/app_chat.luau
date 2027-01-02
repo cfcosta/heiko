@@ -210,6 +210,8 @@ t.screen_machine("app_chat the menu is the agents that the last word can name", 
 			t.assume(#m.want == 0)
 			ui.click_button(m.app, "Mention an agent")
 			m.app:click("app-message")
+			-- A click puts the cursor where it lands in a long line.
+			m.app:key("end")
 			m.listed = true
 		end,
 		escape = function(m)

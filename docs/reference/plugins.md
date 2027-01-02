@@ -506,9 +506,6 @@ change (heiko-decide gives `heiko.decide` only while a key is saved);
 `heiko.vcs` (heiko-vcs), `heiko.store` (heiko-sqlite) and
 `heiko.provider` (heiko-chatgpt). The Luau host fills `heiko.forge` and
 `heiko.notify` for heiko-github and heiko-notify respectively.
-A plugin's setup step may come first
-(`SetupAt::Model`), be `required`, and say how its link to a service
-stands (`SetupView::link`), which the handshake above it draws.
 
 - **The host half.** A plugin whose host half brings what the
   interface does not need keeps it in a crate of its own,
@@ -764,9 +761,9 @@ stands (`SetupView::link`), which the handshake above it draws.
   plugin's catalog data, for news that is not a job. The phone has no
   status bar and shows neither, as it shows no import news today.
 - **First-run setup** collects `SetupView` contributions at `points::SETUP`.
-  Model providers use `SetupAt::Model`. Optional setup pages use
-  `SetupAt::Extension`. First sign-in opens the team without requiring
-  a checkout. When a person chooses to add a repository, the import flow
+  Optional setup pages use `SetupAt::Extension` and come after the page that
+  [connects a model](model-providers.md), which is heiko's own. A connected
+  model opens the team without requiring a checkout. When a person chooses to add a repository, the import flow
   uses `SetupAt::Forge` for sign-in, then shows the picker and clone
   progress. The picker keeps its selection local.
   Each contribution supplies a stable `step`, a `title` for the step bar,

@@ -36,8 +36,6 @@ use super::{
 };
 use crate::state::RuneShellState;
 
-const SIGN_IN_STEP: &str = "sign-in";
-
 const COMMON_SENSITIVE_TOKENS: &[&str] = &[
     "oauth2callback",
     "code=",
@@ -306,8 +304,6 @@ pub(crate) struct View {
     pub(crate) can_reauth: Option<bool>,
     pub(crate) can_cancel: bool,
     pub(crate) can_sign_out: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) can_continue: Option<bool>,
     pub(crate) has_signin_slot: bool,
 }
 
@@ -529,12 +525,6 @@ impl<P: OAuthProvider> ProviderTracker<P> {
         self.inner
             .cancel_active_attempt(P::CONFIG, state, waiting_digest);
     }
-
-    pub(crate) fn on_leave(&mut self, state: &mut RuneShellState) {
-        self.inner.active_placement = None;
-        self.inner.active_account = None;
-        self.inner.cancel_active_attempt(P::CONFIG, state, None);
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -611,9 +601,7 @@ impl OAuthProviderConfig {
 
     fn placement(&self, route: &Route) -> Option<Placement> {
         match route {
-            Route::Setup(SetupStep::Plugin(
-                heiko_ui_state::setup::SetupPage { plugin, step, .. },
-            )) if *plugin == self.plugin && *step == SIGN_IN_STEP => {
+            Route::Connect | Route::Setup(SetupStep::Connect) => {
                 Some(Placement::Setup)
             }
             Route::Models | Route::Accounts => Some(Placement::Models),
@@ -956,9 +944,6 @@ fn project<P: OAuthProvider>(
         ),
         can_cancel,
         can_sign_out,
-        can_continue: is_chatgpt.then_some(
-            placement == Placement::Setup && phase == SignInPhase::Connected,
-        ),
         has_signin_slot,
     };
 

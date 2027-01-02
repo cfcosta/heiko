@@ -9,6 +9,7 @@ use crate::{
     shell::luau_root::oauth_adapter::{OAuthProvider, ProviderIndex},
 };
 
+pub(crate) mod connect;
 pub(crate) mod decide_settings;
 pub(crate) mod models_page;
 
@@ -101,6 +102,11 @@ pub(super) fn populate(
         map,
         "decide_settings",
         state.with_workspace(|ws| decide_settings::capture(state, ws)),
+    );
+    super::insert_opt(
+        map,
+        "connect",
+        state.with_workspace(|ws| connect::capture(state, ws)),
     );
     Panels {
         accounts: account_rows,

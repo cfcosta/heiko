@@ -14,7 +14,7 @@ use heiko_ui_state::{
 use crate::{
     RuneShellState,
     effect::ShellEffect,
-    plugins::{plugin_setup_meta, plugin_setup_steps},
+    plugins::plugin_setup_meta,
     shell::luau_root::{
         canonical_digest as digest,
         native_slots::phones_management,
@@ -28,17 +28,6 @@ pub(super) fn apply(
     event: SetupDispatchEvent,
 ) {
     match event {
-        SetupDispatchEvent::SetupStart => {
-            if state.with_workspace(|ws| {
-                ws.route() == &Route::Setup(SetupStep::Welcome)
-            }) {
-                let meta = plugin_setup_meta(state);
-                state.update_workspace(|ws| ((), ws.start_setup_steps(&meta)));
-            }
-        }
-        SetupDispatchEvent::SetupSelect { package, step } => {
-            apply_setup_select(state, &package, &step);
-        }
         SetupDispatchEvent::SetupSkip => apply_setup_skip(state),
         SetupDispatchEvent::SetupCancel => {
             if state.with_workspace(|ws| ws.is_setup_import()) {
@@ -137,29 +126,12 @@ pub(super) fn apply(
     }
 }
 
-fn apply_setup_select(state: &mut RuneShellState, package: &str, step: &str) {
-    let pages = plugin_setup_meta(state);
-    if let Some(chosen) = pages
-        .iter()
-        .find(|s| s.page.plugin == package && s.page.step == step)
-    {
-        state.update_workspace(|ws| {
-            ((), ws.select_setup_step(chosen.page, &pages))
-        });
-    }
-}
-
 fn apply_setup_skip(state: &mut RuneShellState) {
     let Route::Setup(SetupStep::Plugin(page)) =
         state.with_workspace(|ws| ws.route().clone())
     else {
         return;
     };
-    if plugin_setup_steps(state).iter().any(|(candidate, view)| {
-        *candidate == page && view.disabled.is_none() && view.required
-    }) {
-        return;
-    }
     let pages = plugin_setup_meta(state);
     state.update_workspace(|ws| {
         ((), ws.skip_plugin_setup_step(page.plugin, &pages))

@@ -1,4 +1,4 @@
--- Switch away and back before choosing an account. Only the explicit
+-- Leave the page and come back before choosing an account. Only the explicit
 -- plan-use button may grant consent. The host is simulated throughout.
 local t = require("heiko").test
 local ui = require("ui")
@@ -9,7 +9,7 @@ local click = ui.click
 local quiet = ui.quiet
 
 local choices = {
-	{ "model", "Continue with ChatGPT →", false },
+	{ "setup", "Sign in with ChatGPT", false },
 	{ "plan-declined", "Enable ChatGPT plan use", true },
 	{ "plan-declined", "Use another account", false },
 	{ "not-eligible", "Use another ChatGPT account", false },
@@ -21,15 +21,13 @@ local function roundTrip(app, phone, choice, switches)
 	app:open(choice[1])
 	app:take_events()
 	for _ = 1, switches do
-		click(app, "OpenRouter")
-		app:assert_route('Setup(Plugin(SetupPage { plugin: "heiko-openrouter", step: "sign-in", at: Model }))')
-		quiet(app)
+		app:open("client-models")
 		phone = not phone
 		if phone then app:phone() else app:desktop() end
-		click(app, "ChatGPT")
-		app:assert_route('Setup(Plugin(SetupPage { plugin: "heiko-chatgpt", step: "sign-in", at: Model }))')
+		app:open("client-setup-connect")
+		app:assert_route("Setup(Connect)")
 		app:assert_layout_clean()
-		quiet(app)
+		app:take_events()
 	end
 	click(app, choice[2])
 	local events = app:take_events()
@@ -47,6 +45,6 @@ for _, choice in ipairs(choices) do
 	end)
 end
 
-t.screen_property("provider workflow preserves the selected sign-in intent across tab and layout changes", function(draw, app)
+t.screen_property("provider workflow preserves the selected sign-in intent across page and layout changes", function(draw, app)
 	roundTrip(app, draw(g.booleans()), choices[draw(g.integers({ min = 1, max = #choices }))], draw(g.integers({ min = 1, max = 4 })))
 end, { cases = 12 })

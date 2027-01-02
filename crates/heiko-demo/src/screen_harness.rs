@@ -770,8 +770,8 @@ impl RuneSession {
                     let setup = &client["setup-".len()..];
                     let state = self.runner.state_mut();
                     match setup {
-                        "welcome" => state.update_workspace(|ws| {
-                            (true, ws.start_setup(SetupStep::Welcome))
+                        "connect" => state.update_workspace(|ws| {
+                            (true, ws.start_setup(SetupStep::Connect))
                         }),
                         "repos" => state.update_workspace(|ws| {
                             (true, ws.start_setup(SetupStep::Repos))
@@ -782,7 +782,7 @@ impl RuneSession {
                                 ws.start_setup(SetupStep::Plugin(heiko_ui_state::setup::SetupPage {
                                     plugin: "removed-provider",
                                     step: "removed-sign-in",
-                                at:heiko_ui_plugin::points::SetupAt::Model,})),
+                                at:heiko_ui_plugin::points::SetupAt::Extension,})),
                             )
                         }),
                         _ => self.host.as_ref().is_some_and(|host| {
@@ -954,7 +954,7 @@ impl RuneSession {
                 let mut ws =
                     HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
                 let _ =
-                    ws.start_setup(heiko_ui_state::setup::SetupStep::Welcome);
+                    ws.start_setup(heiko_ui_state::setup::SetupStep::Connect);
                 self.runner = build_runner(&self.profile, ws)?;
                 self.settle();
                 Ok(Value::Null)
@@ -1307,6 +1307,8 @@ fn parse_key_event(keystrokes: &str) -> Result<KeyEvent, String> {
         K::Right => Key::Right,
         K::Up => Key::Up,
         K::Down => Key::Down,
+        K::Home => Key::Home,
+        K::End => Key::End,
         other => return Err(format!("Unsupported screen key {other:?}")),
     };
     Ok(KeyEvent { key, mods })
