@@ -114,6 +114,7 @@ end
 
 return heiko.plugin({
 	uses = {
+		github = true,
 		network = endpoints.hosts,
 		secrets = { github.SECRET },
 		store = true,

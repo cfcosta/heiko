@@ -1871,6 +1871,7 @@ local STD_PARTS: { string } = table.freeze({
 	"search",
 	"files",
 	"http",
+	"github",
 	"decide",
 	"infer",
 	"clock",

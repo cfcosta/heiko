@@ -118,7 +118,7 @@ pub const HEIKO_ACTOR_MODULE: &str = include_str!("heiko_actor.luau");
 pub const STD: &str = "heiko-std";
 /// Its parts: `src/<part>.luau` there, installed into `heiko` as the
 /// module `heiko_<part>`. No plugin may name a file of its own so.
-pub const STD_PARTS: [&str; 15] = [
+pub const STD_PARTS: [&str; 16] = [
     "text",
     "schema",
     "args",
@@ -129,6 +129,7 @@ pub const STD_PARTS: [&str; 15] = [
     "search",
     "files",
     "http",
+    "github",
     "decide",
     "infer",
     "clock",

@@ -140,8 +140,8 @@ t.case("a pull request opens and asks its reviewers", function()
 		r:forge("open_pull", { repo = "o/r", title = "T", body = "B", head = "h", expected_head = "abc", base = "main", draft = false, reviewers = { "ann" } }),
 		{ number = 42, url = "https://github.com/o/r/pull/42" }
 	)
-	t.equal(json.decode(asked[1].body), { title = "T", body = "B\n\n<!-- heiko:publication h@abc -->", head = "h", base = "main", draft = false })
-	t.equal(json.decode(asked[2].body), { reviewers = { "ann" } })
+	t.equal(asked[1].body, { title = "T", body = "B\n\n<!-- heiko:publication h@abc -->", head = "h", base = "main", draft = false })
+	t.equal(asked[2].body, { reviewers = { "ann" } })
 	local refused = h.authed({ ["POST /repos/o/r/pulls"] = { status = 403, json = { message = "Resource not accessible" } } })
 	t.errors(function()
 		refused:forge("open_pull", { repo = "o/r", title = "T", body = "", head = "h", expected_head = "abc", base = "main" })
@@ -455,7 +455,7 @@ t.case("merge_pull and fetch_issue talk to GitHub's REST endpoints", function()
 		r:forge("merge_pull", { repo = "o/r", number = 10, sha = "sha10", method = "squash" }),
 		{ sha = "merged-sha" }
 	)
-	t.equal(json.decode(asked[1].body), { sha = "sha10", merge_method = "squash" })
+	t.equal(asked[1].body, { sha = "sha10", merge_method = "squash" })
 	t.equal(r:forge("fetch_issue", { repo = "o/r", number = 7 }), {
 		number = 7,
 		title = "Review an issue",

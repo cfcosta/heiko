@@ -1,6 +1,5 @@
--- Shared test fixtures and fake GitHub HTTP router for `plugins/heiko-github/tests/`.
--- Pure Luau with no top-level `heiko.test` access so non-test plugin loaders
--- can also load `src/` cleanly.
+-- Shared test fixtures for `plugins/heiko-github/tests/`, built on
+-- `heiko.github.fake` from `heiko-std`.
 local heiko = require("heiko")
 
 local M = {}
@@ -23,20 +22,19 @@ function M.path(url)
 	return string.match(url, "^https?://[^/]+(/.*)$") or url
 end
 
--- A fake GitHub: each request is answered by `routes`, by its method and
--- the path after the host, and recorded in `asked`.
+-- A fake GitHub router backed by `heiko.github.fake`, usable for both OAuth
+-- `http` requests (`url`) and `heiko.github` API requests (`path`).
 function M.route(routes)
-	local asked = {}
-	return function(request)
-		local path = M.path(request.url)
-		local key = request.method .. " " .. path
-		table.insert(asked, { method = request.method, path = path, body = request.body, key = key })
-		local answer = routes[key]
-		if type(answer) == "function" then
-			return answer(request, #asked)
+	local fake = heiko.github.fake({ routes = routes })
+	local function dispatch(request)
+		if request.path == nil and type(request.url) == "string" then
+			local normalized = table.clone(request)
+			normalized.path = M.path(request.url)
+			return fake.handler(normalized)
 		end
-		return answer or { status = 404, json = { message = "Not Found" } }
-	end, asked
+		return fake.handler(request)
+	end
+	return dispatch, fake.asked
 end
 
 function M.repo(name, pushed)
@@ -48,12 +46,15 @@ function M.repo(name, pushed)
 end
 
 function M.authed(routes)
-	local http, asked = M.route(routes)
-	return heiko.test.run({ http = http, secrets = { github = true } }), asked
+	local dispatch, asked = M.route(routes)
+	return heiko.test.run({ http = dispatch, github = dispatch, secrets = { github = true } }), asked
 end
 
 function M.run(spec)
 	spec.now = spec.now or M.START
+	if spec.http ~= nil and spec.github == nil then
+		spec.github = spec.http
+	end
 	return heiko.test.run(spec)
 end
 

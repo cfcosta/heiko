@@ -13,6 +13,7 @@ return heiko.plugin({
 		owner_stores = true,
 		decide = true,
 		infer = true,
+		github = true,
 		files = { "workspace", { "data/heiko-std", write = true } },
 		network = { "example.com" },
 	},

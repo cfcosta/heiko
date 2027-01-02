@@ -11,10 +11,10 @@ local github = {}
 github.SECRET = "github"
 
 -- Items per page of a GitHub list: its maximum.
-github.PER_PAGE = 100
+github.PER_PAGE = heiko.github.PER_PAGE
 
 -- Safety cap on pagination loops.
-github.MAX_PAGES = 50
+github.MAX_PAGES = heiko.github.MAX_PAGES
 
 -- Where to give the app access to more repositories.
 function github.install_url()
@@ -22,13 +22,7 @@ function github.install_url()
 end
 
 -- `application/x-www-form-urlencoded` for one value.
-function github.encode(value)
-	return (
-		string.gsub(value, "[^A-Za-z0-9%-_%.~]", function(char)
-			return string.format("%%%02X", string.byte(char))
-		end)
-	)
-end
+github.encode = heiko.github.encode
 
 local function form(fields)
 	local parts = {}
@@ -75,27 +69,17 @@ local function post_form(path, fields, keep)
 	return answer.json, answer.kept
 end
 
--- A request to GitHub's API with the sign-in's token: its status and the
+-- A request to GitHub's API through `heiko.github`: its status and the
 -- JSON it answers (nil when it is none).
 local function api(method, path, body)
-	local headers = {
-		accept = "application/vnd.github+json",
-		authorization = "Bearer " .. heiko.secret(github.SECRET),
-		["x-github-api-version"] = "2022-11-28",
-	}
-	if body ~= nil then
-		headers["content-type"] = "application/json"
+	local res, err = heiko.github.rest(method, path, { body = body })
+	if res == nil then
+		local message = if type(err) == "table" and type(err.message) == "string"
+			then err.message
+			else tostring(err)
+		error("Cannot reach GitHub: " .. message, 0)
 	end
-	local answer, err = heiko.http.request({
-		method = method,
-		url = endpoints.api .. path,
-		headers = headers,
-		body = body and json.encode(body) or nil,
-	})
-	if answer == nil then
-		error("Cannot reach GitHub: " .. tostring(err), 0)
-	end
-	return answer.status, answer.json
+	return res.status, res.data
 end
 
 -- Starts a device sign-in: `{ device_code, user_code, verification_uri,
@@ -157,40 +141,28 @@ function github.user()
 	error("GitHub answered " .. tostring(status) .. " for the account", 0)
 end
 
--- Every item of a paged list: `path` page by page, until a page comes
--- back short. `key` names the array in each page, or nil when the page
--- is it. Nil and the status of a page that failed.
+-- Every item of a paged list through `heiko.github.pages`: nil and the
+-- status of a page that failed.
 local function all_pages(path, key, strict)
-	local join = string.find(path, "?", 1, true) and "&" or "?"
-	local items = {}
-	local page = 1
-	while page <= github.MAX_PAGES do
-		local status, value = api("GET", path .. join .. "per_page=" .. github.PER_PAGE .. "&page=" .. page)
-		if status ~= 200 then
-			return nil, status
-		end
-		local list = if key and type(value) == "table" then value[key] else value
-		if strict and not heiko.values.is_array(list) then
-			error("Invalid GitHub response list", 0)
-		end
-		if type(list) ~= "table" then
-			list = {}
-		end
-		for _, item in ipairs(list) do
-			table.insert(items, item)
-		end
-		if #list < github.PER_PAGE then
-			if strict and key and value.total_count ~= #items then
-				error("Incomplete GitHub check runs", 0)
-			end
-			return items
-		end
-		page += 1
+	local items, err = heiko.github.pages(path, {
+		key = key,
+		per_page = github.PER_PAGE,
+		max_pages = github.MAX_PAGES,
+		strict = strict,
+	})
+	if items ~= nil then
+		return items
 	end
-	if strict then
-		error("Too many pages to verify this pull request", 0)
+	if type(err) == "table" and err.kind == "http_status" then
+		return nil, err.status
 	end
-	return items
+	local message = if type(err) == "table" and type(err.message) == "string"
+		then err.message
+		else tostring(err)
+	if message == "Incomplete GitHub paginated result" and key == "check_runs" then
+		error("Incomplete GitHub check runs", 0)
+	end
+	error(message, 0)
 end
 
 local function str_field(tbl, key, fallback)

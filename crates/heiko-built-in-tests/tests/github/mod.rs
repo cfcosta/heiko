@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 /// store and its store of the app of its own.
 pub struct Luau {
     pub loaded: Loaded,
+    pub base: String,
     pub secrets: PathBuf,
     pub store: std::sync::Arc<heiko_luau_plugins::store::Kv>,
     pub now: std::cell::Cell<i64>,
@@ -42,7 +43,7 @@ impl Luau {
         std::fs::write(
             package.join("src/endpoints.luau"),
             format!(
-                "return {{ web = {base:?}, api = {base:?}, hosts = {{ {host:?} }}, \
+                "return {{ web = {base:?}, hosts = {{ {host:?} }}, \
                  client_id = \"Iv23lisaZLq1FOECQUNe\", app_slug = \"ascend-repository-cfcosta\" }}\n"
             ),
         )
@@ -60,6 +61,7 @@ impl Luau {
         });
         Self {
             loaded,
+            base: base.to_owned(),
             secrets: dir.path().join("secrets.json"),
             store,
             now: std::cell::Cell::new(1_794_302_400),
@@ -102,6 +104,10 @@ impl Luau {
             settings: json!({}),
             state: json!({}),
             secrets: Some(self.secrets.clone()),
+            github: Some(heiko_net::github::GithubTransport::with_base(
+                self.base.clone(),
+                Some(heiko_net::secrets::SecretStore::new(&self.secrets)),
+            )),
             app: heiko_luau_plugins::runtime::Data {
                 store: Some(self.store.clone()),
                 search: None,

@@ -333,6 +333,25 @@ type HeikoHttp = {
 	request: (request: HttpRequest) -> (HttpResponse?, string?),
 }
 
+type HeikoGithub = {
+	PER_PAGE: number,
+	MAX_PAGES: number,
+	encode: (value: any) -> string,
+	encode_query: (params: { [string]: any }?) -> string,
+	next_link: (link_header: string?) -> string?,
+	parse_ref: (text: string?, default_repo: string?) -> { repo: string?, number: number, kind: string? }?,
+	format_ref: (repo: string, number: number) -> string,
+	remote_to_repo: (url: string?) -> string?,
+	parse_tasks: (body: string?) -> { { text: string, done: boolean, line: number } },
+	toggle_task: (body: string, index: number, done: boolean) -> (string, boolean),
+	rest: (method: string, path: string, opts: { [string]: any }?) -> (GithubResponse?, any?),
+	pages: (path: string, opts: { [string]: any }?) -> ({ any }?, any?, { pages: number, truncated: boolean, rate_limit: GithubRateLimit }?),
+	graphql: (query: string, vars: { [string]: any }?, opts: { [string]: any }?) -> (any?, any?),
+	graphql_pages: (query: string, vars: { [string]: any }?, opts: { [string]: any }) -> ({ any }?, any?, { pages: number, truncated: boolean }?),
+	download_log: (repo: string, job_id: number, opts: { tail_lines: number?, timeout: number? }?) -> (GithubLogResponse?, any?),
+	fake: (seed: { [string]: any }?) -> { [string]: any },
+}
+
 type HeikoSchema = {
 	string: (description: (string | { [string]: any })?, opts: { [string]: any }?) -> { [string]: any },
 	integer: (description: (string | { [string]: any })?, opts: { [string]: any }?) -> { [string]: any },
@@ -853,6 +872,7 @@ export type Heiko = {
 	},
 	files: HeikoFiles,
 	http: HeikoHttp,
+	github: HeikoGithub,
 	time: HeikoTime,
 	decide: HeikoDecide,
 	compaction: HeikoCompaction,
