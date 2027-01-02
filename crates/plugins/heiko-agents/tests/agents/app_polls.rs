@@ -171,7 +171,7 @@ fn follow_ups_remind_once_per_day_even_after_dismissal_and_restart() {
 }
 
 #[test]
-fn program_tests_require_one_poll_source_and_a_published_app_of_ones_own() {
+fn program_tests_require_one_poll_source_and_a_published_app() {
     let f = customers();
     block_on_io(common::register(
         &f.agents,
@@ -200,7 +200,8 @@ return require("heiko").agent {{triggers={{watch={{every="15m", poll={{{poll}}},
     let app = "app='customers'";
     let notify = "notify=function(snapshot) return nil end";
     test("greet", app, notify).unwrap();
-    assert!(test("other", app, notify).is_err());
+    // Apps belong to no agent, so any program can watch one.
+    test("other", app, notify).unwrap();
     for (poll, mode) in [
         ("app='missing'", notify),
         ("app='customers', owner='other'", notify),

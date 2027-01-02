@@ -1327,15 +1327,17 @@ mod tests {
             "id": agent, "name": "Milo", "purpose": "Track inventory",
             "status": {"state": "waiting"}, "triggers": [],
             "used_today": 0, "grant": {"since": 86400, "tokens": 0}, "queued": 0,
-            "apps": [{
+        }], "apps": [{
                 "installation": "0199b283-f06a-722b-8c75-476700ee0210",
+                "made_by": agent, "edited": {
+                    "at": 0, "by": {"kind": "agent", "agent": agent}
+                },
                 "target": target, "can_revert": false,
                 "view": {"title": "Inventory", "pages": [{
                     "title": "Supplies", "body": {
                         "piece": "button", "label": "Restock", "action": "order"
                     }
                 }]}
-            }]
         }]}).into());
         let update = HostUpdate::catalog(catalog).for_phones().unwrap();
         phone.apply_remote_out(RemoteOut::Host(update));
@@ -1369,8 +1371,8 @@ mod tests {
         assert_eq!(
             action,
             &json!({
-                "act": "for", "agent": agent,
-                "operation": {"submit_app": {"target": target, "page": 1, "button": 1, "fields": {}}}
+                "act": "app",
+                "submit": {"target": target, "page": 1, "button": 1, "fields": {}}
             })
         );
 
@@ -2942,7 +2944,7 @@ return {
             agents
                 .registry()
                 .publish_app(
-                    identity.id,
+                    identity.id.into(),
                     serde_json::from_value(saved["revision"].clone()).unwrap(),
                 )
                 .await

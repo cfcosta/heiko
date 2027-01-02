@@ -133,7 +133,7 @@ pub enum Command {
         to: AgentName,
         key: work::RequestKey,
         brief: work::Brief,
-        app: Option<apps::Target>,
+        app: Option<apps::AppId>,
     },
     Receipt {
         key: work::RequestKey,
@@ -394,7 +394,7 @@ impl TryFrom<Vec<String>> for Choices {
 mod tests {
     use serde_json::json;
 
-    use super::{MAX_TEXT, MessageText, work::Answer};
+    use super::{MAX_TEXT, MessageText};
 
     #[test]
     fn offered_answers_share_message_parsing_and_keep_the_first_spelling() {
@@ -416,35 +416,6 @@ mod tests {
         assert!(NoticeKind::question(vec!["💬".repeat(MAX_TEXT + 1)]).is_err());
     }
 
-    /// A result is a result: a proposal's summary has the same room and
-    /// the same rule as a reply, in the command and in the stored answer.
-    #[hegel::test(test_cases = 200)]
-    fn a_proposal_takes_any_summary_that_a_reply_takes(tc: hegel::TestCase) {
-        use hegel::generators as gs;
-
-        let part = tc.draw(gs::text().max_size(200));
-        let times = tc.draw(gs::integers::<usize>().max_value(60));
-        let summary = part.repeat(times);
-        let request = json!({
-            "sender": super::AgentId::allocate(), "key": "change",
-        });
-        let command = serde_json::from_value::<super::apps::Command>(json!({
-            "op": "propose", "request": request,
-            "files": {"app.luau": "return {}"}, "summary": summary,
-        }));
-        let reply = serde_json::from_value::<Answer>(
-            json!({"kind": "reply", "summary": summary}),
-        );
-        let proposal = serde_json::from_value::<Answer>(
-            json!({"kind": "proposal", "summary": summary}),
-        );
-        let accepted = MessageText::try_from(summary.as_str()).is_ok();
-        tc.note(&format!("{} characters", summary.chars().count()));
-        assert_eq!(command.is_ok(), accepted);
-        assert_eq!(reply.is_ok(), accepted);
-        assert_eq!(proposal.is_ok(), accepted);
-    }
-
     #[test]
     fn message_text_trims_then_counts_characters_and_keeps_the_string_wire_format()
      {
@@ -453,10 +424,7 @@ mod tests {
         let text: MessageText = serde_json::from_value(json!(padded)).unwrap();
         assert_eq!(text.as_str(), full);
         assert_eq!(MessageText::try_from(padded.as_str()).unwrap(), text);
-        let reply: Answer = Answer::Reply(text);
-        let wire = json!({"kind": "reply", "summary": full});
-        assert_eq!(serde_json::to_value(&reply).unwrap(), wire);
-        assert_eq!(serde_json::from_value::<Answer>(wire).unwrap(), reply);
+        assert_eq!(serde_json::to_value(&text).unwrap(), json!(full));
         for invalid in [" \n\u{2003}".to_owned(), format!("{full}x")] {
             assert!(MessageText::try_from(invalid.as_str()).is_err());
             assert!(

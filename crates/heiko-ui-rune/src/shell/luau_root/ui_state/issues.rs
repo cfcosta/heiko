@@ -7,7 +7,6 @@ use heiko_ui_client::bridge::{
     command::IssueTarget,
     state::issues::{
         IssueActivity,
-        IssueAnswer,
         IssueAsk,
         IssueCardView,
         IssueColumnView,
@@ -23,7 +22,7 @@ use heiko_ui_client::bridge::{
 };
 use heiko_ui_plugin::{
     OwnerId,
-    agents::{Delivery, work::Answer},
+    agents::Delivery,
     client_surface::display_multiline_capped,
     points::{IssueBook, IssueHead, ProposedMove},
 };
@@ -317,14 +316,7 @@ fn asked(
                     .owner(order.sender.scope())
                     .map_or("Former teammate", |agent| agent.name.as_str())
                     .to_owned(),
-                answer: answer.as_ref().map(|answer| match answer {
-                    Answer::Reply(said) => {
-                        IssueAnswer::Reply(text(said.as_str()))
-                    }
-                    Answer::Proposal(said) => {
-                        IssueAnswer::Proposal(text(said.as_str()))
-                    }
-                }),
+                answer: answer.as_ref().map(|said| text(said.as_str())),
             })
         })
     })

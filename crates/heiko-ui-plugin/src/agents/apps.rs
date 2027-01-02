@@ -1,6 +1,7 @@
-//! Agent-owned applications. The host supplies the agent. A client can
-//! press a button on a particular page it saw, never submit a command
-//! or substitute arguments for the ones the app attached to that button.
+//! Applications that agents build and everyone uses (ADR 0096). No agent
+//! owns one. A client can press a button on a particular page it saw, never
+//! submit a command or substitute arguments for the ones the app attached to
+//! that button.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -8,40 +9,25 @@ use std::{
 };
 
 mod about;
-mod proposed;
 mod records;
 mod sheet;
 pub use about::{About, point_at, read_about, write_about};
 pub use heiko_identity::AppId;
 use heiko_identity::RequestId;
-pub use proposed::{ChangedFile, Drawn, FileChange, Preview, Proposed, Review};
 pub use records::{Change, MAX_CHANGES, Place, Seen, Step};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use sheet::Sheet;
 
 pub use super::authored::Edition;
-use super::authored::{Application, Files, Stamp};
+use super::{AgentId, authored::Stamp};
 
-/// Only the host can bind a command to an owner.
+/// Only the host knows which agent a command is from.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     List {},
-    Read {
-        app: AppId,
-    },
-    Checkout {
-        request: super::work::Request,
-    },
-    Propose {
-        request: super::work::Request,
-        files: Files<Application>,
-        summary: super::MessageText,
-    },
-    Review {
-        key: super::work::RequestKey,
-    },
+    Read { app: AppId },
     Test(AppRevision),
     Publish(AppRevision),
     Press(Submit),
@@ -60,7 +46,7 @@ impl ViewVersion {
     }
 }
 
-/// Both testing and publication reopen the owner's exact on-disk draft.
+/// Both testing and publication reopen the exact on-disk draft.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppRevision {
@@ -556,8 +542,7 @@ pub enum AppEffect {
         brief: super::work::Brief,
     },
     IssueCreate {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        owner: Option<crate::AgentName>,
+        owner: crate::AgentName,
         title: Label,
         #[serde(default)]
         description: String,
@@ -565,14 +550,12 @@ pub enum AppEffect {
         criteria: Vec<String>,
     },
     IssueUpdate {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        owner: Option<crate::AgentName>,
+        owner: crate::AgentName,
         issue: super::work::IssueId,
         status: Label,
     },
     MemoryNote {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        owner: Option<crate::AgentName>,
+        owner: crate::AgentName,
         text: super::MessageText,
     },
     McpCall {
@@ -803,23 +786,71 @@ pub struct App {
     /// Drafts belong to this installation, even if the same program is restored.
     pub installation: Edition,
     pub can_revert: bool,
+    /// The agent that first published it.
+    pub made_by: AgentId,
+    pub edited: Edited,
     /// The last presses, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<Change>,
-    /// Changes that wait for the person or the owner, oldest first.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub proposed: Vec<Proposed>,
+}
+
+/// The last change of the program, not of the records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edited {
+    pub at: i64,
+    pub by: Editor,
+    /// It brought the previous version back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undo: bool,
+}
+
+/// Who acts on an app. An agent leaves the step it did it in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Editor {
+    Person,
+    Agent {
+        agent: AgentId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<Step>,
+    },
+}
+
+impl From<AgentId> for Editor {
+    fn from(agent: AgentId) -> Self {
+        Self::Agent { agent, step: None }
+    }
+}
+
+impl Editor {
+    pub fn agent(&self) -> Option<AgentId> {
+        match self {
+            Self::Person => None,
+            Self::Agent { agent, .. } => Some(*agent),
+        }
+    }
+
+    pub fn step(&self) -> Option<&Step> {
+        match self {
+            Self::Person => None,
+            Self::Agent { step, .. } => step.as_ref(),
+        }
+    }
 }
 
 impl App {
-    /// The step that last changed `record`, and the record as it left it.
-    /// None when a person changed it last.
-    pub fn changed_by(&self, record: &Label) -> Option<(&Step, &Place)> {
+    /// The agent and the step that last changed `record`, and the record as
+    /// it left it. None when a person changed it last.
+    pub fn changed_by(
+        &self,
+        record: &Label,
+    ) -> Option<(AgentId, &Step, &Place)> {
         let (change, place) = self.changes.iter().rev().find_map(|change| {
             let mut places = change.records.iter();
             Some((change, places.find(|place| place.record == *record)?))
         })?;
-        Some((change.step.as_ref()?, place))
+        Some((change.by.agent()?, change.by.step()?, place))
     }
 }
 

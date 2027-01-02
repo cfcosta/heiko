@@ -269,16 +269,14 @@ fn capture_conversations(
 struct AppEntry {
     route: Route,
     label: String,
-    owner: OwnerId,
-    agent: String,
-    proposed: bool,
+    /// The agent that works on it now.
+    agent: Option<String>,
 }
 
 impl AppEntry {
-    fn kind(&self, working: &BTreeSet<OwnerId>) -> SidebarRowKind {
+    fn kind(&self) -> SidebarRowKind {
         SidebarRowKind::App {
             agent: self.agent.clone(),
-            working: working.contains(&self.owner),
         }
     }
 }
@@ -301,27 +299,14 @@ fn working_owners(workspace: &HeadlessWorkspace) -> BTreeSet<OwnerId> {
         .collect()
 }
 
-/// The apps of every workspace.
+/// Every app, whichever agent is selected.
 fn apps(state: &RuneShellState) -> Vec<AppEntry> {
-    let owners: Vec<(OwnerId, String)> = state.with_workspace(|ws| {
-        ws.synced
-            .catalog
-            .owners()
-            .map(|(id, owner)| (id, owner.name.clone()))
-            .collect()
-    });
-    owners
+    contributions_by(state, points::APPS, &AtApp)
         .into_iter()
-        .flat_map(|(owner, name)| {
-            contributions_by(state, points::OWNER_APPS, &owner)
-                .into_iter()
-                .map(move |(plugin, entry)| AppEntry {
-                    route: link_to_route(state, plugin, entry.to),
-                    label: display(&entry.label, 100),
-                    owner,
-                    agent: name.clone(),
-                    proposed: entry.detail.is_some(),
-                })
+        .map(|(plugin, entry)| AppEntry {
+            route: link_to_route(state, plugin, entry.to),
+            label: display(&entry.label, 100),
+            agent: entry.detail.map(|name| display(&name, 100)),
         })
         .collect()
 }
@@ -343,14 +328,13 @@ pub(in crate::shell::luau_root) fn open_tabs(
         return Vec::new();
     }
     let apps = apps(state);
-    let working = state.with_workspace(working_owners);
     tabs.iter()
         .filter_map(|thing| {
             let route = thing.route();
             let (title, kind) = match thing {
                 Thing::App { .. } => {
                     let app = apps.iter().find(|app| app.route == route)?;
-                    (app.label.clone(), app.kind(&working))
+                    (app.label.clone(), app.kind())
                 }
                 Thing::Run { .. } => state.with_workspace(|ws| {
                     let id = route.run()?;
@@ -492,7 +476,6 @@ impl Menu<'_> {
                     label: display(label, 120),
                     detail,
                     selected,
-                    proposed: false,
                     kind,
                 },
             ));
@@ -656,13 +639,10 @@ fn menu(state: &RuneShellState, owner: OwnerId, compact: bool) -> Menu<'_> {
             Apps,
             page_id(&app.route),
             &app.label,
-            app.kind(&working),
+            app.kind(),
             Go(app.route),
             None,
         );
-        if let Some((_, row)) = m.items.last_mut() {
-            row.proposed = app.proposed;
-        }
     }
     let (work, repos) = state.with_workspace(|ws| {
         let overview = super::super::plugin_helpers::read_overview(ws);
@@ -809,8 +789,7 @@ fn phone_plugin_title(
     params: &BTreeMap<String, String>,
     ws_route: &Route,
 ) -> String {
-    let mut nav_entries =
-        contributions_by(state, points::OWNER_APPS, &active_owner);
+    let mut nav_entries = contributions_by(state, points::APPS, &AtApp);
     nav_entries.extend(contributions_by(
         state,
         points::SIDEBAR_OWNER,
@@ -1485,7 +1464,6 @@ mod tests {
                 sandbox: None,
                 notices,
                 scheduled: Vec::new(),
-                apps: Vec::new(),
             };
 
         let mut state = RuneShellState::default();

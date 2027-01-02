@@ -335,12 +335,20 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         }
     }
 
+    for (plugin, entry) in contributions_by(s, points::APPS, &AtApp) {
+        if matches(&entry.label) || matches(plugin) {
+            push_result(
+                entry.label.clone(),
+                "app",
+                SearchTarget::Route(link_to_route(s, plugin, entry.to)),
+            );
+        }
+    }
+
     // Plugin pages for the selected owner.
 
     for (plugin, entry) in
-        contributions_by(s, points::OWNER_APPS, &selected_owner)
-            .into_iter()
-            .chain(contributions_by(s, points::SIDEBAR_OWNER, &selected_owner))
+        contributions_by(s, points::SIDEBAR_OWNER, &selected_owner)
     {
         if matches(&entry.label) || matches(plugin) {
             push_result(

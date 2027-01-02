@@ -133,13 +133,13 @@ impl Kept {
 
 pub type Store = Documents<Kept>;
 
-/// Serialized, per-agent snapshots. Readers share a loaded snapshot, and
-/// unrelated agents never wait for each other's file I/O.
+/// One of the documents. Readers share a loaded snapshot, and unrelated
+/// documents never wait for each other's file I/O.
 #[derive(Default, Debug)]
 pub(crate) struct Slot<D> {
     snapshot: tokio::sync::OnceCell<Arc<tokio::sync::Mutex<Snapshot<D>>>>,
     pub(crate) opening: tokio::sync::Mutex<()>,
-    pub(crate) publishing: tokio::sync::Mutex<()>,
+    pub(crate) publishing: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl<D: Send + Sync + 'static> Slot<D> {
@@ -157,10 +157,11 @@ impl<D: Send + Sync + 'static> Slot<D> {
     }
 }
 
+/// A file for each key, which an agent or an app names.
 #[derive(Debug)]
-pub struct Documents<D> {
+pub struct Documents<D, K = AgentId> {
     dir: PathBuf,
-    slots: std::sync::Mutex<BTreeMap<AgentId, Arc<Slot<D>>>>,
+    slots: std::sync::Mutex<BTreeMap<K, Arc<Slot<D>>>>,
     writes: Arc<AtomicU64>,
 }
 
@@ -171,8 +172,9 @@ struct Snapshot<D> {
     writes: Arc<AtomicU64>,
 }
 
-impl<D> Documents<D>
+impl<D, K> Documents<D, K>
 where
+    K: Ord + std::fmt::Display,
     D: Default
         + Clone
         + PartialEq
@@ -194,24 +196,24 @@ where
         self.writes.load(Ordering::Relaxed)
     }
 
-    pub(crate) fn slot(&self, agent: AgentId) -> Arc<Slot<D>> {
+    pub(crate) fn slot(&self, key: K) -> Arc<Slot<D>> {
         self.slots
             .lock()
             .expect("not poisoned")
-            .entry(agent)
+            .entry(key)
             .or_default()
             .clone()
     }
 
     async fn open(
         &self,
-        agent: AgentId,
+        key: K,
     ) -> anyhow::Result<Arc<tokio::sync::Mutex<Snapshot<D>>>> {
-        let slot = self.slot(agent);
+        let path = self.dir.join(format!("{key}.json"));
+        let slot = self.slot(key);
         let state =
             slot.snapshot
                 .get_or_try_init(|| async {
-                    let path = self.dir.join(format!("{agent}.json"));
                     let data = match tokio::fs::read(&path).await {
                         Ok(bytes) => serde_json::from_slice(&bytes)
                             .with_context(|| {
@@ -238,19 +240,16 @@ where
 
     /// One coherent read across await points without copying the durable
     /// poll history or holding a lock while assembling a client catalog.
-    pub(crate) async fn snapshot(
-        &self,
-        agent: AgentId,
-    ) -> anyhow::Result<Arc<D>> {
-        Ok(self.open(agent).await?.lock().await.data.clone())
+    pub(crate) async fn snapshot(&self, key: K) -> anyhow::Result<Arc<D>> {
+        Ok(self.open(key).await?.lock().await.data.clone())
     }
 
     pub async fn read<T>(
         &self,
-        agent: AgentId,
+        key: K,
         read: impl FnOnce(&D) -> T,
     ) -> anyhow::Result<T> {
-        let state = self.open(agent).await?;
+        let state = self.open(key).await?;
         let current = state.lock().await;
         Ok(read(&current.data))
     }
@@ -259,40 +258,38 @@ where
     /// during the blocking rename cannot leave the cache behind the file.
     pub async fn update<T>(
         &self,
-        agent: AgentId,
+        key: K,
         change: impl FnOnce(&mut D) -> T,
     ) -> anyhow::Result<T> {
-        self.transact(agent, |state| Ok(change(state))).await
+        self.transact(key, |state| Ok(change(state))).await
     }
 
     pub(crate) async fn transact<T>(
         &self,
-        agent: AgentId,
+        key: K,
         change: impl FnOnce(&mut D) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
-        self.commit(agent, change).await.map(|(out, _)| out)
+        self.commit(key, change).await.map(|(out, _)| out)
     }
 
     /// Only the store can tell whether the transaction changed durable state.
     pub(crate) async fn commit<T>(
         &self,
-        agent: AgentId,
+        key: K,
         change: impl FnOnce(&mut D) -> anyhow::Result<T>,
     ) -> anyhow::Result<(T, bool)> {
-        self.stage(agent, |data| {
-            Ok((change(data)?, std::future::ready(Ok(()))))
-        })
-        .await
+        self.stage(key, |data| Ok((change(data)?, std::future::ready(Ok(())))))
+            .await
     }
 
     /// After selecting a valid transition, prepare its external files
     /// while the same snapshot is locked. Only then make it visible.
     pub(crate) async fn stage<T, F: Future<Output = anyhow::Result<()>>>(
         &self,
-        agent: AgentId,
+        key: K,
         change: impl FnOnce(&mut D) -> anyhow::Result<(T, F)>,
     ) -> anyhow::Result<(T, bool)> {
-        let current = self.open(agent).await?.lock_owned().await;
+        let current = self.open(key).await?.lock_owned().await;
         let mut next = (*current.data).clone();
         let (result, prepare) = change(&mut next)?;
         let changed = next != *current.data;

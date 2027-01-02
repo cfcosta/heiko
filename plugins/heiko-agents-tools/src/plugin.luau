@@ -21,10 +21,7 @@ local KEY = author.key
 local RECEIPT = author.object({
 	recipient = { type = "string" },
 	status = { type = "object" },
-	answer = author.object({
-		kind = { type = "string", enum = { "reply", "proposal" } },
-		summary = { type = "string" },
-	}, { "kind", "summary" }),
+	answer = { type = "string" },
 }, { "recipient", "status" })
 
 local apps = require("apps")
@@ -112,7 +109,7 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 - Find draft app IDs with tools.workspace_list({}).apps. Read copied apps with tools.workspace_read({app=id}) and your program with tools.workspace_read({}).
 - Edit draft.files and save with tools.workspace_save(draft). Test and publish the returned revision. For unchanged files use draft.revision directly. Saving alone leaves the live version running. Publish requested apps before testing a program that polls them.
 - Use tools.save_skill for procedures, tools.memory_context for your brief, tools.agent_peers to find teammates, tools.agent_create to add a specialist agent when needed, and tools.agent_handoff to delegate.
-- Return work with tools.agent_reply and the event's request. Use tools.app_propose for shared apps.
+- Return work with tools.agent_reply and the event's request. Every agent can change every app: publish your change to the app itself.
 - ]] .. work })
 	end,
 
@@ -158,9 +155,6 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 		app_list = apps.list,
 		app_read = apps.read,
 		app_test = apps.test,
-		app_checkout = apps.checkout,
-		app_propose = apps.propose,
-		app_review = apps.review,
 		app_publish = apps.publish,
 		app_press = apps.press,
 		app_revert = apps.revert,
@@ -424,13 +418,13 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 		agent_handoff = {
 			description = "Assign work to a teammate by name in their local tracker. Use agent_peers to find them. Share only the brief "
 				.. "and criteria you intend to send. Reusing a key for different work fails. "
-				.. "Optionally attach app.target to share that published revision's code and tests for a proposal. Unpublished drafts and records stay private. "
+				.. "Name an app the work is about in app. They open and change the same app as you. "
 				.. "Use agent_receipt to check which local issue it received.",
 			output_schema = RECEIPT,
 			parameters = author.object({
 				to = { type = "string", description = "Recipient's name." },
 				key = KEY,
-				app = apps.target,
+				app = author.app,
 				brief = author.object({
 					title = { type = "string" },
 					description = { type = "string" },
@@ -442,8 +436,7 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 
 		agent_reply = {
 			description = "Return a result to the sender of an assigned local issue. Pass the event's request unchanged. "
-				.. "One answer per issue. Repeating the same answer is safe. This leaves the issue status to its tracker. "
-				.. "For a shared app, use app_propose.",
+				.. "One answer per issue. Repeating the same answer is safe. This leaves the issue status to its tracker.",
 			parameters = author.object({
 				request = author.request,
 				summary = author.summary,
@@ -454,7 +447,7 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 
 		agent_receipt = {
 			output_schema = RECEIPT,
-			description = "Look up your own handoff by key. Filed means the recipient has a local issue. Check answer for their reply or proposal.",
+			description = "Look up your own handoff by key. Filed means the recipient has a local issue. Check answer for their reply.",
 			parameters = author.object({ key = KEY }, { "key" }),
 			call = forward(cmd.agents.receipt),
 		},

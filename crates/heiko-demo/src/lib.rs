@@ -48,7 +48,6 @@ pub use self::{
     screens::{SCREENS, Screen, open},
 };
 
-pub mod app_change;
 mod chart;
 pub mod fixtures;
 pub mod github;

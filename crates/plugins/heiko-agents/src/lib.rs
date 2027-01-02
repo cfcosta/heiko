@@ -184,6 +184,18 @@ pub enum Act {
         agent: AgentId,
         operation: AgentAction,
     },
+    /// An app belongs to no agent.
+    App(AppAction),
+}
+
+/// What the person does in an app.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum AppAction {
+    Submit(apps::Submit),
+    Export(apps::Export),
+    /// Brings the version before this one back, with the records as they are.
+    Undo(apps::Target),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -193,14 +205,6 @@ pub enum AgentAction {
     Chat,
     Say(ChatMessage),
     Rename(AgentName),
-    SubmitApp(apps::Submit),
-    ExportApp(apps::Export),
-    RevertApp(apps::Target),
-    /// What the person asks about a change a teammate proposed.
-    ReviewChange {
-        key: heiko_ui_plugin::agents::work::RequestKey,
-        review: apps::Review,
-    },
     AllowMore(Allowance),
     Delivery(DeliveryControl),
     /// A text answer cannot grant repository access.

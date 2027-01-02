@@ -351,17 +351,6 @@ pub(super) fn named_mark(name: &str, side: f32, t: &Theme) -> Option<El> {
     if let Some(agent) = name.strip_prefix("face-working:") {
         return Some(pieces::face(agent, true, side));
     }
-    if name == "proposed" {
-        return Some(
-            row()
-                .center()
-                .size(MARK_BADGE_SIZE, MARK_BADGE_SIZE)
-                .radius(MARK_BADGE_RADIUS)
-                .shrink_by(0.0)
-                .border(1.5, t.accent_text)
-                .child(kit_icon(Icon::Push, IconSize(9.0), t.accent_text)),
-        );
-    }
     let state = match name {
         "running" | "working" => State::Working,
         "ask" | "asks" | "waiting" => State::Asks,

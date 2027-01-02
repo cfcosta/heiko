@@ -17,7 +17,7 @@ fn a_new_agent_discovers_and_publishes_a_copied_workspace() {
     copy_dir_all(&skills.join("heiko-agents/examples/due-follow-ups"), &root);
     copy_dir_all(
         &skills.join("heiko-apps/examples/customers"),
-        &root.join("apps/customers"),
+        &f._home.path().join("state/apps/customers"),
     );
 
     let target: heiko_agents::apps::Target = script(
@@ -38,7 +38,7 @@ fn a_new_agent_discovers_and_publishes_a_copied_workspace() {
     );
     let overview = block_on_io(f.restarted().overview());
     let milo = overview.owner(owner.id.scope()).unwrap();
-    assert_eq!(milo.apps[0].target, target);
+    assert_eq!(overview.apps[0].target, target);
     assert!(milo.triggers.iter().any(|t| t.name == "followup"));
 }
 
@@ -46,8 +46,7 @@ fn a_new_agent_discovers_and_publishes_a_copied_workspace() {
 fn workspace_drafts_are_real_files_but_activation_is_explicit() {
     let mut f = Fixture::with(QUIET);
     let who = "greet";
-    let root = f._home.path().join("state/workspaces/greet");
-    let notes = root.join("apps/notes");
+    let notes = f._home.path().join("state/apps/notes");
     let before: Value = script(
         &f,
         who,
@@ -198,11 +197,12 @@ fn workspace_program_edits_retain_memory_skills_and_other_files() {
 #[test]
 fn workspace_refuses_linked_application_directories() {
     let f = Fixture::with(QUIET);
-    let home = f.agents.roster().home(f.id()).unwrap();
+    let apps = f._home.path().join("state/apps");
+    fs::create_dir_all(&apps).unwrap();
     let other = tempfile::tempdir().unwrap();
     let file = other.path().join("app.luau");
     fs::write(&file, "hidden").unwrap();
-    std::os::unix::fs::symlink(other.path(), home.join("apps/notes")).unwrap();
+    std::os::unix::fs::symlink(other.path(), apps.join("notes")).unwrap();
     assert!(
         call_as(&f, "greet", "workspace_read", json!({"app":"notes"})).is_err()
     );
@@ -210,11 +210,7 @@ fn workspace_refuses_linked_application_directories() {
         script(&f, "greet", "return tools.app_guide({}).example");
     assert!(call_as(&f, "greet", "app_publish", sample).is_err());
     assert_eq!(fs::read_to_string(file).unwrap(), "hidden");
-    assert!(
-        block_on_io(f.agents.registry().apps(f.id()))
-            .unwrap()
-            .is_empty()
-    );
+    assert!(f.apps().is_empty());
 }
 
 #[test]
@@ -253,7 +249,7 @@ fn editing_records_preserves_a_source_draft_and_old_buttons_expire() {
 }
 
 #[test]
-fn revisions_cannot_cross_owners_folders_or_entry_kinds() {
+fn revisions_cannot_cross_apps_or_entry_kinds_but_any_agent_can_use_them() {
     let f = Fixture::with(QUIET);
     f.create("peer", "Keep a separate notebook");
     let revision: Value = script(
@@ -276,20 +272,16 @@ fn revisions_cannot_cross_owners_folders_or_entry_kinds() {
         return revision
     "#,
     );
+    // The same draft, for everyone. The first one to publish wins.
     let peer: Value = script(
         &f,
         "peer",
-        r#"
-        local draft = tools.workspace_read({app="notes"})
-        draft.files = tools.app_guide({}).example.files
-        return tools.workspace_save(draft).revision
-    "#,
+        "return tools.workspace_read({app=\"notes\"}).revision",
     );
-    assert_ne!(peer, revision);
-    for tool in ["app_test", "app_publish"] {
-        let error = call_as(&f, "peer", tool, revision.clone()).unwrap_err();
-        assert!(error.contains("changed"), "{error}");
-    }
+    assert_eq!(peer, revision);
     call_as(&f, "peer", "app_publish", peer).unwrap();
-    assert!(f.agent().apps.is_empty());
+    let late = call_as(&f, "greet", "app_publish", revision).unwrap_err();
+    assert!(late.contains("changed"), "{late}");
+    let peer = f.agents.identity("peer").unwrap().id;
+    assert_eq!(f.app().made_by, peer);
 }

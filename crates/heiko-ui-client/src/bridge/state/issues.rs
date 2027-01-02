@@ -78,19 +78,11 @@ pub struct IssuePrLink {
     pub state: String,
 }
 
-/// The result of work another agent asked for.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", content = "summary", rename_all = "snake_case")]
-pub enum IssueAnswer {
-    Reply(String),
-    Proposal(String),
-}
-
 /// The agent that asked for an issue, and what it got back so far.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct IssueAsk {
     pub by: String,
-    pub answer: Option<IssueAnswer>,
+    pub answer: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

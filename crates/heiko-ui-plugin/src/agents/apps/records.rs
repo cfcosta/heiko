@@ -30,14 +30,13 @@ pub struct Place {
     pub title: String,
 }
 
-/// One press. A person's press has no step.
+/// One press.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
     pub at: i64,
     pub page: Label,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub step: Option<Step>,
+    pub by: super::Editor,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub records: Vec<Place>,
 }

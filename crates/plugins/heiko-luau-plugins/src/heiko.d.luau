@@ -505,9 +505,6 @@ type ProgramCommand =
 type AppCommand =
 	{ op: "list" }
 	| { op: "read", app: string }
-	| { op: "checkout", request: AgentRequest }
-	| { op: "propose", request: AgentRequest, files: AgentFiles, summary: string }
-	| { op: "review", key: string }
 	| { op: "test" | "publish", app: string, stamp: string }
 	| { op: "press", target: AppTarget, page: number, button: number, fields: { [string]: string }? }
 	| ({ op: "revert" } & AppTarget)
@@ -595,7 +592,7 @@ export type HeikoCmd = {
 		change_status: (args: { issue: string }) -> Command,
 		review_change: (args: { issue: string, receipt: string, decision: WorkDecision }) -> Command,
 		send: (args: { to: string, text: string }) -> Command,
-		handoff: (args: { to: string, key: string, brief: AgentBrief, app: AppTarget? }) -> Command,
+		handoff: (args: { to: string, key: string, brief: AgentBrief, app: string? }) -> Command,
 		receipt: (args: { key: string }) -> Command,
 		reply: (args: { request: AgentRequest, summary: string }) -> Command,
 		app: (args: AppCommand) -> Command,

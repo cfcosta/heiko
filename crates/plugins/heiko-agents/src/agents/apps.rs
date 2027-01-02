@@ -1,31 +1,28 @@
-//! Agent-facing app operations. Only the owner can act on live data.
+//! What agents and the person do with apps. Any agent can change any app
+//! and act on its records (ADR 0096).
 
-use anyhow::ensure;
+use std::collections::BTreeMap;
+
 use heiko_ui_plugin::agents::{
     Actor,
-    AgentId,
-    apps::{App, Command, Review, Step},
-    work::{Answer, RequestKey},
+    apps::{App, AppId, Command, Editor, Step},
 };
 use serde_json::{Value, json};
 
-use super::{
-    Agents,
-    work::{Received, ReviewStage},
-};
+use super::Agents;
+use crate::{AppAction, registry::apps::published};
 
-/// The first tick after startup or local midnight checks every owner.
-/// Keep only failed owners for the next attempt, never a copy of their apps.
+/// The first tick after startup or local midnight checks every app. Keep
+/// only the ones that failed for the next attempt, never a copy of them.
 pub(super) struct Calendar {
     day: i64,
-    retry: Option<(i64, Vec<AgentId>)>,
+    retry: Option<(i64, Vec<AppId>)>,
 }
 
 impl Agents {
     pub(super) fn refresh_apps(
         &self,
         now: i64,
-        owners: impl Iterator<Item = AgentId>,
         ticks: &mut tokio::task::JoinSet<()>,
     ) {
         let day = crate::clock::midnight(self.0.clock.as_ref(), now);
@@ -37,26 +34,36 @@ impl Agents {
                 else {
                     return;
                 };
-                (failed, false)
+                (Some(failed), false)
             }
             _ => {
                 *calendar = Some(Calendar { day, retry: None });
-                (owners.collect(), true)
+                (None, true)
             }
         };
         let agents = self.worker();
         ticks.spawn(async move {
+            let registry = agents.registry();
             let mut failed = Vec::new();
-            for owner in due {
-                if let Err(error) = agents.registry().refresh_daily(owner).await
-                {
+            let due = match due {
+                Some(failed) => failed,
+                None => registry.app_ids().await.unwrap_or_else(|error| {
+                    eprintln!(
+                        "{}: cannot list the apps: {error:#}",
+                        crate::NAME
+                    );
+                    Vec::new()
+                }),
+            };
+            for app in due {
+                if let Err(error) = registry.refresh_daily(app.clone()).await {
                     if first {
                         eprintln!(
-                            "{}: {owner}: cannot refresh apps: {error:#}",
+                            "{}: cannot refresh the app {app}: {error:#}",
                             crate::NAME
                         );
                     }
-                    failed.push(owner);
+                    failed.push(app);
                 }
             }
             let mut calendar = agents.0.calendar.lock().expect("not poisoned");
@@ -77,123 +84,93 @@ impl Agents {
         request: Command,
     ) -> anyhow::Result<Value> {
         let registry = self.registry();
-        let owner = actor.id;
+        let by = |step| Editor::Agent {
+            agent: actor.id,
+            step,
+        };
         let response = match request {
             Command::List {} => {
-                let apps = registry.apps(owner).await?;
-                return Ok(Value::Array(
-                    apps.into_iter()
-                        .map(|app| {
-                            json!({
-                                "target": app.target,
-                                "title": app.view.title(),
-                                "can_revert": app.can_revert,
-                            })
-                        })
-                        .collect(),
-                ));
+                let team: BTreeMap<_, _> = self.roster().collect(|agent, _| {
+                    (agent.id, agent.name.as_str().to_owned())
+                });
+                let name = |id| {
+                    team.get(&id)
+                        .cloned()
+                        .unwrap_or_else(|| "a removed agent".to_owned())
+                };
+                let listed = registry.apps().await?.into_iter().map(|app| {
+                    json!({
+                        "target": app.target,
+                        "title": app.view.title(),
+                        "can_revert": app.can_revert,
+                        "made_by": name(app.made_by),
+                        "changed_by": match app.edited.by.agent() {
+                            Some(agent) => name(agent),
+                            None => "the person".to_owned(),
+                        },
+                        "changed_at": self.local_time(app.edited.at),
+                    })
+                });
+                return Ok(listed.collect());
             }
             Command::Read { app } => {
-                return registry.read_app(owner, &app).await;
-            }
-            Command::Checkout { request } => {
-                let share = self.assignment(owner, &request).await?;
-                return registry.checkout(&share).await;
-            }
-            Command::Propose {
-                request,
-                files,
-                summary,
-            } => {
-                let share = self.assignment(owner, &request).await?;
-                let proposal =
-                    registry.propose(&share, files, summary, step).await?;
-                self.send_answer(actor, request, Answer::Proposal(proposal))
-                    .await?;
-                return Ok(json!({"submitted":true}));
-            }
-            Command::Review { key } => {
-                let Received {
-                    source, proposal, ..
-                } = self.proposal(owner, &key).await?;
-                let review = registry.review(owner, &source, &proposal).await?;
-                self.reviewed(owner, &key, ReviewStage::Read).await?;
-                return Ok(review);
+                return registry.read_app(&app).await;
             }
             Command::Test(request) => {
                 let ctx = self.full_app_context().await;
                 return registry
-                    .preview_app_with_ctx(owner, request, ctx)
+                    .preview_app_with_ctx(by(step), request, ctx)
                     .await;
             }
             Command::Publish(publish) => {
                 let ctx = self.full_app_context().await;
-                let app =
-                    registry.publish_app_with_ctx(owner, publish, ctx).await?;
-                self.0.live_views.invalidate(owner, &app.target.app);
+                let app = registry
+                    .publish_app_with_ctx(by(step), publish, ctx)
+                    .await?;
+                self.0.live_views.invalidate(&app.target.app);
                 app
             }
             Command::Press(submit) => {
-                let (app, changed) =
-                    self.submit_app(owner, submit, step).await?;
-                let mut result = published(app);
+                let (app, changed) = self.submit_app(by(step), submit).await?;
+                let mut result = published(&app);
                 result["changed"] = json!(changed);
                 return Ok(result);
             }
-            Command::Revert(target) => {
-                let app_id = target.app.clone();
-                let ctx = self.full_app_context().await;
-                let app =
-                    registry.revert_app_with_ctx(owner, target, ctx).await?;
-                self.0.live_views.invalidate(owner, &app_id);
-                app
-            }
+            Command::Revert(target) => self.undo_app(by(step), target).await?,
         };
-        Ok(published(response))
+        Ok(published(&response))
     }
-}
 
-impl Agents {
-    /// What the person asks about a change to an app of `owner`.
-    pub(super) async fn review_change(
+    async fn undo_app(
         &self,
-        owner: AgentId,
-        key: RequestKey,
-        review: Review,
-    ) -> anyhow::Result<Option<Value>> {
-        let registry = self.registry();
-        let Received {
-            source, proposal, ..
-        } = self.proposal(owner, &key).await?;
+        by: Editor,
+        target: heiko_ui_plugin::agents::apps::Target,
+    ) -> anyhow::Result<App> {
         let ctx = self.full_app_context().await;
-        match review {
-            Review::Read => {
-                let preview = registry
-                    .preview_change(owner, &source, &proposal, ctx)
-                    .await?;
-                return Ok(Some(serde_json::to_value(preview)?));
-            }
-            Review::Publish { revision } => {
-                ensure!(
-                    revision == proposal.revision(),
-                    "Another version was on show. Open the change again."
-                );
-                let app = registry
-                    .publish_change(owner, &source, &proposal, ctx)
-                    .await?;
-                self.0.live_views.invalidate(owner, &app.target.app);
-            }
-            Review::Dismiss => {}
-        }
-        self.reviewed(owner, &key, ReviewStage::Decided).await?;
-        self.0.env.refresh();
-        Ok(None)
+        let app = self.registry().revert_app_with_ctx(by, target, ctx).await?;
+        self.0.live_views.invalidate(&app.target.app);
+        Ok(app)
     }
-}
 
-/// The app as its owner reads it. The presses it remembers are for the
-/// person's window.
-fn published(mut app: App) -> Value {
-    app.changes.clear();
-    json!(app)
+    /// What the person does in an app.
+    pub(super) async fn app_action(
+        &self,
+        action: AppAction,
+    ) -> anyhow::Result<Option<Value>> {
+        match action {
+            AppAction::Submit(submit) => {
+                self.submit_app(Editor::Person, submit).await?;
+                Ok(None)
+            }
+            AppAction::Export(export) => {
+                let sheet = self.export_app(export).await?;
+                Ok(Some(serde_json::to_value(sheet)?))
+            }
+            AppAction::Undo(target) => {
+                self.undo_app(Editor::Person, target).await?;
+                self.0.env.refresh();
+                Ok(None)
+            }
+        }
+    }
 }

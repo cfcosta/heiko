@@ -5,7 +5,7 @@ Each step lands on its own, with its tests, and leaves heiko working.
 
 1. ✅ **An agent's page is its chat.** Selecting an agent opens the chat in
    full width on every size. Routines and status move to its settings.
-2. **One registry of apps.** Apps are keyed by app alone: source folder,
+2. ✅ **One registry of apps.** Apps are keyed by app alone: source folder,
    records, versions and locks. Every agent's app tools work on all of
    them. Proposals go away. The model test gets several agents that edit
    the same app.

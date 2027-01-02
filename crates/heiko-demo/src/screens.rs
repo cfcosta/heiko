@@ -153,10 +153,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("app-chat", |ws, host| {
         agents(ws, host, AgentsAt::App(TabSize::Session))
     }),
-    // The app with a change that another agent proposed.
-    ("app-change", |ws, host| {
-        agents(ws, host, AgentsAt::AppChange)
-    }),
     // Background commands & Ask & PR
     ("background-commands", |ws, _| open_background_commands(ws)),
     ("outputs", |ws, _| outputs_at(ws, "outputs")),
@@ -724,7 +720,6 @@ enum AgentsAt {
     New,
     Home,
     App(TabSize),
-    AppChange,
 }
 
 impl AgentsAt {
@@ -732,7 +727,6 @@ impl AgentsAt {
     fn app(&self) -> Option<TabSize> {
         match self {
             Self::App(size) => Some(*size),
-            Self::AppChange => Some(TabSize::Both),
             _ => None,
         }
     }
@@ -779,7 +773,6 @@ fn waiting(
         sandbox: None,
         notices: Vec::new(),
         scheduled: Vec::new(),
-        apps: Vec::new(),
     }
 }
 
@@ -831,7 +824,7 @@ fn for_ceo(
     title: &str,
     reply: Option<&str>,
 ) -> heiko_ui_plugin::agents::Handoff {
-    use heiko_ui_plugin::agents::{Delivery, Handoff, work::Answer};
+    use heiko_ui_plugin::agents::{Delivery, Handoff};
 
     let agent = |owner: OwnerId| owner.agent().expect("an agent");
     Handoff {
@@ -840,9 +833,7 @@ fn for_ceo(
         title: title.into(),
         delivery: Delivery::Assigned {
             issue: issue.to_owned().try_into().expect("an issue id"),
-            answer: reply.map(|text| {
-                Answer::Reply(text.try_into().expect("a short reply"))
-            }),
+            answer: reply.map(|text| text.try_into().expect("a short reply")),
         },
     }
 }
@@ -897,13 +888,11 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             sandbox: None,
             notices: Vec::new(),
             scheduled: Vec::new(),
-            apps: Vec::new(),
         },
     );
     let owner = overview.agents[0].id.scope();
     let owners = ws.synced.catalog.owners.as_mut().expect("demo catalog");
     let keeper = overview.agents[1].clone();
-    let mut author = None;
     if at.app().is_some() {
         let id: heiko_ui_plugin::agents::AgentId =
             "0199b283-f06a-722b-8c75-476700ee1003"
@@ -913,35 +902,16 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
         owners
             .agents
             .insert(id, heiko_ui_state::catalog::OwnerInfo::new("sales"));
+        overview.apps.push(customers_app(id));
         overview.agents.push(Agent {
             id,
             name: "sales".into(),
             purpose: "Keeps track of customers and who to call next.".into(),
             chat: Some(SALES_CHAT.into()),
-            apps: vec![customers_app()],
             ..keeper.clone()
         });
     }
     let sales = overview.agents.last().expect("demo agents").id.scope();
-    if matches!(at, AgentsAt::AppChange) {
-        let id: heiko_ui_plugin::agents::AgentId =
-            "0199b283-f06a-722b-8c75-476700ee1004"
-                .to_owned()
-                .try_into()
-                .unwrap();
-        owners
-            .agents
-            .insert(id, heiko_ui_state::catalog::OwnerInfo::new("frontend"));
-        let app = &mut overview.agents.last_mut().expect("sales").apps[0];
-        app.proposed.push(proposed_change(id));
-        overview.agents.push(Agent {
-            id,
-            name: "frontend".into(),
-            purpose: "Builds and improves the apps of the team.".into(),
-            ..keeper
-        });
-        author = Some(id.scope());
-    }
     owners.agents.insert(
         overview.agents[0].id,
         heiko_ui_state::catalog::OwnerInfo::new("pr-triage"),
@@ -949,9 +919,6 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
     pin_plugin_data(ws, host, heiko_agents::NAME, PluginValue::typed(overview));
     if at.app().is_some() {
         let _ = ws.apply(&HostUpdate::Run(Box::new(sales_chat(sales))), 0);
-    }
-    if let Some(author) = author {
-        let _ = ws.apply(&HostUpdate::Run(Box::new(change_chat(author))), 0);
     }
 
     let batch = Batch::from(Event {
@@ -1004,18 +971,14 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             let _ = ws.select_owner(owner);
             Route::Home
         }
-        AgentsAt::App(_) | AgentsAt::AppChange => {
+        AgentsAt::App(_) => {
             nav(ws, Route::Run(main));
             ws.settle_tab(false, 1);
+            let _ = ws.select_owner(sales);
             Route::Plugin {
                 plugin: heiko_agents::NAME.to_owned(),
                 page: "app".to_owned(),
-                params: [
-                    ("owner", sales.to_string()),
-                    ("app", "customers".into()),
-                ]
-                .map(|(key, value)| (key.to_owned(), value))
-                .into(),
+                params: [("app".to_owned(), "customers".to_owned())].into(),
             }
         }
     };
@@ -1115,63 +1078,20 @@ fn sales_chat(owner: OwnerId) -> heiko_ui_state::view::RunView {
     chat
 }
 
-fn proposed_change(
-    from: heiko_ui_plugin::agents::AgentId,
-) -> heiko_ui_plugin::agents::apps::Proposed {
-    use crate::app_change::{CALL, KEY, REVISION, SESSION, SUMMARY};
-    serde_json::from_value(json!({
-        "key": KEY, "from": from, "summary": SUMMARY, "revision": REVISION,
-        "step": {"run": SESSION, "call": CALL}, "outdated": false,
-    }))
-    .expect("the demo's change is a change")
-}
-
-/// The session of `frontend` that proposed the change.
-fn change_chat(owner: OwnerId) -> heiko_ui_state::view::RunView {
-    let says = |text| assistant_msg(heiko_agents::default_model(), text);
-    let [read, files] = press(
-        "call_checkout",
-        "local shared = tools.app_checkout({request=request})\n\
-         text(shared.files['customers.luau'])",
-        "4 files",
-    );
-    let [send, sent] = press(
-        "call_propose",
-        "text(tools.app_propose({request=request, files=files, \
-         summary=summary}).submitted)",
-        "true",
-    );
-    let messages = [
-        user_msg(
-            "sales asks: show in Customers how much open value each stage \
-             has.",
-        ),
-        read,
-        files,
-        says(
-            "The page has a bar for the won share, which the Won metric \
-             already says. A chart of the open stages fits there.",
-        ),
-        send,
-        sent,
-        says("Proposed to sales. All 10 tests pass."),
-    ];
-    let mut chat = heiko_ui_state::view::RunView::from_messages(
-        rid(crate::app_change::SESSION),
-        "Open value by stage",
-        "coder",
-        heiko_agents::default_model(),
-        &messages,
-    );
-    chat.owner = owner;
-    chat.status = RunStatus::Finished(StopReason::Stop);
-    chat
-}
-
 /// The Customers example that ships with the heiko-apps skill, as its
 /// `app.view` draws it with a few records.
-fn customers_app() -> heiko_ui_plugin::agents::apps::App {
-    let view = crate::app_change::customers_view();
+fn customers_app(
+    sales: heiko_ui_plugin::agents::AgentId,
+) -> heiko_ui_plugin::agents::apps::App {
+    let view: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/customers-app.json"))
+            .expect("the app's view is JSON");
+    let by = |call| {
+        json!({
+            "kind": "agent", "agent": sales,
+            "step": {"run": SALES_CHAT, "call": call},
+        })
+    };
     serde_json::from_value(json!({
         "target": {
             "app": "customers",
@@ -1179,11 +1099,13 @@ fn customers_app() -> heiko_ui_plugin::agents::apps::App {
         },
         "installation": "0199b283-f06a-722b-8c75-476700ee2002",
         "can_revert": true,
+        "made_by": sales,
+        "edited": {"at": 1_790_000_000, "by": {"kind": "agent", "agent": sales}},
         "view": view,
         "changes": [
             {
                 "at": 1_790_000_000, "page": "New customer",
-                "step": {"run": SALES_CHAT, "call": "call_add/2"},
+                "by": by("call_add/2"),
                 "records": [{
                     "page": "Customers", "record": "customer-8",
                     "title": "Tern Studio",
@@ -1191,7 +1113,7 @@ fn customers_app() -> heiko_ui_plugin::agents::apps::App {
             },
             {
                 "at": 1_790_000_300, "page": "New customer",
-                "step": {"run": SALES_CHAT, "call": "call_follow_up/2"},
+                "by": by("call_follow_up/2"),
                 "records": [{
                     "page": "Customers", "record": "customer-2",
                     "title": "Orbit Freight",

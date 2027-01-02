@@ -10,7 +10,6 @@ local revision = object({ app = id, stamp = author.stamp }, { "app", "stamp" })
 local index = { type = "integer", minimum = 1 }
 
 local text = { type = "string" }
-local request = author.request
 local files = object({ app = id, files = strings }, { "app", "files" })
 local published = object({
 	target = target,
@@ -18,7 +17,14 @@ local published = object({
 	view = { type = "object" },
 	can_revert = { type = "boolean" },
 }, { "target", "installation", "view", "can_revert" })
-local listing = object({ target = target, title = text, can_revert = { type = "boolean" } }, { "target", "title", "can_revert" })
+local listing = object({
+	target = target,
+	title = text,
+	can_revert = { type = "boolean" },
+	made_by = text,
+	changed_by = text,
+	changed_at = text,
+}, { "target", "title", "can_revert", "made_by", "changed_by", "changed_at" })
 
 local pressed = object({
 	target = target,
@@ -32,7 +38,8 @@ local pressed = object({
 }, { "target", "installation", "view", "can_revert", "changed" })
 
 local guide = [==[
-Use app_list for installed apps and workspace_list for all app folders, including drafts. Use app_read({app=id}) to inspect the published source, target and current records. Keep the records and make sure the new view renders them.
+Apps belong to no agent. Every agent reads, uses and changes the same apps, and so does the person. Use app_list for installed apps with who made and last changed each one, and workspace_list for all app folders, including drafts. Before building a new app, check whether one already keeps those records.
+ Use app_read({app=id}) to inspect the published source, target and current records. Keep the records and make sure the new view renders them.
 
 Start or resume with local draft = tools.workspace_read({app=id}). Edit draft.files, keeping unrelated files and tests. Keep draft.revision intact. Save before testing and publishing.
 local saved = tools.workspace_save(draft)
@@ -40,13 +47,13 @@ local preview = tools.app_test(saved.revision)
 -- Check the preview and tests before activating.
 return tools.app_publish(saved.revision)
 
-Saving leaves the live app running. For unchanged files use draft.revision directly. Record edits leave your source revision intact. If the draft or installed code changes, read again, merge your edits, save and retest.
+Saving leaves the live app running. For unchanged files use draft.revision directly. Record edits leave your source revision intact. Another agent can edit the same app: if the draft or installed code changes, read again, merge your edits with theirs, save and retest. A published change is live at once for everyone. When it was a mistake, app_revert brings the version before it back.
 
 Every module must return a function or a table. Each file is Luau. Paths are relative to apps/<id>/. Put the entry in app.luau, sibling modules in <name>.luau and tests in tests/<suite>.luau. For a multi-page app keep app.luau as the entry that composes pages and routes actions. By default give each page its own module named after it. For example, apps/customers/ holds app.luau, customers.luau, pipeline.luau, follow-ups.luau and tests/. Load follow-ups.luau with require("follow-ups"). No filesystem, raw shell, or secret store access is available to the app. Every evaluation starts fresh. Return JSON tables and use array({}) for empty lists.
 Export init(ctx), view(data, ctx) and update(data, action, args, fields, ctx). ctx.today is the host's local date as YYYY-MM-DD. Put daily = true next to title and pages for a view that changes with the date. The host will render it again at local midnight or after a restart without waking you.
 
 Live harness reads: put reads = { ... } next to title and pages to subscribe to live host state, injected automatically into ctx on every view and update call without waking the agent. Supported read sources:
-- "agents": ctx.agents array of {name, purpose, status, paused, error, used_today, daily_cap, grant_tokens, queued, last_at, last_line, model, effort, triggers, notices_count, scheduled_count, apps_count}
+- "agents": ctx.agents array of {name, purpose, status, paused, error, used_today, daily_cap, grant_tokens, queued, last_at, last_line, model, effort, triggers, notices_count, scheduled_count}
 - "notices": ctx.notices array of {agent, id, at, kind, text, choices?, repo?}
 - "schedules": ctx.schedules array of {agent, id, name, action, label, next, next_local, note}
 - "handoffs": ctx.handoffs array of {sender, recipient, title, delivery}
@@ -66,12 +73,12 @@ Live harness actions (effects): update(data, action, args, fields, ctx) may retu
 - {effect = "allow_more", agent} — extend an agent's daily token allowance
 - {effect = "answer_notice", agent, notice, answer} / {effect = "dismiss_notice", agent, notice} — answer or dismiss a notice
 - {effect = "schedule", agent, plan} / {effect = "unschedule", agent, name} — manage agent schedules
-- {effect = "notify", text} — post a notice from the app's owning agent
+- {effect = "notify", text} — post a notice from the app
 - {effect = "handoff", to, key, brief} — send a handoff to a teammate
-- {effect = "issue_create", owner?, title, description?, criteria?} / {effect = "issue_update", owner?, issue, status} — create or triage local issues
-- {effect = "memory_note", owner?, text} — record a memory note
-- {effect = "mcp_call", tool, args?} — call an enabled MCP tool available to the owning agent
-Start with an empty collection in init. Enter real records through the published app’s actions. Keep source and tests free of private records because a handoff shares those files. Updates and reverts reuse existing data. Provide defaults for missing fields and preserve unfamiliar fields when saving edits.
+- {effect = "issue_create", owner, title, description?, criteria?} / {effect = "issue_update", owner, issue, status} — create or triage a local issue of the agent named in owner
+- {effect = "memory_note", owner, text} — record a memory note for that agent
+- {effect = "mcp_call", tool, args?} — call a connected MCP tool
+Start with an empty collection in init. Enter real records through the published app’s actions. Keep records out of source and tests. Updates and reverts reuse existing data. Provide defaults for missing fields and preserve unfamiliar fields when saving edits.
 For an empty notes folder, set draft.files to tools.app_guide({}).example.files to start with a tested notebook.
 
 The view has 1 to 12 named pages. On every editor page reused for different records, set record to a short stable string to keep drafts separate, e.g. {title = "Edit", record = "customer-" .. tostring(customer.id), body = form}. Omit record for a single stable form such as New customer.
@@ -122,34 +129,23 @@ end)
 
 return {
 	target = target,
-	checkout = command("checkout",
-		"Load the app source and tests shared by a teammate. Pass the request from your handoff event. No private records are included.",
-		object({ request = request }, { "request" }), files),
-	propose = command("propose",
-		"Test your revised files with fresh data and send one proposal back on an app handoff. Only the owner can publish it.",
-		object({ request = request, files = strings, summary = author.summary }, { "request", "files", "summary" }),
-		author.submitted),
-	review = command("review",
-		"Read the proposal for an app handoff you sent. Compare review.files with the current workspace draft. Merge approved edits into the current draft, then save, test and publish. The person can publish or dismiss it too. When published is true, it is already live.",
-		object({ key = author.key }, { "key" }),
-		object({ summary = text, outdated = {type="boolean"}, published = {type="boolean"}, app = id, files = strings }, { "summary", "outdated", "published", "app", "files" })),
 	guide = {
-		description = "Learn to build an interactive Luau app for this agent. Includes a working example and a test.",
+		description = "Learn to build an interactive Luau app. Includes a working example and a test.",
 		parameters = empty,
 		output_schema = object({ guide = text, example = files }, { "guide", "example" }),
 		call = function() return { guide = guide, example = example } end,
 	},
-	list = command("list", "List your installed applications and their current targets.", empty, { type = "array", items = listing }),
+	list = command("list", "List every installed app with its current target, who made it and who changed it last.", empty, { type = "array", items = listing }),
 	read = command("read", "Read published files, app.target and current records. Use workspace_read for editable files, including unpublished changes.",
 		object({ app = id }, { "app" }), object({ app = published, files = strings, data = {} }, { "app", "files", "data" })),
 	test = command("test",
 		"Pass the workspace revision to run tests and preview the app against current records without installing it.",
 		revision, object({ view = { type = "object" }, tests = { type = "array", items = { type = "object" } } }, { "view", "tests" })),
 	publish = command("publish",
-		"Test and install your saved Luau app against the latest records. Pass saved.revision from workspace_save.",
+		"Test and install the saved Luau app against the latest records. It is live at once for everyone. Pass saved.revision from workspace_save.",
 		revision, published),
 	press = command("press",
 		"Press a visible app button by its one-based page and button positions. Supply text fields by id. Returns the app and the records that changed.",
 		object({ target = target, page = index, button = index, fields = strings }, { "target", "page", "button" }), pressed),
-	revert = command("revert", "Restore the previous program against current data.", target, published),
+	revert = command("revert", "Undo: bring the version before this one back, with the current records.", target, published),
 }

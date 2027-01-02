@@ -31,6 +31,10 @@ fn app(id: &str) -> Value {
         "target": {"app": id, "version": "0199b283-f06a-722b-8c75-476700ee2001"},
         "installation": "0199b283-f06a-722b-8c75-476700ee2002",
         "can_revert": false,
+        "made_by": SALES.strip_prefix("agent-"),
+        "edited": {"at": 0, "by": {
+            "kind": "agent", "agent": SALES.strip_prefix("agent-"),
+        }},
         "view": {"title": id, "pages": [
             {"title": "All", "body": body}, {"title": "Due", "body": body},
         ]},
@@ -49,8 +53,8 @@ fn catalog(apps: &[&str]) -> HostUpdate {
             "id": SALES.strip_prefix("agent-"), "name": "sales",
             "purpose": "Knows every customer", "status": {"state": "waiting"},
             "triggers": [], "used_today": 0, "queued": 0,
-            "grant": {"since": 0, "tokens": 0}, "apps": apps,
-        }]})
+            "grant": {"since": 0, "tokens": 0},
+        }], "apps": apps})
         .into(),
     );
     HostUpdate::catalog(catalog)

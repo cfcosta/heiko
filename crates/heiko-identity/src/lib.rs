@@ -432,6 +432,11 @@ macro_rules! named_key {
         impl $name {
             pub fn as_str(&self) -> &str { &self.0 }
         }
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
         impl TryFrom<String> for $name {
             type Error = &'static str;
             fn try_from(name:String)->Result<Self,Self::Error>{
@@ -451,7 +456,8 @@ named_key!(
     AgentName, "An agent name"
 );
 named_key!(
-    /// A stable application key within an agent's workspace.
+    /// One app in the whole of heiko. It never looks like an agent's ID,
+    /// which starts with a digit.
     AppId, "An app id"
 );
 

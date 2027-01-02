@@ -1,4 +1,4 @@
-//! Real package compiler, fresh Luau VMs and durable per-agent storage.
+//! Real package compiler, fresh Luau VMs and durable storage.
 
 use std::collections::BTreeMap;
 
@@ -41,7 +41,7 @@ impl Fixture {
 
     async fn install(&self, code: &str) -> anyhow::Result<App> {
         let revision = self.draft(json!({"app.luau":code})).await;
-        self.registry.publish_app(self.id, revision).await
+        self.registry.publish_app(self.id.into(), revision).await
     }
 }
 
@@ -65,11 +65,11 @@ fn replacement_and_rollback_keep_edits_across_restarts() {
         let r = &f.registry;
         let first = f.install(LIST).await.unwrap();
         let text = "]]\nreturn require('agent') --";
-        r.submit_app(f.id, submit(&first, text), None)
+        r.submit_app(submit(&first, text), f.id.into())
             .await
             .unwrap();
         assert!(
-            r.submit_app(f.id, submit(&first, "late retry"), None)
+            r.submit_app(submit(&first, "late retry"), f.id.into())
                 .await
                 .is_err()
         );
@@ -77,14 +77,14 @@ fn replacement_and_rollback_keep_edits_across_restarts() {
         let updated = f.install(&next).await.unwrap();
         assert!(updated.can_revert);
         let edited = r
-            .submit_app(f.id, submit(&updated, "after update"), None)
+            .submit_app(submit(&updated, "after update"), f.id.into())
             .await
             .unwrap();
         let other = Fixture::open(home.path()).await;
         let r = &other.registry;
-        assert_eq!(r.apps(f.id).await.unwrap(), vec![edited.clone()]);
-        let original = r.revert_app(f.id, edited.target).await.unwrap();
-        let read = r.read_app(f.id, &original.target.app).await.unwrap();
+        assert_eq!(r.apps().await.unwrap(), vec![edited.clone()]);
+        let original = r.revert_app(f.id.into(), edited.target).await.unwrap();
+        let read = r.read_app(&original.target.app).await.unwrap();
         assert_eq!(read["data"]["items"], json!([text, "after update"]));
         assert_eq!(read["files"]["app.luau"], LIST);
     });
@@ -108,7 +108,11 @@ fn rejects_unusable_replacements_and_failed_interactions_before_writing() {
             .into(),
         );
         let tests = f.draft(files).await;
-        let failure = r.publish_app(f.id, tests).await.unwrap_err().to_string();
+        let failure = r
+            .publish_app(f.id.into(), tests)
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(failure.contains("missing column"), "{failure}");
         let missing =
             LIST.replace("ui.card(data.items)", r#"ui.csv("Export","all")"#);
@@ -128,12 +132,12 @@ fn rejects_unusable_replacements_and_failed_interactions_before_writing() {
         );
         let live = f.install(&bad_update).await.unwrap();
         assert!(
-            r.submit_app(f.id, submit(&live, "should not commit"), None)
+            r.submit_app(submit(&live, "should not commit"), f.id.into())
                 .await
                 .is_err()
         );
         let reopened = Fixture::open(home.path()).await;
-        assert_eq!(reopened.registry.apps(f.id).await.unwrap(), vec![live]);
+        assert_eq!(reopened.registry.apps().await.unwrap(), vec![live]);
     });
 }
 
@@ -148,16 +152,16 @@ fn one_edition_accepts_exactly_one_writer_and_only_its_own_fields() {
         wrong
             .fields
             .insert("url".into(), "foreign".to_owned().try_into().unwrap());
-        assert!(r.submit_app(f.id, wrong, None).await.is_err());
+        assert!(r.submit_app(wrong, f.id.into()).await.is_err());
         let mut wrong = submit(&first, "ignored");
         wrong.button = 2.try_into().unwrap();
-        assert!(r.submit_app(f.id, wrong, None).await.is_err());
+        assert!(r.submit_app(wrong, f.id.into()).await.is_err());
         let (a, b) = tokio::join!(
-            r.submit_app(f.id, submit(&first, "A"), None),
-            r.submit_app(f.id, submit(&first, "B"), None)
+            r.submit_app(submit(&first, "A"), f.id.into()),
+            r.submit_app(submit(&first, "B"), f.id.into())
         );
         assert_ne!(a.is_ok(), b.is_ok());
-        let read = r.read_app(f.id, &first.target.app).await.unwrap();
+        let read = r.read_app(&first.target.app).await.unwrap();
         assert_eq!(
             read["data"]["items"],
             if a.is_ok() {
@@ -187,9 +191,11 @@ fn an_unchanged_field_uses_the_initial_value_and_an_explicit_empty_edit_clears_i
         let first = f.install(&code).await.unwrap();
         let mut untouched = submit(&first, "");
         untouched.fields.clear();
-        let second = r.submit_app(f.id, untouched, None).await.unwrap();
-        r.submit_app(f.id, submit(&second, ""), None).await.unwrap();
-        let read = r.read_app(f.id, &first.target.app).await.unwrap();
+        let second = r.submit_app(untouched, f.id.into()).await.unwrap();
+        r.submit_app(submit(&second, ""), f.id.into())
+            .await
+            .unwrap();
+        let read = r.read_app(&first.target.app).await.unwrap();
         assert_eq!(read["data"]["items"], json!(["Ada", ""]));
     });
 }
@@ -219,7 +225,7 @@ fn exports_are_read_only_snapshots_resolved_from_the_visible_version() {
             );
         let first = f.install(&source).await.unwrap();
         let edited = r
-            .submit_app(f.id, submit(&first, "Olá, Jo"), None)
+            .submit_app(submit(&first, "Olá, Jo"), f.id.into())
             .await
             .unwrap();
         let request = |app: &App, n| Export {
@@ -227,13 +233,13 @@ fn exports_are_read_only_snapshots_resolved_from_the_visible_version() {
             page: 1.try_into().unwrap(),
             download: std::num::NonZeroU16::new(n).unwrap(),
         };
-        assert!(r.export_app(f.id, request(&first, 1)).await.is_err());
-        assert!(r.export_app(f.id, request(&edited, 2)).await.is_err());
+        assert!(r.export_app(request(&first, 1)).await.is_err());
+        assert!(r.export_app(request(&edited, 2)).await.is_err());
         for _ in 0..2 {
-            let sheet = r.export_app(f.id, request(&edited, 1)).await.unwrap();
+            let sheet = r.export_app(request(&edited, 1)).await.unwrap();
             assert_eq!(sheet.csv(), "\"Note\"\r\n\"Olá, Jo\"\r\n");
         }
-        assert_eq!(r.apps(f.id).await.unwrap(), vec![edited]);
+        assert_eq!(r.apps().await.unwrap(), vec![edited]);
     });
 }
 
@@ -279,7 +285,7 @@ return {
         }
         let live = f.install(source).await.unwrap();
         for input in ["extra", "nil", "debug", "deep"] {
-            let result = r.submit_app(f.id, submit(&live, input), None).await;
+            let result = r.submit_app(submit(&live, input), f.id.into()).await;
             assert!(result.is_err(), "{input}");
         }
         let export = Export {
@@ -287,13 +293,9 @@ return {
             page: 1.try_into().unwrap(),
             download: 1.try_into().unwrap(),
         };
-        assert!(r.export_app(f.id, export).await.is_err());
+        assert!(r.export_app(export).await.is_err());
         let reopened = Fixture::open(home.path()).await;
-        let read = reopened
-            .registry
-            .read_app(f.id, &live.target.app)
-            .await
-            .unwrap();
+        let read = reopened.registry.read_app(&live.target.app).await.unwrap();
         assert_eq!(read["data"], json!({"note":"original"}));
         assert_eq!(read["app"]["target"], json!(live.target));
     });

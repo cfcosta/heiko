@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, marker::PhantomData};
 
 use heiko_crdt::canonical;
-use heiko_identity::{AgentId, AppId, RequestId};
+use heiko_identity::{AppId, RequestId};
 use serde::{Deserialize, Serialize};
 
 use crate::luau::{ModuleName, Root};
@@ -182,7 +182,7 @@ impl<E: Entry> Serialize for Files<E> {
     }
 }
 
-/// A program always edits the owner's root. An app always has an id.
+/// A program is always the caller's own. An app always has an id.
 /// Select the layout before parsing files so errors name the offending path.
 #[derive(Debug, Deserialize)]
 #[serde(try_from = "Request")]
@@ -215,7 +215,7 @@ pub struct Draft {
     pub files: Modules,
 }
 
-/// An opaque reference to this owner's files and activation. The caller
+/// An opaque reference to these files and their activation. The caller
 /// cannot substitute a newer base version while keeping a stale file map.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -275,13 +275,14 @@ impl From<Stamp> for String {
 impl Stamp {
     /// Include the base even for an unchanged tree. A stale writer cannot
     /// update just the edition to overwrite edits after a rollback.
+    ///
+    /// `of` is the agent whose program it is, or the app.
     pub fn of(
-        owner: AgentId,
-        app: Option<&AppId>,
+        of: &impl Serialize,
         base: Option<Edition>,
         files: &Modules,
     ) -> Result<Self, canonical::CanonicalError> {
-        canonical::hash_serde(&(owner, app, base, files)).map(Self)
+        canonical::hash_serde(&(of, base, files)).map(Self)
     }
 }
 

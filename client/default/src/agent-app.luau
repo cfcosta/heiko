@@ -4,7 +4,6 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local team = require("./agent-team")
 local kit = require("./ui-kit")
-local app_change = require("./app-change")
 local tabs = require("./tabs")
 
 type Tone = kit.Tone
@@ -90,15 +89,17 @@ type TableSort = {
 	desc: boolean,
 }
 
+-- A record as an agent left it.
+type Mark = { name: string, by: string }
+
 type View = {
 	title: string,
-	agent: string,
 	pages: { string },
 	selected: number,
 	token: string,
 	body: Piece,
 	-- The records an agent changed last, and the one a step led to.
-	marks: { [string]: string }?,
+	marks: { [string]: Mark }?,
 	shown: { record: string, count: number }?,
 	-- The names of the records on the page, and those that the next message
 	-- to the agent is about.
@@ -109,7 +110,6 @@ type View = {
 	disclosures: { number }?,
 	table_sorts: { [string]: TableSort }?,
 	table_filters: { [string]: string }?,
-	change: app_change.Change?,
 	draft_limit: number?,
 	draft: { count: number, review: { index: number, page: string, labels: { string } }? }?,
 } & ({ confirm: true, pending: nil, error: nil }
@@ -125,7 +125,6 @@ type Request = { op: "select", page: number }
 	| { op: "toggle_disclosure", index: number }
 	| { op: "sort_table", table: number, column: number }
 	| { op: "review_draft" | "close_draft" | "discard_draft" | "ask_to_restore" | "restore" | "cancel" }
-	| app_change.Request
 
 local function action(view: View, request: Request): heiko.Action
 	return { kind = "agent_app", token = view.token, action = request }
@@ -287,8 +286,6 @@ local function render(
 			kit.button("Close", action(view, { op = "close_draft" }), "app-draft-close", "secondary"),
 		}, "small"), kit.stack(fields, "small"))
 	end
-	local change = view.change
-	local side = if change then change.side else "now"
 	local locked = view.pending == true or view.confirm == true
 	local ordinal, downloads, table_ordinal, disclosure_ordinal, drawer_ordinal = 0, 0, 0, 0, 0
 
@@ -357,26 +354,26 @@ local function render(
 		end
 		if name == "" then name = record end
 		local pointed = view.pointed ~= nil and table.find(view.pointed, record) ~= nil
-		local label = if pointed then "Leave " .. name .. " out of the message" else "Ask " .. view.agent .. " about " .. name
+		local label = if pointed then "Leave " .. name .. " out of the message" else "Ask about " .. name
 		return ui.press(piece, ui.button(
 			label, action(view, { op = "point" :: "point", record = record }), key_for("app-point", record)
 		), pointed)
 	end
 
-	local function mark_of(record: string?): string?
+	local function mark_of(record: string?): Mark?
 		return if record ~= nil and view.marks ~= nil then view.marks[record] else nil
 	end
 
 	-- The face of the agent that changed a record last. It leads to the
 	-- step, as the step leads to the record.
 	local function with_face(record: string?, piece: heiko.Piece): heiko.Piece
-		local name = mark_of(record)
-		if record == nil or name == nil then
+		local mark = mark_of(record)
+		if record == nil or mark == nil then
 			return piece
 		end
 		local face = ui.style(
-			ui.button(view.agent, action(view, { op = "show_step" :: "show_step", record = record }), key_for("app-face", record)),
-			{ variant = "chip", accessible_name = view.agent .. " changed " .. name .. ". Show the step" }
+			ui.button(mark.by, action(view, { op = "show_step" :: "show_step", record = record }), key_for("app-face", record)),
+			{ variant = "chip", accessible_name = mark.by .. " changed " .. mark.name .. ". Show the step" }
 		)
 		return kit.row({ piece, face }, "small", "center")
 	end
@@ -1023,11 +1020,8 @@ local function render(
 		local err = kit.error_banner(view.error)
 		if err then table.insert(heading, err) end
 	end
-	local function change_action(request: app_change.Request): heiko.Action
-		return action(view, request)
-	end
 	local page_tabs: { heiko.Piece } = {}
-	if #view.pages > 1 and (side == "now" or side == "new") then
+	if #view.pages > 1 then
 		local links: { heiko.Piece } = {}
 		for index, label in view.pages do
 			local select = action(view, { op = "select", page = index })
@@ -1044,7 +1038,7 @@ local function render(
 	local contents: { heiko.Piece } = {}
 	local parts: { Piece } = if view.body.piece == "stack" then view.body.children else {}
 	local first = parts[1]
-	if not phone and not compact and not change and first and first.piece == "row" and #first.children > 1 then
+	if not phone and not compact and first and first.piece == "row" and #first.children > 1 then
 		local title, own = first.children[1], first.children[#first.children]
 		if title.piece == "heading" and own.piece == "row" then
 			local rest: { heiko.Piece } = {}
@@ -1066,22 +1060,7 @@ local function render(
 		local sizes = if tabs.size(window) == "thing" then tabs.sizes(window) else nil
 		if sizes then table.insert(actions, sizes) end
 	end
-	if change then
-		local controls = app_change.controls(change, change_action, compact)
-		if #actions > 0 then controls = kit.row({ controls, kit.row(actions, "small", "center") }, "small", "center") end
-		if compact or #page_tabs > 1 then
-			table.insert(heading, controls)
-			table.move(page_tabs, 1, #page_tabs, #heading + 1, heading)
-		else
-			table.insert(heading, kit.between({ page_tabs[1] or kit.caption(""), controls }, "normal", "center"))
-		end
-		local about = app_change.about(change, change_action, view.agent, view.title)
-		if about then table.insert(heading, about) end
-		local shown = app_change.body(change, change_action, compact, tabs.size(window) == "thing", children)
-		if shown then
-			return ui.with_header(kit.stack(heading, "normal"), shown)
-		end
-	elseif phone then
+	if phone then
 		table.move(page_tabs, 1, #page_tabs, #heading + 1, heading)
 	else
 		local pages = if #page_tabs == 0 then kit.heading(view.title)

@@ -23,7 +23,7 @@ pub(super) fn home(roster: &Path, id: AgentId) -> PathBuf {
     roster.with_file_name("homes").join(id.to_string())
 }
 
-const FOLDERS: [&str; 4] = ["memory", "skills", "programs", "apps"];
+const FOLDERS: [&str; 3] = ["memory", "skills", "programs"];
 
 fn layout(home: &Dir) -> io::Result<()> {
     for folder in FOLDERS {

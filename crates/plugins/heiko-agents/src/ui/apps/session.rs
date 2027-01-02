@@ -17,8 +17,7 @@ use statig::{
 
 use crate::{
     Act,
-    AgentAction,
-    AgentId,
+    AppAction,
     NAME,
     apps::{AppId, Export, Label, Sheet, Submit, Target, ViewVersion},
 };
@@ -39,12 +38,12 @@ pub(super) struct Draft {
 pub(super) enum Event<'a> {
     Invalid(&'static str),
     Select(&'a Label),
-    Press(AgentId, Submit, Vec<Draft>),
-    Export(AgentId, Export),
+    Press(Submit, Vec<Draft>),
+    Export(Export),
     Table(OperationId, &'a serde_json::Value),
     AskToRestore(ViewVersion),
     Cancel,
-    Restore(AgentId, Target),
+    Restore(Target),
     Finished(&'a ActionResult<'a>),
 }
 
@@ -95,14 +94,14 @@ impl Panel {
             Event::Invalid(reason) if save.request().is_none() => {
                 Transition(State::form(Save::failed(reason)))
             }
-            Event::Press(agent, submit, drafts) => send(
+            Event::Press(submit, drafts) => send(
                 context,
-                AgentAction::SubmitApp(submit.clone()).for_agent(*agent),
+                Act::App(AppAction::Submit(submit.clone())),
                 Release::Fields(drafts.clone()),
             ),
-            Event::Export(agent, export) => send(
+            Event::Export(export) => send(
                 context,
-                AgentAction::ExportApp(export.clone()).for_agent(*agent),
+                Act::App(AppAction::Export(export.clone())),
                 Release::Export(export.target.app.clone()),
             ),
             Event::AskToRestore(version) => {
@@ -121,13 +120,11 @@ impl Panel {
     ) -> Outcome<State> {
         match event {
             Event::Cancel => Transition(State::form(std::mem::take(save))),
-            Event::Restore(agent, target) if target.version == *version => {
-                send(
-                    context,
-                    AgentAction::RevertApp(target.clone()).for_agent(*agent),
-                    Release::Fields(Vec::new()),
-                )
-            }
+            Event::Restore(target) if target.version == *version => send(
+                context,
+                Act::App(AppAction::Undo(target.clone())),
+                Release::Fields(Vec::new()),
+            ),
             Event::Restore(..) if save.request().is_none() => {
                 Transition(State::form(Save::failed(
                     "This app changed. Review it again before restoring.",
@@ -229,10 +226,7 @@ fn resync_during_a_local_file_dialog_keeps_waiting_for_its_own_result() {
         "page":1,"download":1
     })).unwrap();
     let version = export.target.version;
-    session.handle_with_context(
-        &Event::Export(AgentId::allocate(), export),
-        &mut effect,
-    );
+    session.handle_with_context(&Event::Export(export), &mut effect);
     let Effect::Send(remote, _) = effect else {
         panic!("missing export request")
     };

@@ -22,7 +22,6 @@ type View = {
     status_label: string?,
     broken_error: string?,
     -- The session of the change to an app on show.
-    proposer: { run: string, name: string }?,
 }
 
 local CHAT = 392
@@ -78,8 +77,7 @@ local function first_request(view: View, children: heiko.RootChildren): heiko.Pi
 end
 
 local function lines(view: View): { heiko.Piece }
-    local proposer = view.proposer
-    local recent = if proposer then nil else view.recent
+    local recent = view.recent
     local said: { heiko.Piece } = {}
     for _, line in if recent then recent.messages else {} do
         local person = line.from == "person"
@@ -89,7 +87,7 @@ local function lines(view: View): { heiko.Piece }
         ))
     end
     if #said == 0 then
-        table.insert(said, kit.body(if proposer then "This session is closed." else view.purpose))
+        table.insert(said, kit.body(view.purpose))
     end
     if recent and recent.running then
         table.insert(said, kit.caption(view.name .. " is working…", "info"))
@@ -102,11 +100,9 @@ end
 local function chat(
     view: View, window: heiko.Window, children: heiko.RootChildren, tools: { heiko.Piece }, measure: number?
 ): heiko.Piece
-    local proposer = view.proposer
-    local named = if proposer then proposer.name else view.name
-    local name = ui.style(ui.text(named), { text = "heading", mark = "face:" .. named })
+    local name = ui.style(ui.text(view.name), { text = "heading", mark = "face:" .. view.name })
     local status = kit.non_empty(view.status_label)
-    local title: heiko.Piece = if status and not proposer
+    local title: heiko.Piece = if status
         then kit.row({ name, ui.badge(status, view.status == "at_cap" or view.status == "broken") }, "small", "center")
         else name
     local header = if #tools > 0 then kit.between({ title, kit.row(tools, "small", "center") }, "small", "center") else title
@@ -119,7 +115,6 @@ local function chat(
         },
         { spacing = "none", stick_bottom = true, max_width = measure }
     )
-    if proposer then return ui.with_header(header, body) end
     local message = composer(view, children)
     if measure then message = ui.style(ui.stack({ message }), { max_width = measure }) end
     -- A phone has the name and the settings in its own bar.
@@ -150,9 +145,6 @@ local function wrap(
         local open = kit.dispatch({ kind = "navigate_route", route = { route = "home" } })
         table.insert(tools, 1, kit.button("Chat with " .. view.name, open, "team-open-chat", "secondary"))
         return ui.with_header(if #tools == 1 then tools[1] else kit.between(tools, "small", "center"), content)
-    end
-    if view.proposer then
-        tools = { kit.button("Open session", { kind = "agent_open_proposer", token = view.token }, "team-open-proposer", "ghost") }
     end
     local sizes = tabs.sizes(window)
     if sizes then table.insert(tools, sizes) end

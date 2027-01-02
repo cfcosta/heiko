@@ -1,18 +1,18 @@
-//! An owner has a collection of apps. Code lives in the same immutable
-//! package archive as agent definitions. The live selection, data and
-//! rendered view change in one transaction, after all Luau has returned.
+//! The apps of heiko, which every agent can change (ADR 0096). Code lives in
+//! the same immutable package archive as agent definitions. The live
+//! selection, data and rendered view of an app change in one transaction,
+//! after all Luau has returned.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    path::PathBuf,
+    sync::{Arc, Mutex},
 };
 
 use anyhow::{Context, ensure};
 use heiko_ui_plugin::{
     agents::{
         AgentId,
-        Directory,
-        MessageText,
         apps::{
             App,
             AppEffect,
@@ -20,19 +20,16 @@ use heiko_ui_plugin::{
             AppRevision,
             AppValue,
             Change,
-            ChangedFile,
-            Drawn,
+            Edited,
             Edition,
+            Editor,
             Export,
-            FileChange,
             Label,
             MAX_CHANGES,
             MAX_EFFECTS,
             Place,
-            Preview,
             Seen,
             Sheet,
-            Step,
             Submit,
             Target,
             View,
@@ -51,16 +48,101 @@ use super::{
     Registry,
     Revision,
     package::{Package, Passed},
-    workspace::{Activation, Input},
+    workspace::{Activation, Input, Unpublished},
 };
+use crate::state::Documents;
 
-// Keep a single agent's catalog bounded even if authored code returns
-// a giant view. The model and source never travel in the UI catalog.
-pub(super) const MAX_APPS: usize = 12;
+// Keep the catalog bounded even if authored code returns a giant view. The
+// model and source never travel in the UI catalog.
+pub(super) const MAX_APPS: usize = 50;
 const MAX_VIEW: usize = 32 * 1024;
 const MAX_DATA: usize = 256 * 1024;
 
-pub(super) type Collection = BTreeMap<AppId, Installed>;
+/// Every installed app, each in a document with a lock of its own.
+pub(super) struct Shelf {
+    dir: PathBuf,
+    documents: Documents<Option<Installed>, AppId>,
+    known: tokio::sync::OnceCell<Mutex<BTreeSet<AppId>>>,
+}
+
+impl std::ops::Deref for Shelf {
+    type Target = Documents<Option<Installed>, AppId>;
+    fn deref(&self) -> &Self::Target {
+        &self.documents
+    }
+}
+
+impl Shelf {
+    pub(super) fn at(dir: PathBuf) -> Self {
+        Self {
+            documents: Documents::at(dir.clone()),
+            dir,
+            known: Default::default(),
+        }
+    }
+
+    /// An app that cannot be read is named once in the log. The others stay.
+    async fn known(&self) -> anyhow::Result<&Mutex<BTreeSet<AppId>>> {
+        self.known
+            .get_or_try_init(|| async {
+                let mut ids = BTreeSet::new();
+                let mut files = match tokio::fs::read_dir(&self.dir).await {
+                    Ok(files) => files,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::NotFound =>
+                    {
+                        return Ok(Mutex::new(ids));
+                    }
+                    Err(error) => return Err(error.into()),
+                };
+                while let Some(file) = files.next_entry().await? {
+                    let name = file.file_name();
+                    let Some(id) = name
+                        .to_str()
+                        .and_then(|name| name.strip_suffix(".json"))
+                        .and_then(|id| AppId::try_from(id.to_owned()).ok())
+                    else {
+                        continue;
+                    };
+                    match self.read(id.clone(), Option::is_some).await {
+                        Ok(true) => drop(ids.insert(id)),
+                        Ok(false) => {}
+                        Err(error) => eprintln!(
+                            "{}: cannot open the app {id}: {error:#}",
+                            crate::NAME
+                        ),
+                    }
+                }
+                Ok(Mutex::new(ids))
+            })
+            .await
+    }
+
+    pub(super) async fn ids(&self) -> anyhow::Result<Vec<AppId>> {
+        let known = self.known().await?.lock().expect("not poisoned");
+        Ok(known.iter().cloned().collect())
+    }
+
+    /// Two first publications cannot both take the last place.
+    async fn claim(&self, id: &AppId) -> anyhow::Result<()> {
+        let mut known = self.known().await?.lock().expect("not poisoned");
+        ensure!(
+            known.contains(id) || known.len() < MAX_APPS,
+            "heiko already has {MAX_APPS} apps"
+        );
+        known.insert(id.clone());
+        Ok(())
+    }
+
+    /// Gives the place back when the publication failed.
+    async fn settle(&self, id: &AppId) -> anyhow::Result<()> {
+        if !self.read(id.clone(), Option::is_some).await? {
+            let known = self.known().await?;
+            known.lock().expect("not poisoned").remove(id);
+        }
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,6 +151,8 @@ pub(super) struct Installed {
     previous: Option<Revision>,
     version: ViewVersion,
     pub(super) installation: Edition,
+    made_by: AgentId,
+    edited: Edited,
     data: Data,
     view: View,
     /// The last presses, oldest first. They outlive a new program, as the
@@ -112,8 +196,9 @@ impl Installed {
             view: self.view.clone(),
             installation: self.installation,
             can_revert: self.previous.is_some(),
+            made_by: self.made_by,
+            edited: self.edited.clone(),
             changes: self.changes.clone(),
-            proposed: Vec::new(),
         }
     }
 
@@ -261,82 +346,6 @@ impl<'a> Runtime<'a> {
     }
 }
 
-/// This is the entire capability issued with an app handoff. There is
-/// no record data, rendered view, owner credential or write handle.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct SharedApp {
-    pub(crate) target: Target,
-    installation: Edition,
-    code: Revision,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Proposal {
-    code: Revision,
-    pub(crate) summary: MessageText,
-    #[serde(default)]
-    pub(crate) step: Option<Step>,
-}
-
-impl Proposal {
-    pub(crate) fn revision(&self) -> String {
-        self.code.key()
-    }
-
-    /// A retry comes from another step.
-    pub(crate) fn same_change(&self, other: &Self) -> bool {
-        self.code == other.code && self.summary == other.summary
-    }
-}
-
-/// How a proposal stands against what is installed now.
-pub(crate) struct Standing {
-    pub(crate) published: bool,
-    pub(crate) outdated: bool,
-}
-
-/// What a change does to each file, against the published ones.
-fn changed_files(
-    old: &Files<Application>,
-    new: &Files<Application>,
-) -> Vec<ChangedFile> {
-    use similar::{ChangeTag, TextDiff};
-
-    let (old, new) = (old.to_modules(), new.to_modules());
-    let paths: BTreeSet<_> = old.keys().chain(new.keys()).collect();
-    paths
-        .into_iter()
-        .filter_map(|path| {
-            let (before, after) = (old.get(path), new.get(path));
-            if before == after {
-                return None;
-            }
-            let kind = match (before, after) {
-                (None, _) => FileChange::Added,
-                (_, None) => FileChange::Removed,
-                _ => FileChange::Modified,
-            };
-            let [before, after] =
-                [before, after].map(|text| text.map_or("", String::as_str));
-            let diff = TextDiff::from_lines(before, after);
-            let count = |tag| {
-                diff.iter_all_changes().filter(|c| c.tag() == tag).count()
-            };
-            Some(ChangedFile {
-                path: path.clone(),
-                kind,
-                added: count(ChangeTag::Insert),
-                removed: count(ChangeTag::Delete),
-                diff: diff
-                    .unified_diff()
-                    .context_radius(3)
-                    .header(path, path)
-                    .to_string(),
-            })
-        })
-        .collect()
-}
-
 /// A trial always runs on a copy and cannot switch the live target.
 struct Trial {
     package: Package<Passed<()>>,
@@ -401,16 +410,26 @@ impl super::Sandbox<'_> {
 
 const BUSY: &str =
     "The app's records keep changing. Publish again when editing slows down.";
-const CHANGED_SINCE: &str = "The app changed after this was proposed. Ask its \
-                             agent to bring the change up to date.";
 
-/// Only an owner's candidate has a publication path. A teammate's
-/// proposal or an offline test can produce a Trial, never a Candidate.
+/// The app as an agent reads it. Who made it is in the list of apps, by
+/// name, and the presses it remembers are for the person's window.
+pub(crate) fn published(app: &App) -> Value {
+    json!({
+        "target": app.target,
+        "installation": app.installation,
+        "view": app.view,
+        "can_revert": app.can_revert,
+    })
+}
+
+/// An offline test can produce a Trial, never a Candidate.
 struct Candidate {
     base: Option<(ViewVersion, Revision)>,
+    made_by: AgentId,
     changes: Vec<Change>,
     trial: Trial,
     source: Activation<Application>,
+    by: Editor,
 }
 
 enum Attempt {
@@ -421,14 +440,18 @@ enum Attempt {
 impl Candidate {
     async fn prepare(
         registry: &Registry,
-        owner: AgentId,
+        by: Editor,
         id: AppId,
         old: Option<Installed>,
         input: Input,
         extra_ctx: Map<String, Value>,
     ) -> anyhow::Result<Self> {
+        let made_by = old
+            .as_ref()
+            .map(|app| app.made_by)
+            .or(by.agent())
+            .context("An agent publishes an app first")?;
         let source = Activation::<Application> {
-            owner,
             key: id,
             base: old.as_ref().map(|app| app.installation),
             input,
@@ -444,36 +467,44 @@ impl Candidate {
             Trial::run(registry.sandbox()?, data, package, extra_ctx).await?;
         Ok(Self {
             base,
+            made_by,
             changes,
             trial,
             source,
+            by,
         })
     }
 
     async fn install(self, registry: &Registry) -> anyhow::Result<Attempt> {
         let Self {
             base,
+            made_by,
             changes,
             trial,
             source,
+            by,
         } = self;
-        let owner = source.owner;
+        let id = source.key.clone();
+        let edited = Edited {
+            at: registry.0.clock.now(),
+            by,
+            undo: matches!(source.input, Input::Archive(..)),
+        };
         let (version, previous) = base.unzip();
         let code = trial.package.revision();
         ensure!(previous != Some(code), "This program is already installed");
         trial.package.save(registry).await?;
         let registry = registry.clone();
-        let slot = registry.0.apps.slot(owner);
+        let slot = registry.0.apps.slot(id.clone());
         slot.publish(async move {
             let host = &registry;
-            // The owner lock serializes all view and source commits. A
+            // The app's lock serializes all view and source commits. A
             // concurrent edit must be rendered again, never overwritten.
             let current = registry
                 .0
                 .apps
-                .read(owner, |apps| {
-                    apps.get(&source.key)
-                        .map(|app| (app.installation, app.version))
+                .read(id.clone(), |app| {
+                    app.as_ref().map(|app| (app.installation, app.version))
                 })
                 .await?;
             let (installation, current_view) = current.unzip();
@@ -489,25 +520,26 @@ impl Candidate {
                 previous,
                 version: ViewVersion::fresh(),
                 installation: Edition::fresh(),
+                made_by,
+                edited,
                 data: trial.data,
                 // Another program may draw the same record otherwise.
                 seen: Seen::of(&trial.view),
                 view: trial.view,
                 changes,
             };
-            let (app, _) = registry
+            registry.0.apps.claim(&id).await?;
+            let staged = registry
                 .0
                 .apps
-                .stage(owner, move |apps| {
-                    ensure!(
-                        previous.is_some() || apps.len() < MAX_APPS,
-                        "This agent already has 12 apps"
-                    );
+                .stage(id.clone(), move |app| {
                     let public = next.public(&source.key);
-                    apps.insert(source.key.clone(), next);
+                    *app = Some(next);
                     Ok((public, source.commit(host, previous)))
                 })
-                .await?;
+                .await;
+            registry.0.apps.settle(&id).await?;
+            let (app, _) = staged?;
             (registry.0.refresh)();
             Ok(Attempt::Installed(app))
         })
@@ -528,35 +560,22 @@ pub(crate) struct PlannedSubmit {
 /// A press on its way: the page it was on, who pressed, and what they saw.
 struct Press {
     page: Label,
-    step: Option<Step>,
+    by: Editor,
     seen: View,
 }
 
 impl Registry {
     pub(crate) async fn preview_app_with_ctx(
         &self,
-        owner: AgentId,
+        by: Editor,
         request: AppRevision,
         extra_ctx: Map<String, Value>,
     ) -> anyhow::Result<Value> {
         Ok(self
-            .candidate(owner, request, extra_ctx)
+            .candidate(by, request, extra_ctx)
             .await?
             .trial
             .preview())
-    }
-
-    pub(crate) async fn share_app(
-        &self,
-        owner: AgentId,
-        target: Target,
-    ) -> anyhow::Result<SharedApp> {
-        let app = self.selected(owner, &target).await?;
-        Ok(SharedApp {
-            target,
-            installation: app.installation,
-            code: app.code,
-        })
     }
 
     async fn modules(
@@ -566,166 +585,28 @@ impl Registry {
         Ok(Package::open(self, code).await?.stage)
     }
 
-    pub(crate) async fn checkout(
-        &self,
-        share: &SharedApp,
-    ) -> anyhow::Result<Value> {
-        let files = self.modules(share.code).await?;
-        Ok(json!({"app":share.target.app, "files":files}))
-    }
-
-    /// A teammate may test a program only with fresh data. The owner
-    /// must choose to preview it against real records, then publish it.
-    pub(crate) async fn propose(
-        &self,
-        share: &SharedApp,
-        files: Files<Application>,
-        summary: MessageText,
-        step: Option<Step>,
-    ) -> anyhow::Result<Proposal> {
-        let source = Package::new(files)?;
-        ensure!(
-            source.revision() != share.code,
-            "The proposed code is unchanged"
-        );
-        let trial =
-            Trial::run(self.sandbox()?, None, source, Map::new()).await?;
-        trial.package.save(self).await?;
-        Ok(Proposal {
-            code: trial.package.revision(),
-            summary,
-            step,
-        })
-    }
-
-    /// None once the app is gone.
-    pub(crate) async fn standing(
-        &self,
-        owner: AgentId,
-        share: &SharedApp,
-        proposal: &Proposal,
-    ) -> anyhow::Result<Option<Standing>> {
-        let current = self.current(owner, &share.target.app).await?;
-        Ok(current.map(|current| Standing {
-            published: current.code == proposal.code,
-            outdated: current.installation != share.installation,
-        }))
-    }
-
-    /// The change on a copy of the current records, as the person sees it
-    /// before it is live.
-    pub(crate) async fn preview_change(
-        &self,
-        owner: AgentId,
-        share: &SharedApp,
-        proposal: &Proposal,
-        extra_ctx: Map<String, Value>,
-    ) -> anyhow::Result<Preview> {
-        let current = self
-            .current(owner, &share.target.app)
-            .await?
-            .context("The shared app is gone")?;
-        let old = self.modules(current.code).await?;
-        let package = Package::open(self, proposal.code).await?;
-        let files = changed_files(&old, &package.stage);
-        let trial =
-            Trial::run(self.sandbox()?, Some(current.data), package, extra_ctx)
-                .await;
-        let (drawn, tests) = match trial {
-            Ok(trial) => (Drawn::View(trial.view), trial.package.stage.tests),
-            Err(error) => (Drawn::Failed(format!("{error:#}")), Vec::new()),
-        };
-        Ok(Preview {
-            revision: proposal.revision(),
-            drawn,
-            tests,
-            files,
-        })
-    }
-
-    /// Installs exactly the proposed code, by the same path as the owner's
-    /// own publication. A program installed since the handoff is never
-    /// overwritten.
-    pub(crate) async fn publish_change(
-        &self,
-        owner: AgentId,
-        share: &SharedApp,
-        proposal: &Proposal,
-        extra_ctx: Map<String, Value>,
-    ) -> anyhow::Result<App> {
-        for _ in 0..3 {
-            let app = share.target.app.clone();
-            let old = self
-                .current(owner, &app)
-                .await?
-                .context("The shared app is gone")?;
-            ensure!(old.installation == share.installation, CHANGED_SINCE);
-            let candidate = Candidate::prepare(
-                self,
-                owner,
-                app,
-                Some(old),
-                Input::Archive(proposal.code),
-                extra_ctx.clone(),
-            )
-            .await?;
-            if let Attempt::Installed(app) = candidate.install(self).await? {
-                return Ok(app);
-            }
+    pub async fn apps(&self) -> anyhow::Result<Vec<App>> {
+        let mut apps = Vec::new();
+        for id in self.0.apps.ids().await? {
+            let public = |app: &Option<Installed>| {
+                app.as_ref().map(|app| app.public(&id))
+            };
+            apps.extend(self.0.apps.read(id.clone(), public).await?);
         }
-        anyhow::bail!(BUSY)
+        Ok(apps)
     }
 
-    pub(crate) async fn review(
-        &self,
-        owner: AgentId,
-        share: &SharedApp,
-        proposal: &Proposal,
-    ) -> anyhow::Result<Value> {
-        let app = &share.target.app;
-        let current = self
-            .current(owner, app)
-            .await?
-            .context("The shared app is gone")?;
-        let files = self.modules(proposal.code).await?;
-        // Keep intervening record edits. A code change requires a new
-        // comparison even when the original program was later restored.
-        let outdated = current.installation != share.installation;
-        Ok(json!({
-            "summary":proposal.summary,
-            "outdated":outdated,
-            "published":current.code == proposal.code,
-            "app":app,"files":files,
-        }))
+    /// One app as the interface gets it, or none without it.
+    pub async fn app(&self, id: &AppId) -> anyhow::Result<Option<App>> {
+        Ok(self.current(id).await?.map(|app| app.public(id)))
     }
 
-    pub async fn apps(&self, owner: AgentId) -> anyhow::Result<Vec<App>> {
-        self.0
-            .apps
-            .read(owner, |apps| {
-                apps.iter().map(|(id, a)| a.public(id)).collect()
-            })
-            .await
+    async fn current(&self, id: &AppId) -> anyhow::Result<Option<Installed>> {
+        self.0.apps.read(id.clone(), Option::clone).await
     }
 
-    async fn current(
-        &self,
-        owner: AgentId,
-        id: &AppId,
-    ) -> anyhow::Result<Option<Installed>> {
-        ensure!(self.0.roster.lookup(owner).is_some(), "Unknown agent");
-        self.0.apps.read(owner, |apps| apps.get(id).cloned()).await
-    }
-
-    async fn selected(
-        &self,
-        owner: AgentId,
-        target: &Target,
-    ) -> anyhow::Result<Installed> {
-        let app = self
-            .current(owner, &target.app)
-            .await?
-            .context("Unknown app")?;
+    async fn selected(&self, target: &Target) -> anyhow::Result<Installed> {
+        let app = self.current(&target.app).await?.context("Unknown app")?;
         ensure!(
             target.version == app.version,
             "App changed. Open its latest version."
@@ -733,32 +614,24 @@ impl Registry {
         Ok(app)
     }
 
-    /// A snapshot is scoped to the caller's owner. Neither test nor live
-    /// polls can act on the app or obtain any of its source files.
-    pub(crate) async fn poll_app(
-        &self,
-        owner: AgentId,
-        id: &AppId,
-    ) -> Result<Value, String> {
-        self.observe_app(owner, id).await.map(|(sample, _)| sample)
+    /// Neither test nor live polls can act on the app or obtain any of its
+    /// source files.
+    pub(crate) async fn poll_app(&self, id: &AppId) -> Result<Value, String> {
+        self.observe_app(id).await.map(|(sample, _)| sample)
     }
 
     pub(super) async fn observe_app(
         &self,
-        owner: AgentId,
         id: &AppId,
     ) -> Result<(Value, Target), String> {
-        let apps = self
+        let app = self
             .0
             .apps
-            .snapshot(owner)
+            .snapshot(id.clone())
             .await
             .map_err(|_| "Cannot read the app's records".to_owned())?;
-        let app = apps.get(id).ok_or_else(|| {
-            format!(
-                "Publish the {} app in your own workspace before watching it.",
-                id.as_str()
-            )
+        let app = app.as_ref().as_ref().ok_or_else(|| {
+            format!("Publish the {id} app before watching it.")
         })?;
         let target = Target {
             app: id.clone(),
@@ -767,17 +640,16 @@ impl Registry {
         Ok((app.data.snapshot(self.0.clock.as_ref()), target))
     }
 
-    /// Called under the apps publication lock, held through the inbox write.
+    /// Called under the publication lock of each app, held through the inbox
+    /// write.
     pub(super) async fn check_observations(
         &self,
-        owner: AgentId,
         observed: &[Target],
     ) -> anyhow::Result<()> {
-        let apps = self.0.apps.snapshot(owner).await?;
         for target in observed {
+            let now = self.current(&target.app).await?;
             ensure!(
-                apps.get(&target.app).map(|app| app.version)
-                    == Some(target.version),
+                now.is_some_and(|app| app.version == target.version),
                 "App '{}' changed during testing. Publish the program again.",
                 target.app.as_str()
             );
@@ -785,48 +657,39 @@ impl Registry {
         Ok(())
     }
 
-    pub async fn read_app(
-        &self,
-        owner: AgentId,
-        id: &AppId,
-    ) -> anyhow::Result<Value> {
-        let app = self.current(owner, id).await?.context("Unknown app")?;
+    pub async fn read_app(&self, id: &AppId) -> anyhow::Result<Value> {
+        let app = self.current(id).await?.context("Unknown app")?;
         let files = self.modules(app.code).await?;
-        Ok(
-            json!({"app":App { changes: Vec::new(), ..app.public(id) },"files":files,"data":app.data}),
-        )
+        Ok(json!({
+            "app": published(&app.public(id)),
+            "files": files,
+            "data": app.data,
+        }))
     }
 
     async fn candidate(
         &self,
-        owner: AgentId,
+        by: Editor,
         request: AppRevision,
         extra_ctx: Map<String, Value>,
     ) -> anyhow::Result<Candidate> {
         let AppRevision { app, stamp } = request;
-        let old = self.current(owner, &app).await?;
-        Candidate::prepare(
-            self,
-            owner,
-            app,
-            old,
-            Input::Draft(stamp),
-            extra_ctx,
-        )
-        .await
+        let old = self.current(&app).await?;
+        Candidate::prepare(self, by, app, old, Input::Draft(stamp), extra_ctx)
+            .await
     }
 
     pub async fn publish_app(
         &self,
-        owner: AgentId,
+        by: Editor,
         request: AppRevision,
     ) -> anyhow::Result<App> {
-        self.publish_app_with_ctx(owner, request, Map::new()).await
+        self.publish_app_with_ctx(by, request, Map::new()).await
     }
 
     pub(crate) async fn publish_app_with_ctx(
         &self,
-        owner: AgentId,
+        by: Editor,
         request: AppRevision,
         extra_ctx: Map<String, Value>,
     ) -> anyhow::Result<App> {
@@ -834,7 +697,7 @@ impl Registry {
         // retried but a new activation or draft will fail the next read.
         for _ in 0..3 {
             let candidate = self
-                .candidate(owner, request.clone(), extra_ctx.clone())
+                .candidate(by.clone(), request.clone(), extra_ctx.clone())
                 .await?;
             if let Attempt::Installed(app) = candidate.install(self).await? {
                 return Ok(app);
@@ -845,26 +708,30 @@ impl Registry {
 
     pub async fn revert_app(
         &self,
-        owner: AgentId,
+        by: Editor,
         target: Target,
     ) -> anyhow::Result<App> {
-        self.revert_app_with_ctx(owner, target, Map::new()).await
+        self.revert_app_with_ctx(by, target, Map::new()).await
     }
 
     pub(crate) async fn revert_app_with_ctx(
         &self,
-        owner: AgentId,
+        by: Editor,
         target: Target,
         extra_ctx: Map<String, Value>,
     ) -> anyhow::Result<App> {
-        let old = self.selected(owner, &target).await?;
+        let old = self.selected(&target).await?;
         let previous = old.previous.context("No previous version")?;
+        let unpublished = match by {
+            Editor::Person => Unpublished::Keep,
+            Editor::Agent { .. } => Unpublished::Refuse,
+        };
         let candidate = Candidate::prepare(
             self,
-            owner,
+            by,
             target.app,
             Some(old),
-            Input::Archive(previous),
+            Input::Archive(previous, unpublished),
             extra_ctx,
         )
         .await?;
@@ -880,11 +747,10 @@ impl Registry {
     /// without persisting to disk or changing `Installed.version`.
     pub(crate) async fn live_render_app(
         &self,
-        owner: AgentId,
         id: &AppId,
         extra_ctx: Map<String, Value>,
     ) -> anyhow::Result<(Revision, ViewVersion, View)> {
-        let app = self.current(owner, id).await?.context("Unknown app")?;
+        let app = self.current(id).await?.context("Unknown app")?;
         let code = self.app_code(app.code).await?;
         let view =
             Runtime::with_ctx(self.0.clock.as_ref(), code.as_ref(), extra_ctx)
@@ -895,18 +761,12 @@ impl Registry {
 
     /// Export the records that produced the selected view. The app
     /// cannot choose a file path or commit changes in this operation.
-    pub async fn export_app(
-        &self,
-        owner: AgentId,
-        export: Export,
-    ) -> anyhow::Result<Sheet> {
-        self.export_app_with_ctx(owner, export, None, Map::new())
-            .await
+    pub async fn export_app(&self, export: Export) -> anyhow::Result<Sheet> {
+        self.export_app_with_ctx(export, None, Map::new()).await
     }
 
     pub(crate) async fn export_app_with_ctx(
         &self,
-        owner: AgentId,
         export: Export,
         live_override: Option<(ViewVersion, &View)>,
         extra_ctx: Map<String, Value>,
@@ -917,9 +777,9 @@ impl Registry {
                     app: export.target.app.clone(),
                     version: data_version,
                 };
-                (self.selected(owner, &target).await?, Some(live_view))
+                (self.selected(&target).await?, Some(live_view))
             }
-            None => (self.selected(owner, &export.target).await?, None),
+            None => (self.selected(&export.target).await?, None),
         };
         let view_ref = active_view.unwrap_or(&old.view);
         let (action, args) = view_ref
@@ -947,9 +807,8 @@ impl Registry {
     /// and return the planned data + validated effects without committing yet.
     pub(crate) async fn plan_submit_app(
         &self,
-        owner: AgentId,
         submit: &Submit,
-        step: Option<Step>,
+        by: Editor,
         live_override: Option<(ViewVersion, &View)>,
         extra_ctx: Map<String, Value>,
     ) -> anyhow::Result<PlannedSubmit> {
@@ -959,11 +818,11 @@ impl Registry {
                     app: submit.target.app.clone(),
                     version: data_version,
                 };
-                let old = self.selected(owner, &target).await?;
+                let old = self.selected(&target).await?;
                 (old, target, Some(live_view))
             }
             None => {
-                let old = self.selected(owner, &submit.target).await?;
+                let old = self.selected(&submit.target).await?;
                 (old, submit.target.clone(), None)
             }
         };
@@ -984,7 +843,7 @@ impl Registry {
             effects,
             press: Press {
                 page: page.title.clone(),
-                step,
+                by,
                 seen,
             },
         })
@@ -994,7 +853,6 @@ impl Registry {
     /// post-effect harness context and commit atomically.
     pub(crate) async fn finish_submit_app(
         &self,
-        owner: AgentId,
         planned: PlannedSubmit,
         post_ctx: Map<String, Value>,
     ) -> anyhow::Result<(App, Vec<Place>)> {
@@ -1003,7 +861,6 @@ impl Registry {
             Runtime::with_ctx(self.0.clock.as_ref(), code.as_ref(), post_ctx);
         let view = runtime.render(&planned.data).await?;
         self.commit_view(
-            owner,
             planned.target,
             planned.data,
             view,
@@ -1014,19 +871,16 @@ impl Registry {
 
     pub async fn submit_app(
         &self,
-        owner: AgentId,
         submit: Submit,
-        step: Option<Step>,
+        by: Editor,
     ) -> anyhow::Result<App> {
-        let planned = self
-            .plan_submit_app(owner, &submit, step, None, Map::new())
-            .await?;
+        let planned =
+            self.plan_submit_app(&submit, by, None, Map::new()).await?;
         ensure!(
             planned.effects.is_empty(),
             "App effects require the host runtime"
         );
-        let (app, _) =
-            self.finish_submit_app(owner, planned, Map::new()).await?;
+        let (app, _) = self.finish_submit_app(planned, Map::new()).await?;
         Ok(app)
     }
 
@@ -1041,37 +895,16 @@ impl Registry {
             .stage)
     }
 
-    pub(crate) async fn refresh_daily(
-        &self,
-        owner: AgentId,
-    ) -> anyhow::Result<()> {
-        let due: Vec<_> = self
-            .0
-            .apps
-            .read(owner, |apps| {
-                apps.iter()
-                    .filter(|(_, app)| app.view.daily())
-                    .map(|(id, app)| (id.clone(), app.clone()))
-                    .collect()
-            })
-            .await?;
-        // A broken app must not prevent another app from updating.
-        let mut result = Ok(());
-        for (id, app) in due {
-            if let Err(error) = self.refresh_view(owner, id.clone(), app).await
-            {
-                result = Err(error.context(format!("app {}", id.as_str())));
-            }
-        }
-        result
+    pub(crate) async fn app_ids(&self) -> anyhow::Result<Vec<AppId>> {
+        self.0.apps.ids().await
     }
 
-    async fn refresh_view(
-        &self,
-        owner: AgentId,
-        id: AppId,
-        app: Installed,
-    ) -> anyhow::Result<()> {
+    /// Draws the app again on a new day, if its view depends on the date.
+    pub(crate) async fn refresh_daily(&self, id: AppId) -> anyhow::Result<()> {
+        let Some(app) = self.current(&id).await?.filter(|a| a.view.daily())
+        else {
+            return Ok(());
+        };
         let code = self.app_code(app.code).await?;
         let view = Runtime::new(self.0.clock.as_ref(), code.as_ref())
             .render(&app.data)
@@ -1081,8 +914,7 @@ impl Registry {
                 app: id,
                 version: app.version,
             };
-            self.commit_view(owner, target, app.data, view, None)
-                .await?;
+            self.commit_view(target, app.data, view, None).await?;
         }
         Ok(())
     }
@@ -1091,7 +923,6 @@ impl Registry {
     /// view attached to the exact target they rendered. They cannot install code.
     async fn commit_view(
         &self,
-        owner: AgentId,
         target: Target,
         data: Data,
         view: View,
@@ -1099,27 +930,28 @@ impl Registry {
     ) -> anyhow::Result<(App, Vec<Place>)> {
         let registry = self.clone();
         let at = self.0.clock.now();
-        let slot = registry.0.apps.slot(owner);
+        let id = target.app;
+        let slot = registry.0.apps.slot(id.clone());
         slot.publish(async move {
             let result = registry
                 .0
                 .apps
-                .transact(owner, |apps| {
-                    let app = apps
-                        .get_mut(&target.app)
+                .transact(id.clone(), |app| {
+                    let app = app
+                        .as_mut()
                         .filter(|a| a.version == target.version)
                         .context("App changed. Open its latest version.")?;
                     let mut records = Vec::new();
-                    if let Some(Press { page, step, seen }) = press {
+                    if let Some(Press { page, by, seen }) = press {
                         records = app.seen.press(&seen, &view, &page);
                         // A step leads to its page even when it changed no
                         // record. A person's press only takes a record
                         // over from an agent.
-                        if step.is_some() || !records.is_empty() {
+                        if by.step().is_some() || !records.is_empty() {
                             app.changes.push(Change {
                                 at,
                                 page,
-                                step,
+                                by,
                                 records: records.clone(),
                             });
                         }
@@ -1131,7 +963,7 @@ impl Registry {
                     app.data = data;
                     app.view = view;
                     app.version = ViewVersion::fresh();
-                    Ok((app.public(&target.app), records))
+                    Ok((app.public(&id), records))
                 })
                 .await?;
             (registry.0.refresh)();

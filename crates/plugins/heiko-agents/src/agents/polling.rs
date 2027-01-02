@@ -193,7 +193,7 @@ impl Agents {
     async fn run_poll(&self, watch: Watch<poll::Active>) {
         let agent = watch.agent;
         let result = match &watch.kind.poll {
-            PollSource::App(id) => self.registry().poll_app(agent, id).await,
+            PollSource::App(id) => self.registry().poll_app(id).await,
             PollSource::Github(read) => self
                 .poll_github(agent, read)
                 .await

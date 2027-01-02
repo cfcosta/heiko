@@ -20,10 +20,7 @@ use heiko_ui_kit_rune::{
         text_style_weighted,
     },
 };
-use heiko_ui_plugin::{
-    OwnerId,
-    agents::apps::{App, read_about},
-};
+use heiko_ui_plugin::agents::apps::{App, read_about};
 use heiko_ui_state::view::{Item, ToolCard, ToolState};
 use rune::{El, TextEdit, col, edit_access, row, text, text_input};
 use serde_json::{Value, json};
@@ -89,7 +86,7 @@ impl RuneShellState {
 pub(crate) struct TeamChatTranscript {
     run_id: heiko_agent::tool::RunId,
     agent_name: String,
-    /// What each call changed in the agent's apps, by the call's id.
+    /// What each call changed in the apps, by the call's id.
     changed: BTreeMap<String, Vec<ChangedLink>>,
     shown: Option<ShownStep>,
 }
@@ -106,7 +103,7 @@ fn changed_links(
     let mut links: BTreeMap<String, Vec<ChangedLink>> = BTreeMap::new();
     let changes = apps.iter().flat_map(|app| &app.changes);
     for change in changes {
-        let Some(step) = change.step.as_ref().filter(|s| s.run == *run) else {
+        let Some(step) = change.by.step().filter(|s| s.run == *run) else {
             continue;
         };
         let call = step.call.split('/').next().unwrap_or_default();
@@ -140,45 +137,14 @@ fn changed_links(
     links
 }
 
-/// A step that proposed a change leads to it for as long as the change
-/// waits.
-fn proposed_links<'a>(
-    apps: impl Iterator<Item = &'a App>,
-    run: &RunId,
-    links: &mut BTreeMap<String, Vec<ChangedLink>>,
-) {
-    for app in apps {
-        for step in app.proposed.iter().filter_map(|c| c.step.as_ref()) {
-            if step.run != *run {
-                continue;
-            }
-            let call = step.call.split('/').next().unwrap_or_default();
-            links.entry(call.to_owned()).or_default().push(ChangedLink {
-                title: format!("Change to {}", app.view.title()),
-                run: step.run.0.to_string(),
-                call: step.call.clone(),
-                record: None,
-            });
-        }
-    }
-}
-
-/// What each call of `run` changed in the apps of its agent or proposed for
-/// another one, by the call's id.
+/// What each call of `run` changed in the apps, by the call's id.
 pub(in crate::shell::luau_root) fn agent_changes(
     state: &RuneShellState,
-    owner: OwnerId,
     run: &RunId,
 ) -> BTreeMap<String, Vec<ChangedLink>> {
     state.with_workspace(|ws| {
         read_overview(ws)
-            .map(|all| {
-                let own = all.owner(owner).map(|a| a.apps.as_slice());
-                let mut links = changed_links(own.unwrap_or_default(), run);
-                let apps = all.agents.iter().flat_map(|agent| &agent.apps);
-                proposed_links(apps, run, &mut links);
-                links
-            })
+            .map(|all| changed_links(&all.apps, run))
             .unwrap_or_default()
     })
 }
@@ -220,8 +186,8 @@ impl TeamChatTranscript {
             (visible || run.status.is_live()).then_some(())
         });
         has_content?;
-        let owner = state.with_workspace(|ws| Some(ws.run(run_id)?.owner))?;
-        let changed = agent_changes(state, owner, run_id);
+        state.with_workspace(|ws| ws.run(run_id).map(|_| ()))?;
+        let changed = agent_changes(state, run_id);
         Some(Self {
             run_id: run_id.clone(),
             agent_name: agent_name.to_owned(),
@@ -1019,9 +985,17 @@ mod tests {
         }))
     }
 
+    fn by(run: &str, call: &str) -> Value {
+        json!({
+            "kind": "agent", "agent": "0199b283-f06a-722b-8c75-476700ee1003",
+            "step": {"run": run, "call": call},
+        })
+    }
+
     fn pressed(call: &str, page: &str, records: &[(&str, &str)]) -> Value {
         json!({
-            "at": 1, "page": page, "step": {"run": "chat", "call": call},
+            "at": 1, "page": page,
+            "by": by("chat", call),
             "records": records.iter().map(|(record, title)| json!({
                 "page": page, "record": record, "title": title,
             })).collect::<Vec<_>>(),
@@ -1036,6 +1010,8 @@ mod tests {
             },
             "installation": "0199b283-f06a-722b-8c75-476700ee2002",
             "can_revert": false,
+            "made_by": "0199b283-f06a-722b-8c75-476700ee1003",
+            "edited": {"at": 1, "by": {"kind": "person"}},
             "view": {"title": "CRM", "pages": [{
                 "title": "Deals", "body": {"piece": "text", "text": "x"},
             }]},
@@ -1066,38 +1042,11 @@ mod tests {
     }
 
     #[test]
-    fn a_step_leads_to_the_change_it_proposed() {
-        let app: App = serde_json::from_value(json!({
-            "target": {
-                "app": "crm",
-                "version": "0199b283-f06a-722b-8c75-476700ee2001",
-            },
-            "installation": "0199b283-f06a-722b-8c75-476700ee2002",
-            "can_revert": false,
-            "view": {"title": "CRM", "pages": [{
-                "title": "Deals", "body": {"piece": "text", "text": "x"},
-            }]},
-            "proposed": [{
-                "key": "export", "summary": "An export", "revision": "aa",
-                "from": "0199b283-f06a-722b-8c75-476700ee1003",
-                "step": {"run": "run", "call": "c9/3"}, "outdated": false,
-            }],
-        }))
-        .unwrap();
-        let mut links = BTreeMap::new();
-        proposed_links([&app].into_iter(), &RunId("else".into()), &mut links);
-        assert!(links.is_empty());
-        proposed_links([&app].into_iter(), &RunId("run".into()), &mut links);
-        assert_eq!(titles(&links["c9"]), ["Change to CRM"]);
-        assert_eq!(links["c9"][0].call, "c9/3");
-    }
-
-    #[test]
     fn a_step_leads_to_its_latest_records_and_never_to_another_session() {
         let mut other = pressed("c1", "Deals", &[("z", "Elsewhere")]);
-        other["step"]["run"] = json!("another");
+        other["by"]["step"]["run"] = json!("another");
         let mut person = pressed("c1", "Deals", &[("y", "By hand")]);
-        person.as_object_mut().unwrap().remove("step");
+        person["by"] = json!({"kind": "person"});
         let names = ["1", "2", "3", "4", "5", "6"];
         let mut changes: Vec<_> = names
             .iter()

@@ -149,7 +149,7 @@ fn capture_transcript_page(
         .filter(|item| matches!(item, Item::Events(_)))
         .count();
     let events_per_batch = (MAX_EVENTS / batches.max(1)).max(1);
-    let mut changed = agent_changes(state, run.owner, &run.id);
+    let mut changed = agent_changes(state, &run.id);
     let mut preview_bytes = 0;
     let mut preview_fields = 0;
     for idx in range {

@@ -18,6 +18,7 @@ use heiko_agents::{
     Act,
     AgentAction,
     Agents,
+    AppAction,
     DeliveryControl,
     Setting,
     Settings,
@@ -129,6 +130,16 @@ impl Fixture {
             .into_iter()
             .find(|a| a.id == self.id())
             .unwrap()
+    }
+
+    /// The only app there is.
+    fn app(&self) -> heiko_agents::apps::App {
+        let [app] = self.apps().try_into().expect("Expected exactly one app");
+        app
+    }
+
+    fn apps(&self) -> Vec<heiko_agents::apps::App> {
+        block_on_io(self.agents.overview()).apps
     }
 
     fn allow_more(&self) -> Act {
@@ -2631,15 +2642,11 @@ fn an_agent_builds_an_app_from_the_guide_and_uses_it_in_another_session() {
     assert_eq!(read["files"], example["files"]);
 
     // A person can continue from the version published by the agent.
-    let agent = f.agent();
-    let [app] = agent.apps.as_slice() else {
-        panic!("Expected exactly one app")
-    };
+    let app = f.app();
     assert_eq!(app.changes.len(), 1);
-    let mut shown = json!(app);
-    shown.as_object_mut().unwrap().remove("changes");
-    assert_eq!(shown, saved);
-    let submit = AgentAction::SubmitApp(heiko_agents::apps::Submit {
+    assert_eq!(json!(app.target), saved["target"]);
+    assert_eq!(json!(app.view), saved["view"]);
+    let submit = Act::App(AppAction::Submit(heiko_agents::apps::Submit {
         target: app.target.clone(),
         page: 1.try_into().unwrap(),
         button: 1.try_into().unwrap(),
@@ -2647,11 +2654,10 @@ fn an_agent_builds_an_app_from_the_guide_and_uses_it_in_another_session() {
             "note".into(),
             "bring lunch".to_string().try_into().unwrap(),
         )]),
-    })
-    .for_agent(agent.id);
+    }));
     block_on_io(f.agents.act(submit.clone())).unwrap();
     assert!(block_on_io(f.agents.act(submit)).is_err());
-    let latest = &f.agent().apps[0];
+    let latest = f.app();
     assert_ne!(latest.target, app.target);
     assert_eq!(latest.installation, app.installation);
     let read = run("app_read", json!({"app":"notes"}));
@@ -2680,7 +2686,10 @@ return {
         .unwrap();
         f.agents
             .registry()
-            .publish_app(f.id(), serde_json::from_value(revision).unwrap())
+            .publish_app(
+                f.id().into(),
+                serde_json::from_value(revision).unwrap(),
+            )
             .await
             .unwrap()
     })
@@ -2692,10 +2701,10 @@ fn daily_app_views_follow_the_host_calendar_without_starting_a_turn() {
     let first = daily_app(&f);
     assert_eq!(first.view.title(), "2026-10-12");
     f.tick();
-    assert_eq!(f.agent().apps, std::slice::from_ref(&first));
+    assert_eq!(f.apps(), std::slice::from_ref(&first));
     f.clock.advance(86_400);
     f.tick();
-    let next = &f.agent().apps[0];
+    let next = f.app();
     assert_eq!(next.view.title(), "2026-10-13");
     assert_eq!(json!(next.view)["pages"][0]["body"]["text"], "2026-10-12");
     assert_ne!(first.target, next.target);
@@ -2716,15 +2725,15 @@ fn a_daily_app_retries_a_temporary_archive_failure_without_waking_its_owner() {
     std::fs::rename(&offline, &packages).unwrap();
     f.clock.advance(59);
     f.tick();
-    assert_eq!(f.agent().apps[0], first);
+    assert_eq!(f.app(), first);
     f.clock.advance(1);
     f.tick();
-    let refreshed = f.agent().apps.remove(0);
+    let refreshed = f.app();
     assert_eq!(refreshed.view.title(), "2026-10-13");
     assert_eq!(refreshed.installation, first.installation);
     f.clock.advance(60);
     f.tick();
-    assert_eq!(f.agent().apps[0], refreshed);
+    assert_eq!(f.app(), refreshed);
     assert!(f.turns().is_empty());
 }
 
@@ -2799,7 +2808,7 @@ fn an_assignee_returns_work_to_the_original_sender_after_a_rename() {
     let state = block_on_io(f.agents.overview());
     assert_eq!(state.owner(original.scope()).unwrap().queued, 1);
     assert_eq!(state.owner(replacement.scope()).unwrap().queued, 0);
-    let answer = json!({"kind":"reply","summary":"Shipped"});
+    let answer = json!("Shipped");
     let receipt: Value =
         script(&f, "milo", r#"return tools.agent_receipt({key="order"})"#);
     assert_eq!(receipt["answer"], answer);
@@ -2814,299 +2823,68 @@ fn an_assignee_returns_work_to_the_original_sender_after_a_rename() {
     assert_eq!(result["key"], "order");
 }
 
-/// A teammate's own words from 2026-12-31, split into two paragraphs. The
-/// host refused them as an app label: one line of at most 120 bytes.
-const PROPOSED: &str = "Added Ready and Done issue counts from live statuses; added searchable purpose/responsibility team column with ‘Purpose not provided’ fallback.\n\nKept four pages, existing data, and coverage caveats. Updated focused status-count test; existing preservation and bounded-render tests remain.";
-
+/// Every app is everyone's. An agent that hands work on an app over names
+/// the app, and the other one changes the app itself.
 #[test]
-fn a_teammate_can_propose_an_export_but_only_the_owner_can_apply_it() {
-    let mut f = Fixture::with(QUIET);
+fn a_teammate_changes_the_app_it_was_asked_about_and_its_records_stay() {
+    use heiko_ui_plugin::agents::apps::Editor;
+
+    let f = Fixture::with(QUIET);
     let tracker = common::issue_tracker(f._home.path());
     assert!(f.host.tracker.set(tracker.tracker()).is_ok());
-    f.create("atlas", "Build apps");
-    f.create("fern", "Build apps");
-    let start = r#"
+    let atlas = f.create("atlas", "Build apps").id;
+    let unknown = json!({
+        "to":"atlas", "key":"export", "brief":{"title":"Export notes"}, "app":"notes",
+    });
+    let refused = call(&f, "agent_handoff", unknown).unwrap_err();
+    assert!(refused.contains("There is no app notes"), "{refused}");
+    let _: Value = script(
+        &f,
+        "greet",
+        r#"
 local draft = tools.workspace_read({app="notes"})
 draft.files = tools.app_guide({}).example.files
 local app = tools.app_publish(tools.workspace_save(draft).revision)
-local current = tools.app_press({target=app.target, page=1, button=1, fields={note="Only the owner sees this"}})
-local request = {to="atlas", key="export", brief={title="Export notes as CSV"}, app=current.target}
-assert(tools.agent_handoff(request).status.kind == "queued")
-local next = tools.app_press({target=current.target, page=1, button=1, fields={note="Edited during handoff"}})
-assert(tools.agent_handoff(request).status.kind == "queued")
-return next.target
-"#;
-    let target: Value = script(&f, "greet", start);
-    let guessed = json!({"request":{"sender":f.id(),"key":"export"}});
-    assert!(call_as(&f, "atlas", "app_checkout", guessed.clone()).is_err());
+tools.app_press({target=app.target, page=1, button=1, fields={note="Call Ana"}})
+return tools.agent_handoff({to="atlas", key="export", brief={title="Call them calls"}, app="notes"})
+"#,
+    );
     f.tick();
     f.clock.advance(30);
     f.tick();
     let turns = f.turns();
-    assert_eq!(turns.len(), 1);
-    assert_eq!(turns[0].actor.id, f.agents.identity("atlas").unwrap().id);
     let offer: Value = serde_json::from_str(&heard(&turns[0])[0].1).unwrap();
     assert_eq!(offer["app"], "notes");
-    assert_eq!(offer["request"], guessed["request"]);
-    assert!(offer["issue"].is_string());
-    assert!(call_as(&f, "fern", "app_checkout", guessed.clone()).is_err());
-    assert!(call_as(&f, "atlas", "app_read", json!({"app":"notes"})).is_err());
-    let propose = format!(
-        "local request = json.decode({})\nlocal summary = json.decode({})\n",
-        json!(offer["request"].to_string()),
-        json!(json!(PROPOSED).to_string())
-    ) + r#"
-local shared = tools.app_checkout({request=request})
-assert(shared.data == nil and shared.view == nil and shared.app == "notes")
-assert(not pcall(tools.agent_reply, {request=request,summary="No code"}))
-assert(not json.encode(shared):find("Only the owner"))
-local files = shared.files
-files["app.luau"] = "local app = (function()\n" .. files["app.luau"] .. [==[
-end)()
-local ui = require("heiko").ui
-local original = app.view
-function app.view(data)
-    local view = original(data)
-    local page = view.pages[1]
-    page.body = ui.stack({page.body,ui.csv("Export CSV","all")})
-    return view
-end
-function app.export(data)
-    local rows = array({})
-    for _,note in data.notes do table.insert(rows,{note}) end
-    return {columns={"Note"},rows=rows}
-end
-return app
-]==]
-files["tests/export.luau"] = [==[
-local t = require("heiko").test
-t.case("each note is a row",function()
-    local sheet = require("app").export({notes={"a","b"}})
-    t.equal(#sheet.rows,2)
-end)
-]==]
-local args = {request=request,files=files,summary=summary}
-assert(tools.app_propose(args).submitted)
-assert(tools.app_propose(args).submitted)
-return {installed=#tools.app_list({})}
-"#;
-    let result: Value = script(&f, "atlas", &propose);
-    assert_eq!(result, json!({"installed":0}));
-    f.agents = f.restarted();
-    let owner = block_on_io(f.agents.overview());
-    assert_eq!(
-        json!(owner.handoffs),
-        json!([{
-            "sender": f.id(), "recipient": turns[0].actor.id,
-            "title": "Export notes as CSV",
-            "delivery": {
-                "kind": "assigned", "issue": offer["issue"],
-                "answer": {"kind": "proposal", "summary": PROPOSED},
-            },
-        }])
-    );
-    let owner = owner.owner(f.id().scope()).unwrap();
-    assert_eq!(owner.queued, 1, "retry must not duplicate a proposal");
-    assert_eq!(json!(owner.apps[0].target), target);
-    assert!(owner.apps[0].view.pages()[0].downloads().next().is_none());
-    assert!(
-        call_as(&f, "atlas", "app_review", json!({"key":"export"})).is_err()
-    );
-    let review = r#"
-local receipt = tools.agent_receipt({key="export"})
-assert(receipt.status.kind == "filed" and receipt.answer.kind == "proposal")
-assert(receipt.answer.summary:find("^Added Ready and Done"))
-assert(tools.app_review({key="export"}).summary == receipt.answer.summary)
-local review = tools.app_review({key="export"})
-assert(not review.outdated)
-local draft = tools.workspace_read({app=review.app})
-assert(not review.revision)
-draft.files = review.files
-local revision = tools.workspace_save(draft).revision
-local trial = tools.app_test(revision)
-assert(#trial.tests == 2)
-assert(json.encode(trial.view):find("Edited during handoff"))
-local installed = tools.app_publish(revision)
-assert(tools.app_review({key="export"}).outdated)
-return installed.target
-"#;
-    let installed: heiko_agents::apps::Target = script(&f, "greet", review);
-    let sheet = block_on_io(f.agents.registry().export_app(
-        f.id(),
-        heiko_agents::apps::Export {
-            target: installed,
-            page: 1.try_into().unwrap(),
-            download: 1.try_into().unwrap(),
-        },
-    ))
-    .unwrap();
-    assert_eq!(
-        sheet.csv(),
-        "\"Note\"\r\n\"Only the owner sees this\"\r\n\"Edited during handoff\"\r\n"
-    );
-}
-
-/// `greet` has a notes app with a record of its own, and `atlas` proposed an
-/// export for it.
-fn a_proposed_export() -> (Fixture, heiko_luau_plugins::registry::Registry) {
-    let f = Fixture::with(QUIET);
-    let tracker = common::issue_tracker(f._home.path());
-    assert!(f.host.tracker.set(tracker.tracker()).is_ok());
-    f.create("atlas", "Build apps");
-    let start = r#"
-local draft = tools.workspace_read({app="notes"})
-draft.files = tools.app_guide({}).example.files
-local app = tools.app_publish(tools.workspace_save(draft).revision)
-local saved = tools.app_press({target=app.target, page=1, button=1, fields={note="Call Ana"}})
-tools.agent_handoff({to="atlas", key="export", brief={title="Export notes as CSV"}, app=saved.target})
-return {}
-"#;
-    let _: Value = script(&f, "greet", start);
-    f.tick();
-    f.clock.advance(30);
-    f.tick();
-    let propose = format!(
-        "local request = {{sender={}, key=\"export\"}}\n",
-        json!(f.id())
-    ) + r#"
-local files = tools.app_checkout({request=request}).files
-files["app.luau"] = files["app.luau"]:gsub("Notes", "Calls")
-files["tests/calls.luau"] = [==[
-local t = require("heiko").test
-t.case("the app has a view", function() t.equal(require("app").view ~= nil, true) end)
-]==]
-return tools.app_propose({request=request, files=files, summary="Notes are calls"})
-"#;
-    let sent: Value = script(&f, "atlas", &propose);
-    assert_eq!(sent["submitted"], true);
-    (f, tracker)
-}
-
-fn review(
-    f: &Fixture,
-    review: heiko_agents::apps::Review,
-) -> Result<Option<Value>, String> {
-    let act = AgentAction::ReviewChange {
-        key: "export".to_owned().try_into().unwrap(),
-        review,
-    };
-    block_on_io(f.agents.act(act.for_agent(f.id())))
-        .map_err(|error| format!("{error:#}"))
-}
-
-fn notes_app(f: &Fixture) -> heiko_agents::apps::App {
-    let overview = block_on_io(f.agents.overview());
-    overview.owner(f.id().scope()).unwrap().apps[0].clone()
-}
-
-#[test]
-fn a_person_reads_a_proposed_change_and_publishes_what_they_saw() {
-    use heiko_agents::apps::{Drawn, FileChange, Preview, Review};
-
-    let (f, _tracker) = a_proposed_export();
-    let app = notes_app(&f);
-    let [change] = app.proposed.as_slice() else {
-        panic!("one change waits, not {:?}", app.proposed);
-    };
-    assert_eq!(change.from, f.agents.identity("atlas").unwrap().id);
-    assert!(!change.outdated);
-
-    let reply = review(&f, Review::Read).unwrap().unwrap();
-    let preview: Preview = serde_json::from_value(reply).unwrap();
-    assert_eq!(preview.revision, change.revision);
-    let Drawn::View(view) = &preview.drawn else {
-        panic!("the change draws");
-    };
-    assert_eq!(view.title(), "Calls");
-    assert!(json!(view).to_string().contains("Call Ana"));
-    assert!(preview.tests.iter().all(|test| test.passed));
-    let files: Vec<_> = preview
-        .files
-        .iter()
-        .map(|file| (file.path.as_str(), file.kind))
-        .collect();
-    assert_eq!(
-        files,
-        [
-            ("app.luau", FileChange::Modified),
-            ("tests/calls.luau", FileChange::Added),
-        ]
-    );
-    assert!(
-        preview.files[0].diff.contains("\n-") && preview.files[0].added > 0
-    );
-    // Reading changes nothing.
-    assert_eq!(json!(notes_app(&f)), json!(app));
-
-    let publish = |revision: &str| {
-        review(
-            &f,
-            Review::Publish {
-                revision: revision.into(),
-            },
-        )
-    };
-    assert!(publish("another").unwrap_err().contains("Another version"));
-    // Records written since the person looked are kept.
-    let more = r#"
-local app = tools.app_read({app="notes"}).app
-return tools.app_press({target=app.target, page=1, button=1, fields={note="Call Rui"}}).target
-"#;
-    let _: Value = script(&f, "greet", more);
-    publish(&change.revision).unwrap();
-    let live = notes_app(&f);
-    assert_eq!(live.view.title(), "Calls");
-    let drawn = json!(live.view).to_string();
-    assert!(drawn.contains("Call Ana") && drawn.contains("Call Rui"));
-    assert!(live.can_revert && live.proposed.is_empty());
-    let read: Value =
-        script(&f, "greet", "return tools.app_review({key=\"export\"})");
-    assert_eq!(read["published"], true);
-}
-
-#[test]
-fn a_change_to_an_older_program_waits_for_its_owner_and_cannot_be_published() {
-    use heiko_agents::apps::Review;
-
-    let edit = r#"
-local draft = tools.workspace_read({app="notes"})
-draft.files["app.luau"] = draft.files["app.luau"]:gsub("Notes", "Lines")
-return tools.app_publish(tools.workspace_save(draft).revision).target
-"#;
-    let (f, _tracker) = a_proposed_export();
-    let _: Value = script(&f, "greet", edit);
-    let app = notes_app(&f);
-    assert!(app.proposed[0].outdated);
-    let error = review(
+    let listed: Value = script(
         &f,
-        Review::Publish {
-            revision: app.proposed[0].revision.clone(),
-        },
-    )
-    .unwrap_err();
-    assert!(error.contains("changed after this was proposed"), "{error}");
-    assert_eq!(notes_app(&f).view.title(), "Lines");
-    // The owner read it, so its next program answers it.
-    let _: Value =
-        script(&f, "greet", "return tools.app_review({key=\"export\"})");
-    assert!(notes_app(&f).proposed.is_empty());
+        "atlas",
+        r#"
+local draft = tools.workspace_read({app="notes"})
+draft.files["app.luau"] = draft.files["app.luau"]:gsub("Notes", "Calls")
+tools.app_publish(tools.workspace_save(draft).revision)
+return tools.app_list({})
+"#,
+    );
+    assert_eq!(listed[0]["title"], "Calls");
+    assert_eq!(listed[0]["made_by"], "greet");
+    assert_eq!(listed[0]["changed_by"], "atlas");
+    let app = f.app();
+    assert_eq!(app.made_by, f.id());
+    assert_eq!(app.edited.by.agent(), Some(atlas));
+    assert!(app.edited.by.step().is_some());
+    assert!(json!(app.view).to_string().contains("Call Ana"));
 
-    // An owner that read the change and did nothing yet leaves it open.
-    let (f, _tracker) = a_proposed_export();
-    let _: Value =
-        script(&f, "greet", "return tools.app_review({key=\"export\"})");
-    assert_eq!(notes_app(&f).proposed.len(), 1);
-    let _: Value = script(&f, "greet", edit);
-    assert!(notes_app(&f).proposed.is_empty());
-
-    // A dismissed change never comes back.
-    let (mut f, _tracker) = a_proposed_export();
-    review(&f, Review::Dismiss).unwrap();
-    assert!(notes_app(&f).proposed.is_empty());
-    let _: Value =
-        script(&f, "greet", "return tools.app_review({key=\"export\"})");
-    f.agents = f.restarted();
-    assert!(notes_app(&f).proposed.is_empty());
+    // The person takes it back, and the record stays.
+    let undo = Act::App(AppAction::Undo(app.target.clone()));
+    block_on_io(f.agents.act(undo.clone())).unwrap();
+    let app = f.app();
+    assert_eq!(app.view.title(), "Notes");
+    assert_eq!(app.edited.by, Editor::Person);
+    assert!(app.edited.undo);
+    assert!(json!(app.view).to_string().contains("Call Ana"));
+    assert!(block_on_io(f.agents.act(undo)).is_err());
+    let listed: Value = script(&f, "atlas", "return tools.app_list({})");
+    assert_eq!(listed[0]["changed_by"], "the person");
 }
 
 #[test]
@@ -3165,16 +2943,11 @@ fn a_new_agent_can_build_and_use_every_example_from_the_apps_skill() {
         let target: heiko_agents::apps::Target =
             script(&f, agent.name.as_str(), &code);
         let after = block_on_io(f.restarted().overview());
-        let author = after.owner(agent.id.scope()).unwrap();
-        assert_eq!(author.apps.len(), 1);
-        assert_eq!(author.apps[0].target, target);
-        assert!(
-            after
-                .agents
-                .iter()
-                .filter(|a| a.id != agent.id)
-                .all(|a| a.apps.is_empty())
-        );
+        let [app] = after.apps.as_slice() else {
+            panic!("{name} published {} apps", after.apps.len());
+        };
+        assert_eq!(app.target, target);
+        assert_eq!(app.made_by, agent.id);
         count += 1;
     }
     assert_ne!(count, 0);
@@ -3498,13 +3271,16 @@ return {
         .unwrap();
         f.agents
             .registry()
-            .publish_app(f.id(), serde_json::from_value(revision).unwrap())
+            .publish_app(
+                f.id().into(),
+                serde_json::from_value(revision).unwrap(),
+            )
             .await
             .unwrap();
     });
 
     let first_overview = block_on_io(f.agents.overview());
-    let app1 = &first_overview.owner(f.id().scope()).unwrap().apps[0];
+    let app1 = &first_overview.apps[0];
     let text1 = json!(app1.view)["pages"][0]["body"]["children"][0]["text"]
         .as_str()
         .unwrap()
@@ -3514,7 +3290,7 @@ return {
 
     // Repeated overview with unchanged harness state reuses the cached ViewVersion.
     let second_overview = block_on_io(f.agents.overview());
-    let app2 = &second_overview.owner(f.id().scope()).unwrap().apps[0];
+    let app2 = &second_overview.apps[0];
     assert_eq!(app1.target, app2.target);
 
     // Pressing button 1 pauses `writer` via AppEffect::Pause.
@@ -3526,16 +3302,13 @@ return {
             "fields": {},
         }))
         .unwrap();
-    block_on_io(f.agents.act(Act::For {
-        agent: f.id(),
-        operation: AgentAction::SubmitApp(pause_submit),
-    }))
-    .unwrap();
+    block_on_io(f.agents.act(Act::App(AppAction::Submit(pause_submit))))
+        .unwrap();
 
     let after_pause = block_on_io(f.agents.overview());
     let writer = after_pause.agent("writer").unwrap();
     assert_eq!(writer.status, Status::Paused);
-    let app3 = &after_pause.owner(f.id().scope()).unwrap().apps[0];
+    let app3 = &after_pause.apps[0];
     let text3 = json!(app3.view)["pages"][0]["body"]["children"][0]["text"]
         .as_str()
         .unwrap()
@@ -3551,15 +3324,12 @@ return {
             "fields": { "name": "analyst", "purpose": "Track metrics" },
         }))
         .unwrap();
-    block_on_io(f.agents.act(Act::For {
-        agent: f.id(),
-        operation: AgentAction::SubmitApp(hire_submit),
-    }))
-    .unwrap();
+    block_on_io(f.agents.act(Act::App(AppAction::Submit(hire_submit))))
+        .unwrap();
 
     let after_hire = block_on_io(f.agents.overview());
     assert!(after_hire.agent("analyst").is_some());
-    let app4 = &after_hire.owner(f.id().scope()).unwrap().apps[0];
+    let app4 = &after_hire.apps[0];
     let text4 = json!(app4.view)["pages"][0]["body"]["children"][0]["text"]
         .as_str()
         .unwrap()
@@ -3606,13 +3376,16 @@ return {
         .unwrap();
         f.agents
             .registry()
-            .publish_app(f.id(), serde_json::from_value(revision).unwrap())
+            .publish_app(
+                f.id().into(),
+                serde_json::from_value(revision).unwrap(),
+            )
             .await
             .unwrap();
     });
 
     let overview = block_on_io(f.agents.overview());
-    let app = &overview.owner(f.id().scope()).unwrap().apps[0];
+    let app = &overview.apps[0];
     let submit: heiko_ui_plugin::agents::apps::Submit =
         serde_json::from_value(json!({
             "target": app.target,
@@ -3621,18 +3394,14 @@ return {
             "fields": {},
         }))
         .unwrap();
-    let err = block_on_io(f.agents.act(Act::For {
-        agent: f.id(),
-        operation: AgentAction::SubmitApp(submit),
-    }))
-    .unwrap_err();
+    let err = block_on_io(f.agents.act(Act::App(AppAction::Submit(submit))))
+        .unwrap_err();
     assert!(
         err.to_string().contains("Unknown agent"),
         "unexpected error: {err:#}"
     );
 
     let read =
-        block_on_io(f.agents.registry().read_app(f.id(), &app.target.app))
-            .unwrap();
+        block_on_io(f.agents.registry().read_app(&app.target.app)).unwrap();
     assert_eq!(read["data"]["clicks"], json!(0));
 }

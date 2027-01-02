@@ -17,53 +17,55 @@ local function publish(app, title, installation, chat, body, extra_page, record,
 		used_today = 0,
 		grant = { since = 86400, tokens = 0 },
 		queued = 0,
-		apps = {
-			{
-				installation = installation or "0199b283-f06a-722b-8c75-476700ee0210",
-				target = target,
-				can_revert = true,
-				view = {
-					title = title,
-					pages = {
-						{ title = "Contacts", body = body or {
-							piece = "table",
-							head = { "Company", "Contact", "Details" },
-							rows = {
-								{ {piece="text",text="Orbit"}, {piece="text",text="Ana"}, {piece="button",label="Open Orbit",action="edit",args={id=4}} },
-								{ {piece="text",text="Layers"}, {piece="text",text="Leo"}, {piece="button",label="Open Layers",action="edit",args={id=7}} },
-							},
-						} },
-						{ title = "New contact", record = record, body = {
-							piece = "card",
-							children = {
-								{ piece = "input", id = "name", placeholder = "Full name", initial = "Customer" },
-								{ piece = "csv", label = "Export CSV", action = "all", args = { private = "server" } },
+	}
+	local published = {
+		{
+			installation = installation or "0199b283-f06a-722b-8c75-476700ee0210",
+			target = target,
+			can_revert = true,
+			view = {
+				title = title,
+				pages = {
+					{ title = "Contacts", body = body or {
+						piece = "table",
+						head = { "Company", "Contact", "Details" },
+						rows = {
+							{ {piece="text",text="Orbit"}, {piece="text",text="Ana"}, {piece="button",label="Open Orbit",action="edit",args={id=4}} },
+							{ {piece="text",text="Layers"}, {piece="text",text="Leo"}, {piece="button",label="Open Layers",action="edit",args={id=7}} },
+						},
+					} },
+					{ title = "New contact", record = record, body = {
+						piece = "card",
+						children = {
+							{ piece = "input", id = "name", placeholder = "Full name", initial = "Customer" },
+							{ piece = "csv", label = "Export CSV", action = "all", args = { private = "server" } },
                                 { piece = "row", children = {
                                     { piece = "input", id = "team", placeholder = "Team", keep = true },
-									{ piece = "button", label = "Preview", action = "preview" },
-									{ piece = "button", label = "Add contact", action = "save", args = { hidden = "local" }, kind = "primary" },
-								} },
-							},
-						} },
-					},
+								{ piece = "button", label = "Preview", action = "preview" },
+								{ piece = "button", label = "Add contact", action = "save", args = { hidden = "local" }, kind = "primary" },
+							} },
+						},
+					} },
 				},
 			},
 		},
 	}
-	if not title then
-		agent.apps = f.empty
-	elseif extra_page then
-		table.insert(agent.apps[1].view.pages, extra_page)
+	if extra_page then
+		table.insert(published[1].view.pages, extra_page)
 	end
 	for _, other in others or {} do
-		table.insert(agent.apps, other)
+		table.insert(published, other)
+	end
+	for _, one in published do
+		one.made_by = f.actor("beta")
+		one.edited = { at = 1700000000, by = { kind = "agent", agent = f.actor("beta") } }
 	end
 	local catalog = f.catalog({
 		owners = f.owners({
             {id=f.scope("beta"),name=agent.name},
             {id=f.scope("gamma"),name="Atlas"},
         }),
-        plugin_data = { ["heiko-agents"] = { agents = { agent, {
+        plugin_data = { ["heiko-agents"] = { apps = if title then published else f.empty, agents = { agent, {
             id=f.actor("gamma"), name="Atlas", purpose="Engineering", status={state="waiting"},
             triggers=f.empty, used_today=0, grant={since=86400,tokens=0}, queued=0,
         } } } },
@@ -114,17 +116,17 @@ for _, mode in { "desktop", "phone" } do
 		ui.assert_button_absent(app, "Review unsent text")
 		app:take_events()
 		local unrelated = send(app, "Preview")
-		t.equal(unrelated.action.operation.submit_app.fields.team or "", "")
+		t.equal(unrelated.action.submit.fields.team or "", "")
 		finish(app, unrelated)
 		app:click("app-field-team")
 		app:type("Layers only")
 		edit("orbit")
 		local original = send(app, "Preview")
-		t.equal(original.action.operation.submit_app.fields, { team = "Orbit only" })
+		t.equal(original.action.submit.fields, { team = "Orbit only" })
 		finish(app, original)
 		edit("layers")
 		local next = send(app, "Preview")
-		t.equal(next.action.operation.submit_app.fields, { team = "Layers only" })
+		t.equal(next.action.submit.fields, { team = "Layers only" })
 	end)
 
 	t.screen("client_agent_apps " .. mode .. " keeps edits when another device updates the same record", function(app)
@@ -136,7 +138,7 @@ for _, mode in { "desktop", "phone" } do
 		app:click("New contact")
 		app:click("app-field-team")
 		app:type("Sales")
-		local book = catalog.Catalog.plugin_data["heiko-agents"].agents[1].apps[1]
+		local book = catalog.Catalog.plugin_data["heiko-agents"].apps[1]
 		local function update(name, revision)
 			app:click("app-field-name")
 			app:key("ctrl+a")
@@ -161,7 +163,7 @@ for _, mode in { "desktop", "phone" } do
 		ui.click_button(app, "Close")
 		t.equal(ui.pick(app:take_events(), "PluginAct"), {})
 		local sent = send(app, "Preview")
-		t.equal(sent.action.operation.submit_app.fields, { name = "Saved 42", team = "Sales" })
+		t.equal(sent.action.submit.fields, { name = "Saved 42", team = "Sales" })
 	end)
 
 	t.screen("client_agent_apps " .. mode .. " recovers unsent forms across tabs and records", function(app)
@@ -229,8 +231,7 @@ for _, mode in { "desktop", "phone" } do
 		app:click("app-field-team")
 		app:type("Private notes")
 
-		local agents = catalog.Catalog.plugin_data["heiko-agents"].agents
-		local book = agents[1].apps[1]
+		local book = catalog.Catalog.plugin_data["heiko-agents"].apps[1]
 		book.installation = "0199b283-f06a-722b-8c75-476700ee0220"
 		book.target = { app = "book", version = "0199b283-f06a-722b-8c75-476700ee0221" }
 		local pages = book.view.pages
@@ -249,8 +250,8 @@ for _, mode in { "desktop", "phone" } do
 		ui.click_button(app, "Close")
 		t.equal(ui.pick(app:take_events(), "PluginAct"), {})
 		local current = send(app, "Preview")
-		t.equal(current.action.operation.submit_app.fields, { group = "New group" })
-		t.equal(current.action.operation.submit_app.page, 3)
+		t.equal(current.action.submit.fields, { group = "New group" })
+		t.equal(current.action.submit.page, 3)
 		finish(app, current)
 
 		if mode == "phone" then app:click("More") end
@@ -382,8 +383,8 @@ for _, mode in { "desktop", "phone" } do
 		end
 		app:take_events()
 		local row = send(app, "Pencil")
-		t.equal(row.action.operation.submit_app.button, 8)
-		t.equal(row.action.operation.submit_app.page, 1)
+		t.equal(row.action.submit.button, 8)
+		t.equal(row.action.submit.page, 1)
 	end)
 
 	t.screen("client_agent_apps " .. mode .. " navigates and submits the visible form", function(app)
@@ -404,8 +405,8 @@ for _, mode in { "desktop", "phone" } do
 		app:assert_layout_clean()
 		app:take_events()
 		local row = send(app, "Open Layers")
-		t.equal(row.action.operation.submit_app.button, 2)
-		t.equal(row.action.operation.submit_app.page, 1)
+		t.equal(row.action.submit.button, 2)
+		t.equal(row.action.submit.page, 1)
 		finish(app, row)
 		app:click("New contact")
 		app:click("app-field-name")
@@ -416,7 +417,7 @@ for _, mode in { "desktop", "phone" } do
 		app:assert_layout_clean()
 		app:take_events()
 		local sent = send(app, "Add contact")
-		t.equal(sent.action, { act = "for", agent = f.actor("beta"), operation = { submit_app = { target = target, page = 2, button = 2, fields = { name = "Érica", team = "Sales" } } } })
+		t.equal(sent.action, { act = "app", submit = { target = target, page = 2, button = 2, fields = { name = "Érica", team = "Sales" } } })
 		finish(app, sent, "Pick a different name")
 		t.equal(ui.has_text(app, "Pick a different name"), true)
 		local retry = send(app, "Add contact")
@@ -425,14 +426,14 @@ for _, mode in { "desktop", "phone" } do
 		t.equal(ui.has_text(app, "Late duplicate"), false)
 		finish(app, retry)
 		local next = send(app, "Preview")
-		t.equal(next.action.operation.submit_app.fields, { team = "Sales" })
+		t.equal(next.action.submit.fields, { team = "Sales" })
 		finish(app, next)
 		app:click("Restore previous version")
 		app:click("Cancel")
 		ui.quiet(app)
 		app:click("Restore previous version")
 		local restore = send(app, "Restore")
-		t.equal(restore.action, { act = "for", agent = f.actor("beta"), operation = { revert_app = target } })
+		t.equal(restore.action, { act = "app", undo = target })
 		finish(app, restore)
 		publish(app, "People", "0199b283-f06a-722b-8c75-476700ee0220")
 		ui.assert_button_absent(app, "Review unsent text")
@@ -440,7 +441,7 @@ for _, mode in { "desktop", "phone" } do
 		app:key("ctrl+a")
 		app:key("backspace")
 		local fresh = send(app, "Add contact")
-		t.equal(fresh.action.operation.submit_app.fields, { name = "" })
+		t.equal(fresh.action.submit.fields, { name = "" })
 	end)
 end
 
@@ -551,9 +552,9 @@ for _, mode in { "desktop", "phone" } do
 			app:host_update({ PluginReply = { plugin = "heiko-agents", request = id, reply = table } })
 		end
 		local sent = send(app, "Export CSV")
-		t.equal(sent.action, { act = "for", agent = f.actor("beta"), operation = { export_app = {
+		t.equal(sent.action, { act = "app", export = {
 			target = target, page = 2, download = 1,
-		} } })
+		} })
 		local sheet = { columns = {"Company"}, rows = { {"Orbit"} } }
 		reply(version, sheet)
 		reply(sent.request, sheet)
@@ -752,10 +753,10 @@ for _, mode in { "desktop", "phone" } do
 		app:assert_text("Signed NDA on file")
 		app:assert_layout_clean()
 		local won = send(app, "Close won")
-		t.equal(won.action.operation.submit_app.page, 1)
-		t.equal(won.action.operation.submit_app.button, 2)
-		t.equal(won.action.operation.submit_app.fields.priority, "High")
-		t.equal(won.action.operation.submit_app.fields.amount, "55000")
+		t.equal(won.action.submit.page, 1)
+		t.equal(won.action.submit.button, 2)
+		t.equal(won.action.submit.fields.priority, "High")
+		t.equal(won.action.submit.fields.amount, "55000")
 		finish(app, won)
 		if ui.button_id(app, "Close") then
 			ui.click_button(app, "Close")
@@ -768,8 +769,8 @@ for _, mode in { "desktop", "phone" } do
 		app:assert_text("Delete this deal permanently?")
 		app:assert_layout_clean()
 		local deleted = send(app, "Confirm")
-		t.equal(deleted.action.operation.submit_app.page, 1)
-		t.equal(deleted.action.operation.submit_app.button, 3)
+		t.equal(deleted.action.submit.page, 1)
+		t.equal(deleted.action.submit.button, 3)
 		finish(app, deleted)
 		if ui.button_id(app, "Cancel") then
 			ui.click_button(app, "Cancel")
@@ -893,7 +894,7 @@ t.screen("client_agent_apps renders many drawers with confirm buttons without ex
 	app:assert_text("Ask agent-5 for an update?")
 	app:take_events()
 	local sent = send(app, "Confirm")
-	t.equal(sent.action.operation.submit_app.page, 1)
-	t.equal(sent.action.operation.submit_app.button, 9)
+	t.equal(sent.action.submit.page, 1)
+	t.equal(sent.action.submit.button, 9)
 	finish(app, sent)
 end)

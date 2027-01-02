@@ -143,7 +143,6 @@ fn a_message_can_build_and_reopen_an_app_without_a_repository() {
         .turn(|t| t.text("Published Customers."));
     let (host, events) = reopen(home.path(), model.clone());
     let milo = register(&host, "milo");
-    let other = register(&host, "atlas");
     let (host, channels) = host.drive(events);
     say(&host, milo, "Build me the Customers example.");
     let id = host.block_on(host.history()).unwrap().remove(0).id;
@@ -156,10 +155,10 @@ fn a_message_can_build_and_reopen_an_app_without_a_repository() {
     let published = |host: &Host| {
         let catalog = host.block_on(host.catalog());
         let team = catalog.plugin_data[NAME].get::<heiko_agents::Overview>();
-        assert!(team.owner(other.scope()).unwrap().apps.is_empty());
-        let [app] = team.owner(milo.scope()).unwrap().apps.as_slice() else {
+        let [app] = team.apps.as_slice() else {
             panic!("Expected a published app. {:?}", requests[1].transcript);
         };
+        assert_eq!(app.made_by, milo);
         assert_eq!(app.view.title(), "Customers");
         assert!(
             app.view
@@ -175,9 +174,7 @@ fn a_message_can_build_and_reopen_an_app_without_a_repository() {
     assert_eq!(published(&restarted), app);
     assert!(
         home.path()
-            .join(
-                "plugins/heiko-agents/workspaces/milo/apps/customers/app.luau"
-            )
+            .join("plugins/heiko-agents/apps/customers/app.luau")
             .is_file()
     );
 }

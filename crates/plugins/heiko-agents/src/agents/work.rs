@@ -11,7 +11,7 @@ use heiko_ui_plugin::agents::{
     MessageText,
     NoticeKind,
     apps::AppId,
-    work::{Answer, Checkout, CheckoutResult, IssueId, Request, RequestKey},
+    work::{Checkout, CheckoutResult, IssueId, Request, RequestKey},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -37,7 +37,6 @@ mod changes;
 mod handoffs;
 #[cfg(feature = "testing")]
 pub use changes::adopt_change;
-pub(in crate::agents) use handoffs::{Received, ReviewStage};
 
 pub(super) struct WorkStore {
     db: SqlitePool,
@@ -94,7 +93,7 @@ enum Notice {
         key: RequestKey,
         from: AgentId,
         title: String,
-        answer: Answer,
+        answer: MessageText,
         hop: Hop,
     },
 }
@@ -179,11 +178,7 @@ impl Notice {
                 answer,
                 hop,
             } => Event {
-                trigger: match answer {
-                    Answer::Reply(_) => "handoff_reply",
-                    Answer::Proposal(_) => "app_proposal",
-                }
-                .into(),
+                trigger: "handoff_reply".into(),
                 kind: Kind::Message(hop),
                 id: format!("answer:{}", key.as_str()),
                 at,

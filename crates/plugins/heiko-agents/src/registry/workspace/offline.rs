@@ -64,7 +64,7 @@ impl Source {
             let ids = app_ids(&dir)?;
             ensure!(
                 ids.len() <= MAX_APPS,
-                "Use at most {MAX_APPS} apps per agent"
+                "heiko has room for {MAX_APPS} apps"
             );
             for id in ids {
                 let name = id.as_str();
@@ -77,6 +77,12 @@ impl Source {
     }
 }
 
+/// Where heiko keeps the apps, for the home of one of its agents.
+fn shared_apps(path: &Path) -> Option<PathBuf> {
+    let home = path.canonicalize().ok()?;
+    Some(home.parent()?.with_file_name("apps")).filter(|dir| dir.is_dir())
+}
+
 /// Test the on-disk draft with a fresh initial app state. Connections
 /// are checked against an agent's actual grants only at publication.
 pub async fn test_workspace(
@@ -84,6 +90,7 @@ pub async fn test_workspace(
     luau: &dyn LuauPackages,
 ) -> anyhow::Result<Vec<WorkspaceTest>> {
     let path = path.to_owned();
+    let shared = shared_apps(&path);
     let source = tokio::task::spawn_blocking(move || {
         Source::read(&path).with_context(|| path.display().to_string())
     })
@@ -116,11 +123,24 @@ pub async fn test_workspace(
         results.push(report);
         snapshots.insert(id, (data, ()));
     }
+    let (snapshots, sandbox, shared) = (&snapshots, &sandbox, &shared);
     tested
-        .probe_apps(|id| {
-            std::future::ready(snapshots.get(id).cloned().ok_or_else(|| {
-                format!("Missing apps/{}/app.luau", id.as_str())
-            }))
+        .probe_apps(|id| async move {
+            if let Some(own) = snapshots.get(id) {
+                return Ok(own.clone());
+            }
+            let missing = || format!("Missing apps/{id}/app.luau");
+            let dir = shared.as_ref().ok_or_else(missing)?.join(id.as_str());
+            let files = Dir::open(&dir)
+                .map_err(anyhow::Error::from)
+                .and_then(|dir| files(&dir))
+                .map_err(|_| missing())?;
+            let entry = Application::ROOT.entry.into();
+            let (_, data) = sandbox
+                .test_app(entry, files)
+                .await
+                .map_err(|error| format!("apps/{id}: {error:#}"))?;
+            Ok((data, ()))
         })
         .await
         .context(Program::ROOT.entry)?;

@@ -39,8 +39,13 @@ reads again and merges.
 
 A change is live once its tests pass against the current records. The
 app keeps who published it. **Undo** brings back the previous version and
-keeps the records. There are no proposals for apps, and a handoff names
-an app instead of sharing a copy of its source.
+keeps the records. It also keeps a draft that nobody published yet, and
+the agent that wrote it has to read it again before it can publish. There
+are no proposals for apps, and a handoff names an app instead of sharing
+a copy of its source.
+
+heiko has room for 50 apps. An app that cannot be read is left out, with
+a line in the log, and the others stay.
 
 ### An agent's page is its chat
 

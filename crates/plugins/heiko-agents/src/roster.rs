@@ -370,7 +370,7 @@ mod tests {
             let homes = tmp.path().join("user/workspaces");
             let folder = homes.join("triage");
             assert_eq!(roster.workspace(id).as_ref(), Some(&folder));
-            for name in ["memory", "skills", "programs", "apps"] {
+            for name in ["memory", "skills", "programs"] {
                 assert!(
                     tokio::fs::metadata(folder.join(name))
                         .await

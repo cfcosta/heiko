@@ -24,8 +24,7 @@ use crate::{Settings, clock::Clock, roster::Roster, state::Store};
 
 const DESCRIBE_LIMIT: Duration = Duration::from_secs(2);
 
-mod apps;
-pub(crate) use apps::{Proposal, SharedApp, Standing};
+pub(crate) mod apps;
 mod program;
 mod triggers;
 pub(crate) use triggers::Cursors;
@@ -100,7 +99,7 @@ struct Shared {
     dir: PathBuf,
     roster: Roster,
     store: Arc<Store>,
-    apps: crate::state::Documents<apps::Collection>,
+    apps: apps::Shelf,
     luau: OnceLock<Arc<dyn LuauPackages>>,
     agents: RwLock<BTreeMap<AgentId, Arc<Program>>>,
     clock: Arc<dyn Clock>,
@@ -121,7 +120,7 @@ impl Registry {
             let _ = runtime.set(luau);
         }
         Self(Arc::new(Shared {
-            apps: crate::state::Documents::at(dir.join("apps")),
+            apps: apps::Shelf::at(dir.join("apps")),
             dir,
             roster,
             store,

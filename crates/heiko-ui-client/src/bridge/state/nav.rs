@@ -55,10 +55,10 @@ pub struct ConversationsState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SidebarRowKind {
-    /// An app, and the agent that made it.
+    /// An app, and the agent that works on it now.
     App {
-        agent: String,
-        working: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
     },
     Agent {
         working: bool,
@@ -78,9 +78,6 @@ pub struct SidebarRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     pub selected: bool,
-    /// A change to this app waits.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub proposed: bool,
     pub kind: SidebarRowKind,
 }
 

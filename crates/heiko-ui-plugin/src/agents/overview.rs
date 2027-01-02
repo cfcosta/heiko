@@ -190,9 +190,6 @@ pub struct Agent {
     /// first.
     #[serde(default)]
     pub scheduled: Vec<Scheduled>,
-    /// Published views for the person. Source and private data stay with the owner.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub apps: Vec<super::apps::App>,
 }
 
 /// One shared assignment, seen from either side of the conversation.
@@ -205,8 +202,7 @@ pub struct Handoff {
     pub delivery: Delivery,
 }
 
-/// Only a delivered assignment has an issue to open. A proposal is a
-/// reply from the recipient, not confirmation of a published change.
+/// Only a delivered assignment has an issue to open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Delivery {
@@ -214,7 +210,7 @@ pub enum Delivery {
     Retrying,
     Assigned {
         issue: super::work::IssueId,
-        answer: Option<super::work::Answer>,
+        answer: Option<super::MessageText>,
     },
 }
 
@@ -223,6 +219,9 @@ pub enum Delivery {
 pub struct Overview {
     /// By name.
     pub agents: Vec<Agent>,
+    /// Published views, by ID. Source and private data stay on the host.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<super::apps::App>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handoffs: Vec<Handoff>,
     /// Model IDs offered by signed-in providers; empty falls back to
@@ -267,6 +266,10 @@ impl Overview {
             !agent.notices.is_empty()
                 && scope.agent().is_none_or(|id| id == agent.id)
         })
+    }
+
+    pub fn app(&self, id: &super::apps::AppId) -> Option<&super::apps::App> {
+        self.apps.iter().find(|app| &app.target.app == id)
     }
 
     pub fn agent(&self, name: &str) -> Option<&Agent> {

@@ -85,7 +85,6 @@ fn agent_with(
             sandbox: None,
             notices,
             scheduled: Vec::new(),
-            apps: Vec::new(),
         }],
         ..heiko_agents::Overview::default()
     }

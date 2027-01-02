@@ -31,7 +31,7 @@ use crate::{
     NAME,
     Overview,
     Setting,
-    apps::{Proposed, Step, write_about},
+    apps::write_about,
 };
 
 const TEAM: &str = "agent_team";
@@ -65,27 +65,11 @@ fn selected<'a>(
     let owner = host.active_owner();
     match host.route() {
         SurfaceRoute::Home | SurfaceRoute::Issues => (),
-        SurfaceRoute::Plugin {
-            plugin,
-            page,
-            params,
-        } if plugin == NAME
-            && page == super::apps::PAGE
-            && params.get("owner")? == &owner.to_string() => {}
+        SurfaceRoute::Plugin { plugin, page, .. }
+            if plugin == NAME && page == super::apps::PAGE => {}
         _ => return None,
     }
     catalog.get::<Overview>().owner(owner)
-}
-
-/// While a change to an app shows, so does the session that proposed it.
-fn proposal_on_show<'a>(
-    host: &dyn ClientSurfaceHost,
-    agent: &'a Agent,
-) -> Option<(&'a Proposed, &'a Step)> {
-    let change = super::apps::change_on_show(host, agent)?;
-    let step = change.step.as_ref()?;
-    host.open_run_owner(&step.run)?;
-    Some((change, step))
 }
 
 pub(super) struct TeamSurface;
@@ -153,13 +137,6 @@ impl ClientSurface for TeamSurface {
             && matches!(agent.status, crate::Status::Waiting)
         {
             view["first_request"] = json!(true);
-        }
-        if let Some((change, step)) = proposal_on_show(host, agent) {
-            let author = catalog.get::<Overview>().owner(change.from.scope());
-            view["proposer"] = json!({
-                "run": step.run,
-                "name": author.map_or("Former teammate", |a| a.name.as_str()),
-            });
         }
         let about = super::apps::pointed(host, agent.id);
         if !about.is_empty() {
@@ -241,16 +218,6 @@ impl ClientSurface for TeamSurface {
             "agent_workspace_settings" => |agent, host| {
                 let link = heiko_ui_plugin::agents::settings_link(agent);
                 host.navigate_plugin(NAME, &link.page, link.params);
-            },
-            "agent_open_proposer" => |_, host| {
-                let run = host.catalog_plugin_data(NAME).and_then(|catalog| {
-                    let agent = selected(host, &catalog)?;
-                    let (_, step) = proposal_on_show(host, agent)?;
-                    Some(step.run.clone())
-                });
-                if let Some(run) = run {
-                    host.navigate_run(run);
-                }
             },
             "agent_message" => send_message,
             _ => return false,

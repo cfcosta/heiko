@@ -711,8 +711,9 @@ pub const SIDEBAR: Point<AtApp, NavEntry> = Point::new("heiko.sidebar");
 /// Entries of the sidebar's Everywhere, after History: Phones.
 pub const EVERYWHERE: Point<AtApp, NavEntry> =
     Point::new("heiko.sidebar.everywhere");
-/// Pages provided by an owner.
-pub const OWNER_APPS: Point<OwnerId, NavEntry> = Point::new("heiko.owner.apps");
+/// The apps that agents made. The detail of an entry is the name of the agent
+/// that works on it now.
+pub const APPS: Point<AtApp, NavEntry> = Point::new("heiko.apps");
 /// Navigation entries for the selected owner.
 pub const SIDEBAR_OWNER: Point<OwnerId, NavEntry> =
     Point::new("heiko.sidebar.owner");
@@ -769,7 +770,7 @@ pub const ALL: [&str; 24] = [
     USER_MESSAGE.name,
     SIDEBAR.name,
     EVERYWHERE.name,
-    OWNER_APPS.name,
+    APPS.name,
     SIDEBAR_OWNER.name,
     MODELS.name,
     SEARCH.name,

@@ -3,7 +3,7 @@
 local t = require("heiko").test
 local ui = require("ui")
 
-local ASK = "Ask sales about Orbit Freight"
+local ASK = "Ask about Orbit Freight"
 local LEAVE = "Leave Orbit Freight out of the message"
 local REMOVE = "Remove Orbit Freight from the message"
 

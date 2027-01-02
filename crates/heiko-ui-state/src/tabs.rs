@@ -26,7 +26,7 @@ pub const MAX_TABS: usize = 32;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Thing {
-    /// A plugin's page that an agent's workspace lists as its app.
+    /// A plugin's page that is an app.
     App {
         plugin: String,
         page: String,

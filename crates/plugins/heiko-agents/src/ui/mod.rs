@@ -169,11 +169,8 @@ impl UiPlugin for AgentsUi {
                     Link::page(OVERVIEW),
                 ))
             })
-            .contribute_many(points::OWNER_APPS, |&owner, view| {
-                view.data
-                    .owner(owner)
-                    .map(apps::entries)
-                    .unwrap_or_default()
+            .contribute_many(points::APPS, |_: &AtApp, view| {
+                apps::entries(view.data)
             })
             .contribute(points::SIDEBAR_OWNER, |&owner, view| {
                 Some(wakes_entry(view.data.owner(owner)?))

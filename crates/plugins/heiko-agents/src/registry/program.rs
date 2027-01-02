@@ -1,7 +1,7 @@
 //! A publication is based on the exact selection the author read. No
 //! inbox lock is held during compilation, testing or archive writes.
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use anyhow::{Context, ensure};
 use heiko_ui_plugin::agents::{
@@ -23,7 +23,7 @@ use super::{
     Program,
     Revision,
     Rule,
-    workspace::{Activation, Input},
+    workspace::{Activation, Input, Unpublished},
 };
 use crate::Agents;
 
@@ -180,14 +180,17 @@ impl Publication<'_, Change> {
         slot.publish(async move {
             // Luau has finished. Keep the observed views stable until the
             // program is durable. Always lock the program before its apps.
-            let apps;
-            let _stable;
-            if let Change::Install(_, _, observed) = &change
-                && !observed.is_empty()
-            {
-                apps = registry.0.apps.slot(id);
-                _stable = apps.publishing.lock().await;
-                registry.check_observations(id, observed).await?;
+            // Take the apps in the order of their IDs, so that two programs
+            // that watch the same ones cannot wait for each other.
+            let mut stable = Vec::new();
+            if let Change::Install(_, _, observed) = &change {
+                let ids: BTreeSet<_> =
+                    observed.iter().map(|t| &t.app).collect();
+                for app in ids {
+                    let slot = registry.0.apps.slot(app.clone());
+                    stable.push(slot.publishing.clone().lock_owned().await);
+                }
+                registry.check_observations(observed).await?;
             }
             let _ = registry.0.roster.lookup(id).context("Unknown agent")?;
             let sync = async |change: Change| match change {
@@ -313,8 +316,7 @@ impl<'a> Edit<'a> {
     ) -> anyhow::Result<Publication<'a, Tested>> {
         let registry = self.agents.registry();
         let source = Activation::<AgentEntry> {
-            owner: self.profile.id,
-            key: (),
+            key: self.profile.id,
             base: self.before.version(),
             input,
         };
@@ -339,7 +341,7 @@ impl<'a> Edit<'a> {
         }
         let observed = package
             .stage
-            .probe_apps(|app| registry.observe_app(self.profile.id, app))
+            .probe_apps(|app| registry.observe_app(app))
             .await?;
         if !github.is_empty() {
             let granted = self
@@ -374,7 +376,10 @@ impl<'a> Edit<'a> {
                 ..
             }
             | History::Removed { previous: code, .. } => {
-                self.prepare(Input::Archive(code)).await?.publish().await
+                self.prepare(Input::Archive(code, Unpublished::Refuse))
+                    .await?
+                    .publish()
+                    .await
             }
             History::Installed { code, .. } => {
                 Publication {

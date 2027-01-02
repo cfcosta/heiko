@@ -14,7 +14,7 @@ use crate::{poll::Polled, resource::Watched, state::Kept};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum PollSource {
-    /// A read-only snapshot of an app in this agent's own workspace.
+    /// A read-only snapshot of an app.
     App(AppId),
     /// One pull request, issue, or collection feed in a repository granted for GitHub reads.
     Github(Box<github::Read>),

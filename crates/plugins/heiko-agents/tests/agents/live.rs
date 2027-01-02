@@ -134,11 +134,11 @@ fn build_an_app() {
     ))
     .unwrap();
     let id = owner.id;
-    assert!(block_on_io(agents.registry().apps(id)).unwrap().is_empty());
+    assert!(block_on_io(agents.registry().apps()).unwrap().is_empty());
     session(root, agents, REQUEST);
     let first = block_on_io(async {
         let restored = open().await.unwrap();
-        let (app, saved) = snapshot(&restored, id, "before").await;
+        let (app, saved) = snapshot(&restored, root, "before").await;
         assert!(!app.view.pages().iter().any(|page| {
             page.title.as_str().to_lowercase().contains("pipeline")
         }));
@@ -155,7 +155,7 @@ fn build_an_app() {
     block_on_io(async {
         let restored = open().await.unwrap();
         let registry = restored.registry();
-        let (app, saved) = snapshot(&restored, id, "after").await;
+        let (app, saved) = snapshot(&restored, root, "after").await;
         assert_eq!(first.0.target.app, app.target.app);
         assert_ne!(first.0.installation, app.installation);
         assert_eq!(
@@ -214,14 +214,11 @@ fn build_an_app() {
             .position(|p| p.downloads().next().is_some())
             .expect("Missing CSV download");
         let sheet = registry
-            .export_app(
-                id,
-                apps::Export {
-                    target: app.target.clone(),
-                    page: ((page + 1) as u16).try_into().unwrap(),
-                    download: 1.try_into().unwrap(),
-                },
-            )
+            .export_app(apps::Export {
+                target: app.target.clone(),
+                page: ((page + 1) as u16).try_into().unwrap(),
+                download: 1.try_into().unwrap(),
+            })
             .await
             .expect("The visible download must produce a valid table");
         assert!(sheet.csv().contains("Orbit"));
@@ -277,21 +274,16 @@ fn session(root: &Path, agents: Agents, request: &str) {
 
 async fn snapshot(
     agents: &Agents,
-    id: AgentId,
+    root: &Path,
     label: &str,
 ) -> (apps::App, Value) {
     let registry = agents.registry();
-    let apps = registry.apps(id).await.unwrap();
+    let apps = registry.apps().await.unwrap();
     let [app] = apps.as_slice() else {
         panic!("Expected one published app after restart")
     };
-    let saved = registry.read_app(id, &app.target.app).await.unwrap();
-    let folder = agents
-        .roster()
-        .home(id)
-        .unwrap()
-        .join("apps")
-        .join(app.target.app.as_str());
+    let saved = registry.read_app(&app.target.app).await.unwrap();
+    let folder = root.join("state/apps").join(app.target.app.as_str());
     let output = std::env::var_os("HEIKO_LIVE_OUTPUT_DIR")
         .map(|path| PathBuf::from(path).join(label));
     if let Some(root) = &output {

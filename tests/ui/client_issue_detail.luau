@@ -179,10 +179,10 @@ for _, mode in { "desktop", "phone" } do
 			handoffs = {
 				order("Check imports", { kind = "retrying" }),
 				order("Export contacts", {
-					kind = "assigned", issue = "42", answer = { kind = "proposal", summary = "Add a CSV download" },
+					kind = "assigned", issue = "42", answer = "Added a CSV download",
 				}),
 				order("Check duplicates", {
-					kind = "assigned", issue = "43", answer = { kind = "reply", summary = report },
+					kind = "assigned", issue = "43", answer = report,
 				}),
 				-- Most assignments have no answer yet.
 				order("Review the contracts", { kind = "assigned", issue = "44" }),
@@ -202,8 +202,8 @@ for _, mode in { "desktop", "phone" } do
 
 		open("beta", "42")
 		app:assert_text("Asked by")
-		app:assert_text("Change proposed")
-		app:assert_text("Add a CSV download")
+		app:assert_text("Answered")
+		app:assert_text("Added a CSV download")
 		open("beta", "43")
 		app:assert_text("Answered")
 		app:assert_text("Two contacts share an address.")

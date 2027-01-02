@@ -5,13 +5,13 @@ local ui = heiko.ui
 local kit = require("./ui-kit")
 
 export type Kind =
-	{ kind: "app", agent: string, working: boolean }
+	{ kind: "app", agent: string? }
 	| { kind: "agent", working: boolean }
 	| { kind: "link", icon: string }
 	| { kind: "run", status: kit.RunWord }
 
 type Row = {
-	id: string, label: string, selected: boolean, detail: string?, proposed: boolean?, kind: Kind,
+	id: string, label: string, selected: boolean, detail: string?, kind: Kind,
 }
 
 export type View = { revision: string, groups: { { Row } }, footer: { Row } }
@@ -48,11 +48,9 @@ end
 local function row_piece(entry: Row, list: string?, variant: "ghost"?): heiko.Piece
 	local style: heiko.Style = marked({ grow = true, variant = variant, badge = count(entry.detail) }, entry.label, entry.kind)
 	local pieces = { open(entry, style, list) }
-	if entry.proposed then
-		table.insert(pieces, ui.style(ui.text(""), { mark = "proposed" }))
-	end
-	if entry.kind.kind == "app" then
-		table.insert(pieces, ui.style(ui.text(""), { mark = face(entry.kind.agent, entry.kind.working) }))
+	local at_work = if entry.kind.kind == "app" then entry.kind.agent else nil
+	if at_work then
+		table.insert(pieces, ui.style(ui.text(""), { mark = face(at_work, true) }))
 	end
 	return kit.row(pieces, "small", "center")
 end

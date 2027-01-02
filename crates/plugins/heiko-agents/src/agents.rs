@@ -322,7 +322,7 @@ impl Agents {
         }
         let roster = self.0.registry.agents();
         self.0.resources.retain_agents(&roster);
-        self.refresh_apps(now, roster.keys().copied(), ticks);
+        self.refresh_apps(now, ticks);
         for (name, read) in roster {
             let agents = self.worker();
             self.0.ticking.start(ticks, name, move |name| async move {
@@ -725,7 +725,7 @@ impl Agents {
     }
 
     /// The agents as every interface shows them, including live-subscribed
-    /// agent apps hydrated against current harness state.
+    /// apps hydrated against current harness state.
     pub async fn overview(&self) -> Overview {
         let mut overview = self.overview_raw().await;
         self.hydrate_live_apps(&mut overview).await;
@@ -768,34 +768,15 @@ impl Agents {
                     .is_some_and(|chat| conversations.running(chat))
             });
             let allowance = kept.allowance(since, settings.daily_cap);
-            let (mut apps, apps_error) = match self.0.registry.apps(name).await
-            {
-                Ok(apps) => (apps, None),
-                Err(error) => {
-                    (Vec::new(), Some(format!("Cannot load apps: {error}")))
-                }
-            };
-            let work = async {
-                let orders = self.0.work.handoffs(name).await?;
-                anyhow::Ok((orders, self.waiting_changes(name).await?))
-            };
-            let work_error = match work.await {
-                Ok((orders, waiting)) => {
+            let work_error = match self.0.work.handoffs(name).await {
+                Ok(orders) => {
                     handoffs.extend(orders);
-                    for (id, change) in waiting {
-                        let mut apps = apps.iter_mut();
-                        if let Some(app) = apps.find(|app| app.target.app == id)
-                        {
-                            app.proposed.push(change);
-                        }
-                    }
                     None
                 }
                 Err(error) => Some(format!("Cannot load handoffs: {error:#}")),
             };
             let error = inbox_error
                 .or(work_error)
-                .or(apps_error)
                 .or(usage_error)
                 .or_else(|| read.error().map(str::to_owned));
             let status = match error {
@@ -814,7 +795,6 @@ impl Agents {
             });
             let scheduled = kept.timers();
             agents.push(Agent {
-                apps,
                 chat: kept.chat.clone(),
                 secrets: stored.into_iter().collect(),
                 sandbox: self.sandbox_problem(),
@@ -840,8 +820,13 @@ impl Agents {
             live_models.iter().map(|m| m.id.clone()).collect();
         let default_model = (!live_models.is_empty())
             .then(|| crate::default_model_in(&live_models));
+        let apps = self.0.registry.apps().await.unwrap_or_else(|error| {
+            eprintln!("{NAME}: cannot list the apps: {error:#}");
+            Vec::new()
+        });
         Overview {
             agents,
+            apps,
             handoffs,
             models,
             default_model,
@@ -931,6 +916,7 @@ impl Agents {
     pub async fn act(&self, act: Act) -> anyhow::Result<Option<Value>> {
         let (agent, action) = match act {
             Act::For { agent, operation } => (agent, operation),
+            Act::App(action) => return self.app_action(action).await,
             Act::Defaults { change } => {
                 self.0
                     .env
@@ -983,27 +969,6 @@ impl Agents {
             }
             AgentAction::Rename(name) => {
                 self.0.roster.rename(agent, name).await?
-            }
-            AgentAction::SubmitApp(submit) => {
-                self.submit_app(agent, submit, None).await?;
-                return Ok(None);
-            }
-            AgentAction::ExportApp(export) => {
-                let sheet = self.export_app(agent, export).await?;
-                return Ok(Some(serde_json::to_value(sheet)?));
-            }
-            AgentAction::RevertApp(target) => {
-                let app_id = target.app.clone();
-                let ctx = self.full_app_context().await;
-                self.0
-                    .registry
-                    .revert_app_with_ctx(agent, target, ctx)
-                    .await?;
-                self.0.live_views.invalidate(agent, &app_id);
-                return Ok(None);
-            }
-            AgentAction::ReviewChange { key, review } => {
-                return self.review_change(agent, key, review).await;
             }
             AgentAction::AllowMore(expected) => {
                 self.0

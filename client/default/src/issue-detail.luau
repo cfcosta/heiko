@@ -170,13 +170,12 @@ local function render(
 			kit.caption("Asked by"),
 			ui.style(ui.text(asked.by), { mark = "face:" .. asked.by }),
 		}, "small", "center")
-		local state = if not answer
-			then kit.caption("Waiting for an answer")
-			elseif answer.kind == "proposal" then kit.caption("Change proposed", "good")
-			else kit.caption("Answered", "good")
+		local state = if answer
+			then kit.caption("Answered", "good")
+			else kit.caption("Waiting for an answer")
 		local asked_items: { heiko.Piece } = { kit.between({ head, state }, "small", "center") }
 		if answer then
-			table.insert(asked_items, ui.prose(answer.summary))
+			table.insert(asked_items, ui.prose(answer))
 		end
 		table.insert(body_items, kit.card(asked_items, "small"))
 	end

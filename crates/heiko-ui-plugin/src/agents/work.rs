@@ -495,21 +495,6 @@ pub struct Request {
     pub key: RequestKey,
 }
 
-/// A handoff can carry one result. Only the sender keeps the actual
-/// proposal. The shared tracker and client receive its summary, which has
-/// the same room as a reply.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    content = "summary",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
-pub enum Answer<Code = MessageText> {
-    Reply(MessageText),
-    Proposal(Code),
-}
-
 /// The host has already saved an assignment or a change of PR state.
 /// These updates are delivered to the same tracker that owns the issue.
 #[derive(Debug, Clone, Serialize)]

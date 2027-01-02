@@ -1,5 +1,5 @@
 //! Live harness context assembly, in-memory view caching, and validated
-//! side-effect execution for agent-owned Luau apps.
+//! side-effect execution for Luau apps.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,11 +17,11 @@ use heiko_ui_plugin::{
             App,
             AppEffect,
             AppId,
+            Editor,
             Export,
             Place,
             ReadSource,
             Sheet,
-            Step,
             Submit,
             View,
             ViewVersion,
@@ -45,34 +45,23 @@ pub(super) struct LiveViewEntry {
 
 #[derive(Default)]
 pub(super) struct LiveViewCache {
-    entries: std::sync::Mutex<BTreeMap<(AgentId, AppId), LiveViewEntry>>,
+    entries: std::sync::Mutex<BTreeMap<AppId, LiveViewEntry>>,
 }
 
 impl LiveViewCache {
-    pub(super) fn get(
-        &self,
-        owner: AgentId,
-        app: &AppId,
-    ) -> Option<LiveViewEntry> {
-        self.entries
-            .lock()
-            .expect("not poisoned")
-            .get(&(owner, app.clone()))
-            .cloned()
+    pub(super) fn get(&self, app: &AppId) -> Option<LiveViewEntry> {
+        self.entries.lock().expect("not poisoned").get(app).cloned()
     }
 
-    pub(super) fn put(&self, owner: AgentId, app: AppId, entry: LiveViewEntry) {
+    pub(super) fn put(&self, app: AppId, entry: LiveViewEntry) {
         self.entries
             .lock()
             .expect("not poisoned")
-            .insert((owner, app), entry);
+            .insert(app, entry);
     }
 
-    pub(super) fn invalidate(&self, owner: AgentId, app: &AppId) {
-        self.entries
-            .lock()
-            .expect("not poisoned")
-            .remove(&(owner, app.clone()));
+    pub(super) fn invalidate(&self, app: &AppId) {
+        self.entries.lock().expect("not poisoned").remove(app);
     }
 }
 
@@ -111,7 +100,6 @@ fn project_agents(agents: &[Agent]) -> Value {
                     "triggers": agent.triggers.len(),
                     "notices_count": agent.notices.len(),
                     "scheduled_count": agent.scheduled.len(),
-                    "apps_count": agent.apps.len(),
                 })
             })
             .collect(),
@@ -306,7 +294,7 @@ impl Agents {
     }
 
     /// Assemble full harness context for all `ReadSource` variants (used when
-    /// previewing, publishing, or reverting an owner's own app whose `reads`
+    /// previewing, publishing, or reverting an app whose `reads`
     /// set is only known after evaluating `view`).
     pub(super) async fn full_app_context(&self) -> Map<String, Value> {
         let all = BTreeSet::from([
@@ -333,12 +321,11 @@ impl Agents {
     /// Never writes to disk; keeps `live_version` stable if the rendered `View`
     /// is identical to the cached view.
     pub(super) async fn hydrate_live_apps(&self, overview: &mut Overview) {
-        let mut needed = BTreeSet::new();
-        for agent in &overview.agents {
-            for app in &agent.apps {
-                needed.extend(app.view.reads().iter().copied());
-            }
-        }
+        let needed: BTreeSet<_> = overview
+            .apps
+            .iter()
+            .flat_map(|app| app.view.reads().iter().copied())
+            .collect();
         if needed.is_empty() {
             return;
         }
@@ -350,75 +337,71 @@ impl Agents {
             )
             .await;
         let today = clock::day(self.0.clock.as_ref(), self.0.clock.now());
-        for agent in &mut overview.agents {
-            for app in &mut agent.apps {
-                let reads = app.view.reads();
-                if reads.is_empty() {
-                    continue;
+        for app in &mut overview.apps {
+            let reads = app.view.reads();
+            if reads.is_empty() {
+                continue;
+            }
+            let mut slice = Map::new();
+            for source in reads {
+                let key = read_source_key(*source);
+                if let Some(val) = shared_ctx.get(key) {
+                    slice.insert(key.to_owned(), val.clone());
                 }
-                let mut slice = Map::new();
-                for source in reads {
-                    let key = read_source_key(*source);
-                    if let Some(val) = shared_ctx.get(key) {
-                        slice.insert(key.to_owned(), val.clone());
-                    }
+            }
+            let fingerprint = canonical_digest((
+                &app.target.app,
+                app.target.version,
+                app.installation,
+                &today,
+                &slice,
+            ));
+            let cached = self.0.live_views.get(&app.target.app);
+            if let Some(entry) = cached.as_ref()
+                && entry.data_version == app.target.version
+                && entry.fingerprint == fingerprint
+            {
+                app.target.version = entry.live_version;
+                app.view = entry.view.clone();
+                continue;
+            }
+            match self
+                .0
+                .registry
+                .live_render_app(&app.target.app, slice)
+                .await
+            {
+                Ok((code, data_version, rendered)) => {
+                    let live_version = match cached.as_ref() {
+                        Some(prev)
+                            if prev.code == code
+                                && prev.data_version == data_version
+                                && prev.view == rendered =>
+                        {
+                            prev.live_version
+                        }
+                        None if rendered == app.view => data_version,
+                        _ => ViewVersion::fresh(),
+                    };
+                    self.0.live_views.put(
+                        app.target.app.clone(),
+                        LiveViewEntry {
+                            code,
+                            data_version,
+                            fingerprint,
+                            live_version,
+                            view: rendered.clone(),
+                        },
+                    );
+                    app.target.version = live_version;
+                    app.view = rendered;
                 }
-                let fingerprint = canonical_digest((
-                    &app.target.app,
-                    app.target.version,
-                    app.installation,
-                    &today,
-                    &slice,
-                ));
-                let cached = self.0.live_views.get(agent.id, &app.target.app);
-                if let Some(entry) = cached.as_ref()
-                    && entry.data_version == app.target.version
-                    && entry.fingerprint == fingerprint
-                {
-                    app.target.version = entry.live_version;
-                    app.view = entry.view.clone();
-                    continue;
-                }
-                match self
-                    .0
-                    .registry
-                    .live_render_app(agent.id, &app.target.app, slice)
-                    .await
-                {
-                    Ok((code, data_version, rendered)) => {
-                        let live_version = match cached.as_ref() {
-                            Some(prev)
-                                if prev.code == code
-                                    && prev.data_version == data_version
-                                    && prev.view == rendered =>
-                            {
-                                prev.live_version
-                            }
-                            None if rendered == app.view => data_version,
-                            _ => ViewVersion::fresh(),
-                        };
-                        self.0.live_views.put(
-                            agent.id,
-                            app.target.app.clone(),
-                            LiveViewEntry {
-                                code,
-                                data_version,
-                                fingerprint,
-                                live_version,
-                                view: rendered.clone(),
-                            },
-                        );
-                        app.target.version = live_version;
-                        app.view = rendered;
-                    }
-                    Err(error) => {
-                        eprintln!(
-                            "{}: {}: live render of app '{}' failed: {error:#}",
-                            crate::NAME,
-                            agent.name,
-                            app.target.app.as_str()
-                        );
-                    }
+                Err(error) => {
+                    eprintln!(
+                        "{}: live render of app '{}' failed: {error:#}",
+                        crate::NAME,
+                        app.target.app.as_str()
+                    );
                 }
             }
         }
@@ -429,28 +412,27 @@ impl Agents {
     /// committing `data`, and re-renders against post-effect harness state.
     pub(crate) async fn submit_app(
         &self,
-        owner: AgentId,
+        by: Editor,
         submit: Submit,
-        step: Option<Step>,
     ) -> anyhow::Result<(App, Vec<Place>)> {
         let cached = self
             .0
             .live_views
-            .get(owner, &submit.target.app)
+            .get(&submit.target.app)
             .filter(|entry| entry.live_version == submit.target.version);
 
-        let reads: BTreeSet<ReadSource> = if let Some(entry) = cached.as_ref() {
-            entry.view.reads().clone()
-        } else {
-            self.0
-                .registry
-                .apps(owner)
-                .await?
-                .into_iter()
-                .find(|a| a.target.app == submit.target.app)
-                .map(|a| a.view.reads().clone())
-                .unwrap_or_default()
-        };
+        let app = self
+            .0
+            .registry
+            .app(&submit.target.app)
+            .await?
+            .context("Unknown app")?;
+        let maker = app.made_by;
+        let reads = match cached.as_ref() {
+            Some(entry) => entry.view.reads(),
+            None => app.view.reads(),
+        }
+        .clone();
 
         let pre_ctx = if reads.is_empty() {
             Map::new()
@@ -471,11 +453,11 @@ impl Agents {
         let planned = self
             .0
             .registry
-            .plan_submit_app(owner, &submit, step, live_override, pre_ctx)
+            .plan_submit_app(&submit, by, live_override, pre_ctx)
             .await?;
 
         if !planned.effects.is_empty() {
-            Box::pin(self.execute_app_effects(owner, &planned.effects)).await?;
+            Box::pin(self.execute_app_effects(maker, &planned.effects)).await?;
         }
 
         let post_ctx = if reads.is_empty() {
@@ -490,25 +472,21 @@ impl Agents {
             .await
         };
 
-        let (app, changed) = self
-            .0
-            .registry
-            .finish_submit_app(owner, planned, post_ctx)
-            .await?;
-        self.0.live_views.invalidate(owner, &app.target.app);
+        let (app, changed) =
+            self.0.registry.finish_submit_app(planned, post_ctx).await?;
+        self.0.live_views.invalidate(&app.target.app);
         self.0.env.refresh();
         Ok((app, changed))
     }
 
     pub(crate) async fn export_app(
         &self,
-        owner: AgentId,
         export: Export,
     ) -> anyhow::Result<Sheet> {
         let cached = self
             .0
             .live_views
-            .get(owner, &export.target.app)
+            .get(&export.target.app)
             .filter(|entry| entry.live_version == export.target.version);
         let reads = cached
             .as_ref()
@@ -530,7 +508,7 @@ impl Agents {
             .map(|entry| (entry.data_version, &entry.view));
         self.0
             .registry
-            .export_app_with_ctx(owner, export, live_override, ctx)
+            .export_app_with_ctx(export, live_override, ctx)
             .await
     }
 
@@ -708,15 +686,12 @@ impl Agents {
                     .await?;
                 }
                 AppEffect::IssueCreate {
-                    owner: target_owner,
+                    owner: of,
                     title,
                     description,
                     criteria,
                 } => {
-                    let target = match target_owner {
-                        Some(name) => self.resolve_agent_name(name)?,
-                        None => owner,
-                    };
+                    let target = self.resolve_agent_name(of)?;
                     let tracker = self
                         .0
                         .env
@@ -745,14 +720,11 @@ impl Agents {
                         .await?;
                 }
                 AppEffect::IssueUpdate {
-                    owner: target_owner,
+                    owner: of,
                     issue,
                     status,
                 } => {
-                    let target = match target_owner {
-                        Some(name) => self.resolve_agent_name(name)?,
-                        None => owner,
-                    };
+                    let target = self.resolve_agent_name(of)?;
                     let tracker = self
                         .0
                         .env
@@ -762,14 +734,8 @@ impl Agents {
                         .triage_issue(&target.scope(), issue, status.as_str())
                         .await?;
                 }
-                AppEffect::MemoryNote {
-                    owner: target_owner,
-                    text,
-                } => {
-                    let target = match target_owner {
-                        Some(name) => self.resolve_agent_name(name)?,
-                        None => owner,
-                    };
+                AppEffect::MemoryNote { owner: of, text } => {
+                    let target = self.resolve_agent_name(of)?;
                     let tracker = self
                         .0
                         .env

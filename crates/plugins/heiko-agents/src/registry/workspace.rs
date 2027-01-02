@@ -1,17 +1,21 @@
-//! The editable tree belongs to the agent, the live selection to the host.
-//! Opening or saving a tree never runs it. Explicit publication checks the
-//! working files again under the same owner lock as activation. If persisting
+//! An agent edits its own program and every app. The live selection belongs
+//! to the host. Opening or saving a tree never runs it. Explicit publication
+//! checks the working files again under the same lock as activation. If persisting
 //! the live selection then fails, the complete draft stays available for a
 //! retry. The running VM still uses the last tested, committed archive.
 
 use std::{
     collections::BTreeMap,
     io,
+    marker::PhantomData,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, ensure};
-use heiko_ai::files::confined::{Dir, EntryKind};
+use heiko_ai::files::{
+    confined::{Dir, EntryKind},
+    create_private_dir,
+};
 use heiko_ui_plugin::agents::{
     AgentId,
     apps::AppId,
@@ -31,6 +35,7 @@ use heiko_ui_plugin::agents::{
         Workspace,
     },
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{Package, Registry, Revision};
@@ -39,32 +44,41 @@ pub use offline::{WorkspaceTest, test_workspace};
 
 pub(super) enum Folder {
     Existing(Dir),
-    New { apps: Dir, app: AppId },
+    New { parent: Dir, name: String },
 }
 
 impl Folder {
     fn create(self) -> io::Result<Dir> {
         match self {
             Self::Existing(dir) => Ok(dir),
-            Self::New { apps, app } => apps.ensure_child(app.as_str()),
+            Self::New { parent, name } => parent.ensure_child(&name),
         }
     }
 }
 
+/// What a source tree is the source of, and where it is kept.
 pub(super) trait Layout: Entry + Send + 'static {
-    type Key: Clone + Send + 'static;
-    fn open(home: Dir, key: &Self::Key) -> io::Result<Folder>;
+    /// The agent whose program it is, or the app.
+    type Key: Clone + Serialize + Send + 'static;
+    fn place(registry: &Registry, key: &Self::Key) -> anyhow::Result<PathBuf>;
+    /// Opens the folder below its already opened parent, without following
+    /// a link.
+    fn open(path: &Path) -> anyhow::Result<Folder>;
     fn initial() -> Modules;
     fn app(key: &Self::Key) -> Option<&AppId>;
 }
 
 impl Layout for Program {
-    type Key = ();
-    fn app(_: &()) -> Option<&AppId> {
+    type Key = AgentId;
+    fn app(_: &AgentId) -> Option<&AppId> {
         None
     }
-    fn open(home: Dir, _: &()) -> io::Result<Folder> {
-        Ok(Folder::Existing(home))
+    fn place(registry: &Registry, id: &AgentId) -> anyhow::Result<PathBuf> {
+        registry.0.roster.home(*id).context("Unknown agent")
+    }
+    fn open(path: &Path) -> anyhow::Result<Folder> {
+        let (parent, name) = parts(path)?;
+        Ok(Folder::Existing(Dir::open(parent)?.child(name)?))
     }
     fn initial() -> Modules {
         Modules::from([(
@@ -79,13 +93,19 @@ impl Layout for Application {
     fn app(id: &AppId) -> Option<&AppId> {
         Some(id)
     }
-    fn open(home: Dir, app: &AppId) -> io::Result<Folder> {
-        let apps = home.child("apps")?;
-        Ok(match optional(apps.child(app.as_str()))? {
+    fn place(registry: &Registry, id: &AppId) -> anyhow::Result<PathBuf> {
+        Ok(registry.app_sources().join(id.as_str()))
+    }
+    /// An app's first save makes its folder.
+    fn open(path: &Path) -> anyhow::Result<Folder> {
+        let (parent, name) = parts(path)?;
+        create_private_dir(parent)?;
+        let parent = Dir::open(parent)?;
+        Ok(match optional(parent.child(name))? {
             Some(dir) => Folder::Existing(dir),
             None => Folder::New {
-                apps,
-                app: app.clone(),
+                parent,
+                name: name.to_owned(),
             },
         })
     }
@@ -102,18 +122,16 @@ fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
-// Open both components below the trusted roster directory without
-// following a replaced homes/ or identity directory.
-fn open_home(path: &Path) -> anyhow::Result<Dir> {
-    let homes = Dir::open(path.parent().context("Missing homes directory")?)?;
-    let id = path
+fn parts(path: &Path) -> anyhow::Result<(&Path, &str)> {
+    let parent = path.parent().context("Missing parent directory")?;
+    let name = path
         .file_name()
-        .and_then(|id| id.to_str())
+        .and_then(|name| name.to_str())
         .context("Missing workspace identity")?;
-    Ok(homes.child(id)?)
+    Ok((parent, name))
 }
 
-/// Keep discovery consistent for the CLI and the agent. A broken
+/// Keep discovery consistent for the CLI and the agents. A broken
 /// app directory must not turn a whole workspace check into a success.
 fn app_ids(apps: &Dir) -> anyhow::Result<Vec<AppId>> {
     let mut ids = Vec::new();
@@ -192,14 +210,13 @@ fn modules<E: Entry>(dir: &Dir) -> anyhow::Result<Modules> {
 struct Tree<'a, E: Layout> {
     root: Folder,
     path: &'a Path,
-    key: &'a E::Key,
     files: Modules,
+    entry: PhantomData<E>,
 }
 
 impl<'a, E: Layout> Tree<'a, E> {
-    fn open(path: &'a Path, key: &'a E::Key) -> anyhow::Result<Self> {
-        let home = open_home(path)?;
-        let root = E::open(home, key)?;
+    fn open(path: &'a Path) -> anyhow::Result<Self> {
+        let root = E::open(path)?;
         let files = match &root {
             Folder::Existing(dir) => modules::<E>(dir)?,
             Folder::New { .. } => Modules::new(),
@@ -208,18 +225,18 @@ impl<'a, E: Layout> Tree<'a, E> {
             root,
             files,
             path,
-            key,
+            entry: PhantomData,
         })
     }
 
     fn at(
         self,
-        owner: AgentId,
+        key: &E::Key,
         base: Option<Edition>,
         expected: Stamp,
     ) -> anyhow::Result<Editable<'a, E>> {
         ensure!(
-            Stamp::of(owner, E::app(self.key), base, &self.files)? == expected,
+            Stamp::of(key, base, &self.files)? == expected,
             "The draft or its active version changed. Read the workspace again."
         );
         Ok(Editable(self))
@@ -283,7 +300,7 @@ impl<E: Layout> Editable<'_, E> {
             // Catch an editor changing an untouched module, adding a file,
             // or replacing the whole directory while the entry was saved.
             ensure!(
-                Tree::<E>::open(tree.path, tree.key)?.files == next,
+                Tree::<E>::open(tree.path)?.files == next,
                 "Workspace changed during save"
             );
             Ok(())
@@ -304,18 +321,19 @@ impl<E: Layout> Editable<'_, E> {
 }
 
 impl Registry {
-    fn workspace(&self, id: AgentId) -> anyhow::Result<PathBuf> {
-        self.0.roster.home(id).context("Unknown agent")
+    /// Every app's source is in one folder that no agent owns.
+    pub(super) fn app_sources(&self) -> PathBuf {
+        self.0.dir.with_file_name("apps")
     }
 
     async fn restore_tree<E: Layout>(
         &self,
-        owner: AgentId,
         key: E::Key,
         before: Option<Revision>,
         next: Files<E>,
+        unpublished: Unpublished,
     ) -> anyhow::Result<()> {
-        let home = self.workspace(owner)?;
+        let place = E::place(self, &key)?;
         let baseline = match before {
             Some(code) => Package::<Files<E>>::open(self, code)
                 .await?
@@ -324,8 +342,10 @@ impl Registry {
             None => E::initial(),
         };
         tokio::task::spawn_blocking(move || {
-            let tree = Tree::<E>::open(&home, &key)?;
-            if next.matches(&tree.files) {
+            let tree = Tree::<E>::open(&place)?;
+            let kept =
+                unpublished == Unpublished::Keep && tree.files != baseline;
+            if kept || next.matches(&tree.files) {
                 return Ok(());
             }
             tree.clean(&baseline)?.replace(next).map(drop)
@@ -340,8 +360,13 @@ impl Registry {
     ) -> anyhow::Result<()> {
         let starter =
             Files::try_from(Program::initial()).map_err(anyhow::Error::msg)?;
-        self.restore_tree::<Program>(owner, (), Some(before), starter)
-            .await
+        self.restore_tree::<Program>(
+            owner,
+            Some(before),
+            starter,
+            Unpublished::Refuse,
+        )
+        .await
     }
 }
 
@@ -350,13 +375,22 @@ impl Registry {
 #[derive(Clone, Copy)]
 pub(super) enum Input {
     Draft(Stamp),
-    Archive(Revision),
+    Archive(Revision, Unpublished),
 }
 
-/// Bind source, owner and installation together before running any Luau.
-/// Publication uses this same binding when it acquires the owner's lock.
+/// What an undo does with edits that nobody published.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Unpublished {
+    /// The agent that asks can read and merge them first.
+    Refuse,
+    /// The person wants the last version back now. The files stay as they
+    /// are, and their author has to read them again to publish.
+    Keep,
+}
+
+/// Bind source and installation together before running any Luau.
+/// Publication uses this same binding when it acquires the lock.
 pub(super) struct Activation<E: Layout> {
-    pub(super) owner: AgentId,
     pub(super) key: E::Key,
     pub(super) base: Option<Edition>,
     pub(super) input: Input,
@@ -368,11 +402,10 @@ impl<E: Layout> Activation<E> {
         registry: &Registry,
         expected: Stamp,
     ) -> anyhow::Result<Modules> {
-        let home = registry.workspace(self.owner)?;
-        let (owner, key, base) = (self.owner, self.key.clone(), self.base);
+        let place = E::place(registry, &self.key)?;
+        let (key, base) = (self.key.clone(), self.base);
         tokio::task::spawn_blocking(move || {
-            let tree =
-                Tree::<E>::open(&home, &key)?.at(owner, base, expected)?;
+            let tree = Tree::<E>::open(&place)?.at(&key, base, expected)?;
             Ok(tree.0.files)
         })
         .await?
@@ -389,7 +422,7 @@ impl<E: Layout> Activation<E> {
                     .try_into()
                     .map_err(anyhow::Error::msg)?,
             ),
-            Input::Archive(code) => Package::open(registry, code).await,
+            Input::Archive(code, _) => Package::open(registry, code).await,
         }
     }
 
@@ -400,10 +433,10 @@ impl<E: Layout> Activation<E> {
     ) -> anyhow::Result<()> {
         match self.input {
             Input::Draft(stamp) => self.draft(registry, stamp).await.map(drop),
-            Input::Archive(code) => {
+            Input::Archive(code, unpublished) => {
                 let next = Package::open(registry, code).await?.stage;
                 registry
-                    .restore_tree::<E>(self.owner, self.key, previous, next)
+                    .restore_tree::<E>(self.key, previous, next, unpublished)
                     .await
             }
         }
@@ -411,24 +444,23 @@ impl<E: Layout> Activation<E> {
 }
 
 async fn edit<E: Layout>(
-    path: PathBuf,
-    owner: AgentId,
+    registry: &Registry,
     key: E::Key,
     base: Option<Edition>,
     edit: Edit<E>,
 ) -> anyhow::Result<Value> {
+    let place = E::place(registry, &key)?;
     tokio::task::spawn_blocking(move || {
-        let tree = Tree::<E>::open(&path, &key)?;
-        let app = E::app(&key);
+        let tree = Tree::<E>::open(&place)?;
         let files = match edit {
             Edit::Read => tree.files,
             Edit::Save { stamp, files } => {
-                tree.at(owner, base, stamp)?.replace(files)?
+                tree.at(&key, base, stamp)?.replace(files)?
             }
         };
-        let stamp = Stamp::of(owner, app, base, &files)?;
+        let stamp = Stamp::of(&key, base, &files)?;
         let revision = DraftRevision {
-            app: app.cloned(),
+            app: E::app(&key).cloned(),
             stamp,
         };
         Ok(serde_json::to_value(Draft { revision, files })?)
@@ -442,12 +474,15 @@ impl Registry {
         owner: AgentId,
         command: Workspace,
     ) -> anyhow::Result<Value> {
-        let path = self.workspace(owner)?;
         let registry = self.clone();
         match command {
             Workspace::List => {
+                let sources = self.app_sources();
                 tokio::task::spawn_blocking(move || {
-                    let apps = app_ids(&open_home(&path)?.child("apps")?)?;
+                    let apps = match optional(Dir::open(&sources))? {
+                        Some(dir) => app_ids(&dir)?,
+                        None => Vec::new(),
+                    };
                     Ok(json!({"apps":apps}))
                 })
                 .await?
@@ -458,20 +493,21 @@ impl Registry {
                     let store = &registry.0.store;
                     let base =
                         store.read(owner, |k| k.definition.version()).await?;
-                    edit(path, owner, (), base, request).await
+                    edit(&registry, owner, base, request).await
                 })
                 .await
             }
             Workspace::Application(app, request) => {
-                let slot = self.0.apps.slot(owner);
+                let slot = self.0.apps.slot(app.clone());
                 slot.publish(async move {
-                    let apps = &registry.0.apps;
-                    let base = apps
-                        .read(owner, |all| {
-                            all.get(&app).map(|a| a.installation)
+                    let base = registry
+                        .0
+                        .apps
+                        .read(app.clone(), |it| {
+                            it.as_ref().map(|it| it.installation)
                         })
                         .await?;
-                    edit(path, owner, app, base, request).await
+                    edit(&registry, app, base, request).await
                 })
                 .await
             }
@@ -493,7 +529,7 @@ mod tests {
             fs::create_dir_all(home.join("programs")).unwrap();
             fs::write(home.join("agent.luau"), "original").unwrap();
             fs::write(home.join("programs/before.luau"), "old").unwrap();
-            let tree = Tree::<Program>::open(&home, &()).unwrap();
+            let tree = Tree::<Program>::open(&home).unwrap();
             let baseline = tree.files.clone();
             let tree = tree.clean(&baseline).unwrap();
             fs::write(home.join(external), "edited").unwrap();
@@ -527,8 +563,6 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         fs::create_dir(outside.path().join("home")).unwrap();
         symlink(outside.path(), tmp.path().join("homes")).unwrap();
-        assert!(
-            Tree::<Program>::open(&tmp.path().join("homes/home"), &()).is_err()
-        );
+        assert!(Tree::<Program>::open(&tmp.path().join("homes/home")).is_err());
     }
 }
