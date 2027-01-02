@@ -31,6 +31,7 @@ heiko-browser.workspace = true
 heiko-chatgpt.workspace = true
 heiko-codemode.workspace = true
 heiko-decide.workspace = true
+heiko-keys.workspace = true
 heiko-direnv.workspace = true
 heiko-google.workspace = true
 heiko-luau-plugins.workspace = true

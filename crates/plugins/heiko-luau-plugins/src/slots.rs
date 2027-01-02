@@ -258,6 +258,14 @@ pub(crate) fn model_named_in(
     }) {
         return Some(by_family.id.clone());
     }
+    // A model server of one's own says nothing about tiers: the plan's
+    // model of that family is not on it.
+    if tier_alias.is_some() || ModelTier::parse(named).is_some() {
+        return fallback
+            .filter(|id| offered.iter().any(|option| option.id == *id))
+            .map(str::to_owned)
+            .or_else(|| offered.first().map(|option| option.id.clone()));
+    }
     model_named(Some(named), fallback)
 }
 
@@ -853,6 +861,25 @@ mod tests {
             model_named_in(Some("gemini-2.5-pro"), None, &google).as_deref(),
             Some("gemini-2.5-pro")
         );
+
+        // A model server says nothing about tiers. Asking it for OpenAI's
+        // model of that family failed every title and summary.
+        let mut local = google;
+        for model in &mut local {
+            model.tier = None;
+        }
+        for (fallback, expected) in [
+            (Some("gemini-2.5-flash"), "gemini-2.5-flash"),
+            (Some("gpt-6-luna"), "gemini-2.5-pro"),
+            (None, "gemini-2.5-pro"),
+        ] {
+            for named in ["fast", "luna"] {
+                assert_eq!(
+                    model_named_in(Some(named), fallback, &local).as_deref(),
+                    Some(expected)
+                );
+            }
+        }
     }
 
     fn empty_registry(dir: &std::path::Path) -> Registry {

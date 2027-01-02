@@ -3646,6 +3646,7 @@ dependencies = [
  "heiko-direnv",
  "heiko-google",
  "heiko-host-app",
+ "heiko-keys",
  "heiko-luau",
  "heiko-luau-plugins",
  "heiko-mcp",
@@ -3681,6 +3682,24 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "heiko-keys"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "hegeltest",
+ "heiko-ai",
+ "heiko-store-sqlite",
+ "heiko-testing",
+ "heiko-ui-plugin",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
 ]
 
 [[package]]
@@ -3949,6 +3968,7 @@ dependencies = [
  "heiko-decide",
  "heiko-direnv",
  "heiko-google",
+ "heiko-keys",
  "heiko-luau-plugins",
  "heiko-mcp",
  "heiko-openrouter",

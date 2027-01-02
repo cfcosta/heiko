@@ -288,7 +288,7 @@ impl Host {
         &self,
         change: heiko_ui_plugin::credentials::Edit,
     ) -> anyhow::Result<()> {
-        use heiko_ui_plugin::{agents, credentials::Edit, decide, luau};
+        use heiko_ui_plugin::{agents, credentials::Edit, decide, keys, luau};
         let services = self.provided(Services::default());
         match change {
             Edit::Agent { agent, name, edit } => {
@@ -312,6 +312,15 @@ impl Host {
                         anyhow::anyhow!("TypeSafe keys unavailable")
                     })?
                     .edit(edit)
+                    .await
+            }
+            Edit::Provider { connect } => {
+                services
+                    .get::<Arc<dyn keys::KeyWriter>>()
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("Provider keys unavailable")
+                    })?
+                    .connect(connect)
                     .await
             }
         }

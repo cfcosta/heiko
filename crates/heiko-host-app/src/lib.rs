@@ -19,6 +19,7 @@ pub fn plugins() -> Registry {
         .with_host(heiko_mcp::McpUi, heiko_mcp::McpHost)
         .with_host(heiko_phones::PhonesUi, heiko_phones::PhonesHost)
         .with_host(heiko_decide::DecideUi, heiko_decide::DecideHost)
+        .with_host(heiko_keys::KeysUi, heiko_keys::KeysHost)
         .with_host(heiko_store_sqlite::SqliteUi, heiko_store_sqlite::SqliteHost)
         .with_host(heiko_chatgpt::ChatGptUi, heiko_chatgpt::ChatGptHost)
         .with_host(

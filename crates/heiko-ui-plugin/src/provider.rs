@@ -1001,6 +1001,13 @@ pub trait Provider: Send + Sync {
     /// already retried.
     fn stopped(&self) -> Option<Stopped>;
 
+    /// [`Self::stopped`] for a run on `model`. Only a plugin that reaches
+    /// more than one account has to tell them apart.
+    fn stopped_for(&self, model: &str) -> Option<Stopped> {
+        let _ = model;
+        self.stopped()
+    }
+
     /// When the prompt cache of the conversation `path` lapses, when the
     /// provider can tell: what idle compaction waits for.
     fn cache_lapse<'a>(&'a self, path: &'a str) -> Lapse<'a>;

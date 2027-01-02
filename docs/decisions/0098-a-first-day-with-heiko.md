@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2027-01-02
-- Extends: [0045](0045-luau-plugins.md),
+- Extends: [0045](0045-everything-is-a-plugin.md),
   [0094](0094-every-conversation-is-with-an-agent.md),
   [0096](0096-apps-belong-to-no-agent.md)
 - Boards: `docs/design/0098`

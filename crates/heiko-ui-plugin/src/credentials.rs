@@ -3,6 +3,7 @@
 use crate::{
     agents::{self, AgentId, SecretName},
     decide,
+    keys,
 };
 
 #[derive(Clone, PartialEq, Eq)]
@@ -64,6 +65,8 @@ pub enum Target {
     Agent(AgentId, SecretName),
     Plugin(PluginKey),
     Decide,
+    /// Whichever provider: one is connected at a time.
+    Provider,
 }
 
 impl Target {
@@ -71,6 +74,7 @@ impl Target {
         match self {
             Self::Agent(..) => agents::NAME,
             Self::Decide => decide::NAME,
+            Self::Provider => keys::NAME,
             Self::Plugin(_) => crate::luau::catalog::MANAGER,
         }
     }
@@ -92,6 +96,9 @@ pub enum Edit {
     Decide {
         edit: decide::KeyEdit,
     },
+    Provider {
+        connect: keys::Connect,
+    },
 }
 
 impl Edit {
@@ -101,6 +108,7 @@ impl Edit {
                 Target::Agent(*agent, name.clone())
             }
             Self::Decide { .. } => Target::Decide,
+            Self::Provider { .. } => Target::Provider,
             Self::Plugin { key, .. } => Target::Plugin(key.clone()),
         }
     }

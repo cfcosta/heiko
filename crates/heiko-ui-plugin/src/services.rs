@@ -55,6 +55,8 @@ pub mod names {
     pub const AGENT_KEYS: &str = "heiko.agent-keys";
     /// Native TypeSafe key editor ([`crate::decide::KeyWriter`]).
     pub const DECIDE_KEY: &str = "heiko.decide-key";
+    /// Native editor of model provider keys ([`crate::keys::KeyWriter`]).
+    pub const PROVIDER_KEYS: &str = "heiko.provider-keys";
     /// Autonomous agent runtime control bridge
     /// (`Arc<dyn crate::agents::AgentsControl>`, ADR 0071).
     pub const AGENTS: &str = "heiko.agents";
@@ -92,6 +94,7 @@ pub mod names {
         AGENT_DIRECTORY,
         AGENT_KEYS,
         DECIDE_KEY,
+        PROVIDER_KEYS,
         ARTIFACTS,
         REPO_TREE,
         INFER_PLUGINS,

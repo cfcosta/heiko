@@ -37,6 +37,7 @@ pub mod forge;
 pub mod gate;
 pub mod host;
 pub mod jobs;
+pub mod keys;
 pub mod loop_;
 pub mod luau;
 pub mod manifest;

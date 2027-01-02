@@ -17,6 +17,7 @@ pub fn plugins() -> Registry {
         .with(heiko_codemode::CodemodeUi)
         .with(heiko_direnv::DirenvUi)
         .with(heiko_decide::DecideUi)
+        .with(heiko_keys::KeysUi)
         .with(heiko_luau_plugins::LuauPluginsUi)
         .with(heiko_outputs::OutputsUi)
         .with(heiko_mcp::McpUi)
@@ -32,6 +33,7 @@ pub fn plugins() -> Registry {
                 heiko_chatgpt::NAME,
                 heiko_openrouter::NAME,
                 heiko_google::NAME,
+                heiko_keys::NAME,
             ],
         )
         // Luau packages fill these host services through their shared adapter.

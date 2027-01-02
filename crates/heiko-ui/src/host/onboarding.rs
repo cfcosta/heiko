@@ -83,7 +83,7 @@ impl Host {
                 .find(|(_, provider)| {
                     provider.is_ready() && provider.owns_model(&model)
                 })
-                .and_then(|(_, provider)| provider.stopped()),
+                .and_then(|(_, provider)| provider.stopped_for(&model)),
             None => self.stopped(),
         }
     }

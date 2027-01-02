@@ -47,6 +47,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "the shared decision service contract declares its plugin identifier",
     ),
     (
+        "heiko-ui-plugin/src/keys.rs",
+        "heiko_keys",
+        "the shared provider key contract declares its plugin identifier",
+    ),
+    (
         "heiko-ui-plugin/src/luau/catalog.rs",
         "heiko_luau_plugins",
         "the shared plugin catalog declares its manager identifier",

@@ -62,6 +62,7 @@ fn the_providers_come_in_setup_with_chatgpt_s_sign_in_first() {
             heiko_chatgpt::NAME,
             heiko_openrouter::NAME,
             heiko_google::NAME,
+            heiko_keys::NAME,
         ]
     );
 }

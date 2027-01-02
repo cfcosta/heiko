@@ -9,8 +9,10 @@
 
 mod blocks;
 mod chat;
+mod check;
 mod dial;
 mod messages;
+pub mod server;
 #[cfg(test)]
 mod tests;
 mod turns;
