@@ -20,7 +20,7 @@ type View = {
 	rows: { Row },
 	repositories: {
 		checkouts: { Repository },
-		reads: { { remote: string, toggle: Toggle } },
+		reads: { { remote: string, toggle: Toggle, issues_write: Toggle, actions_write: Toggle } },
 		error: string?,
 	}?,
 	folder: string?,
@@ -157,8 +157,8 @@ local function render(
 	end
 	local access = data.repositories
 	if access then
-		table.insert(items, kit.heading("GitHub reads"))
-		table.insert(items, kit.caption("Read issues, pull requests and checks. Enter a repository or choose one below. Access stays on until you turn it off."))
+		table.insert(items, kit.heading("GitHub"))
+		table.insert(items, kit.caption("Grant per-repository GitHub access without needing a local checkout. Access stays on until you turn it off."))
 		table.insert(
 			items,
 			kit.field("GitHub repository", "agent-github-remote", {
@@ -167,7 +167,15 @@ local function render(
 			})
 		)
 		for _, row in access.reads do
-			table.insert(items, permission(row.remote, "github_read", row.toggle, "Read GitHub", row.remote))
+			table.insert(
+				items,
+				kit.card({
+					kit.body(row.remote),
+					permission(row.remote, "github_read", row.toggle, "Read GitHub", "Read issues, pull requests, reviews, workflows, jobs, logs, and releases."),
+					permission(row.remote, "github_issues_write", row.issues_write, "Issues & comments", "Create, edit, label, or close issues, and comment on issues or pull requests."),
+					permission(row.remote, "github_actions_write", row.actions_write, "Actions", "Dispatch workflows, rerun jobs, and cancel workflow runs."),
+				}, "normal")
+			)
 		end
 		table.insert(items, kit.heading("Repositories"))
 		for _, repo in access.checkouts do

@@ -10,11 +10,22 @@ use super::{
 };
 use crate::forge::RepositoryName;
 
-/// Checkout permission and GitHub read permission are independent.
+/// Per-remote GitHub capability summary visible to an agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RepoAccess {
+    pub repo: RepositoryName,
+    pub read: bool,
+    pub issues_write: bool,
+    pub actions_write: bool,
+}
+
+/// Checkout permission and GitHub remote permissions are independent.
 #[derive(Debug, Default, Serialize)]
 pub struct Access {
     pub repositories: Vec<Repository>,
     pub github: Vec<RepositoryName>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub github_grants: Vec<RepoAccess>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

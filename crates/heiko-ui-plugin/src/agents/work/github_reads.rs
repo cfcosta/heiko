@@ -1,10 +1,92 @@
-//! Read grants address a GitHub remote, independently of local checkouts.
+//! Per-remote GitHub grants (`read`, `issues_write`, `actions_write`),
+//! independent of local checkouts (ADR 0095).
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use super::{AgentId, RepositoryGrantId, RequestId};
 use crate::forge::RepositoryName;
+
+/// Independent per-repository GitHub capabilities granted to a named agent.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(rename_all = "snake_case")]
+#[cbor(index_only)]
+pub enum GitHubCapability {
+    #[n(0)]
+    Read,
+    #[n(1)]
+    IssuesWrite,
+    #[n(2)]
+    ActionsWrite,
+}
+
+impl GitHubCapability {
+    pub const ALL: [Self; 3] =
+        [Self::Read, Self::IssuesWrite, Self::ActionsWrite];
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubRemoteGrants {
+    #[n(0)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<RepositoryGrantId>,
+    #[n(1)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issues_write: Option<RepositoryGrantId>,
+    #[n(2)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actions_write: Option<RepositoryGrantId>,
+}
+
+impl GitHubRemoteGrants {
+    pub fn get(&self, cap: GitHubCapability) -> Option<RepositoryGrantId> {
+        match cap {
+            GitHubCapability::Read => self.read,
+            GitHubCapability::IssuesWrite => self.issues_write,
+            GitHubCapability::ActionsWrite => self.actions_write,
+        }
+    }
+
+    fn slot_mut(
+        &mut self,
+        cap: GitHubCapability,
+    ) -> &mut Option<RepositoryGrantId> {
+        match cap {
+            GitHubCapability::Read => &mut self.read,
+            GitHubCapability::IssuesWrite => &mut self.issues_write,
+            GitHubCapability::ActionsWrite => &mut self.actions_write,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.read.is_none()
+            && self.issues_write.is_none()
+            && self.actions_write.is_none()
+    }
+}
 
 #[derive(
     Debug,
@@ -38,7 +120,7 @@ struct ReadList {
     #[n(0)]
     version: RequestId,
     #[n(1)]
-    grants: BTreeMap<RepositoryName, RepositoryGrantId>,
+    grants: BTreeMap<RepositoryName, GitHubRemoteGrants>,
 }
 
 #[derive(
@@ -51,6 +133,8 @@ pub struct GitHubReadChange {
     pub remote: RepositoryName,
     #[n(2)]
     action: Action,
+    #[n(3)]
+    pub capability: GitHubCapability,
 }
 
 #[derive(
@@ -71,14 +155,28 @@ impl GitHubReadChange {
 }
 
 impl GitHubReads {
+    /// Remotes granted `Read` access for `agent`.
     pub fn repos(
         &self,
         agent: AgentId,
     ) -> impl Iterator<Item = &RepositoryName> {
+        self.0.get(&agent).into_iter().flat_map(|list| {
+            list.grants
+                .iter()
+                .filter(|(_, g)| g.read.is_some())
+                .map(|(repo, _)| repo)
+        })
+    }
+
+    /// Remotes with any GitHub capability granted for `agent`.
+    pub fn all_remotes(
+        &self,
+        agent: AgentId,
+    ) -> impl Iterator<Item = (&RepositoryName, &GitHubRemoteGrants)> {
         self.0
             .get(&agent)
             .into_iter()
-            .flat_map(|list| list.grants.keys())
+            .flat_map(|list| list.grants.iter().filter(|(_, g)| !g.is_empty()))
     }
 
     pub fn grant(
@@ -86,7 +184,16 @@ impl GitHubReads {
         agent: AgentId,
         remote: &RepositoryName,
     ) -> Option<RepositoryGrantId> {
-        self.0.get(&agent)?.grants.get(remote).copied()
+        self.grant_for(agent, remote, GitHubCapability::Read)
+    }
+
+    pub fn grant_for(
+        &self,
+        agent: AgentId,
+        remote: &RepositoryName,
+        capability: GitHubCapability,
+    ) -> Option<RepositoryGrantId> {
+        self.0.get(&agent)?.grants.get(remote)?.get(capability)
     }
 
     pub fn toggle(
@@ -94,7 +201,16 @@ impl GitHubReads {
         agent: AgentId,
         remote: RepositoryName,
     ) -> GitHubReadChange {
-        let action = match self.grant(agent, &remote) {
+        self.toggle_capability(agent, remote, GitHubCapability::Read)
+    }
+
+    pub fn toggle_capability(
+        &self,
+        agent: AgentId,
+        remote: RepositoryName,
+        capability: GitHubCapability,
+    ) -> GitHubReadChange {
+        let action = match self.grant_for(agent, &remote, capability) {
             Some(id) => Action::Revoke(id),
             None => Action::Grant(self.0.get(&agent).map(|list| list.version)),
         };
@@ -102,6 +218,7 @@ impl GitHubReads {
             agent,
             remote,
             action,
+            capability,
         }
     }
 
@@ -110,6 +227,7 @@ impl GitHubReads {
             agent,
             remote,
             action,
+            capability,
         } = change;
         const STALE: &str = "GitHub access changed. Choose again.";
         match action {
@@ -121,7 +239,8 @@ impl GitHubReads {
                     version: next,
                     grants: BTreeMap::new(),
                 });
-                list.grants.entry(remote).or_insert_with(|| {
+                let entry = list.grants.entry(remote).or_default();
+                entry.slot_mut(capability).get_or_insert_with(|| {
                     RepositoryGrantId::from(RequestId::fresh())
                 });
                 list.version = next;
@@ -131,8 +250,15 @@ impl GitHubReads {
                     .0
                     .get_mut(&agent)
                     .ok_or_else(|| anyhow::anyhow!(STALE))?;
-                anyhow::ensure!(list.grants.get(&remote) == Some(&id), STALE);
-                list.grants.remove(&remote);
+                let entry = list
+                    .grants
+                    .get_mut(&remote)
+                    .ok_or_else(|| anyhow::anyhow!(STALE))?;
+                anyhow::ensure!(entry.get(capability) == Some(id), STALE);
+                *entry.slot_mut(capability) = None;
+                if entry.is_empty() {
+                    list.grants.remove(&remote);
+                }
                 list.version = RequestId::fresh();
             }
         }
@@ -176,6 +302,62 @@ mod tests {
             minicbor::decode::<GitHubReads>(&minicbor::to_vec(&reads).unwrap())
                 .unwrap(),
             reads
+        );
+    }
+
+    #[test]
+    fn read_issues_write_and_actions_write_grants_are_independent() {
+        let mut grants = GitHubReads::default();
+        let agent = AgentId::allocate();
+        let remote: RepositoryName = "acme/api".parse().unwrap();
+
+        let allow_issues = grants.toggle_capability(
+            agent,
+            remote.clone(),
+            GitHubCapability::IssuesWrite,
+        );
+        grants.apply(allow_issues).unwrap();
+        assert!(grants.grant(agent, &remote).is_none());
+        assert!(
+            grants
+                .grant_for(agent, &remote, GitHubCapability::IssuesWrite)
+                .is_some()
+        );
+        assert!(
+            grants
+                .grant_for(agent, &remote, GitHubCapability::ActionsWrite)
+                .is_none()
+        );
+
+        let allow_actions = grants.toggle_capability(
+            agent,
+            remote.clone(),
+            GitHubCapability::ActionsWrite,
+        );
+        grants.apply(allow_actions).unwrap();
+        assert!(
+            grants
+                .grant_for(agent, &remote, GitHubCapability::ActionsWrite)
+                .is_some()
+        );
+        assert_eq!(grants.all_remotes(agent).count(), 1);
+        assert_eq!(grants.repos(agent).count(), 0);
+
+        let revoke_issues = grants.toggle_capability(
+            agent,
+            remote.clone(),
+            GitHubCapability::IssuesWrite,
+        );
+        grants.apply(revoke_issues).unwrap();
+        assert!(
+            grants
+                .grant_for(agent, &remote, GitHubCapability::IssuesWrite)
+                .is_none()
+        );
+        assert!(
+            grants
+                .grant_for(agent, &remote, GitHubCapability::ActionsWrite)
+                .is_some()
         );
     }
 }

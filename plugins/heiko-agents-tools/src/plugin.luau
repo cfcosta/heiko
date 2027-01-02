@@ -261,12 +261,22 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 					}, { "id", "name", "publish", "merge" }),
 				},
 				github = { type = "array", items = { type = "string" } },
+				github_grants = {
+					type = "array",
+					items = author.object({
+						repo = { type = "string" },
+						read = { type = "boolean" },
+						issues_write = { type = "boolean" },
+						actions_write = { type = "boolean" },
+					}, { "repo", "read", "issues_write", "actions_write" }),
+				},
 			}, { "repositories", "github" }),
 			call = function(args)
 				local access = heiko.await(cmd.agents.repositories(args))
 				return {
 					repositories = heiko.values.copy_list(access.repositories),
 					github = heiko.values.copy_list(access.github),
+					github_grants = heiko.values.copy_list(access.github_grants),
 				}
 			end,
 		},

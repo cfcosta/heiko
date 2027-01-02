@@ -110,7 +110,12 @@ pub enum CheckoutResult {
 }
 
 mod github_reads;
-pub use github_reads::{GitHubReadChange, GitHubReads};
+pub use github_reads::{
+    GitHubCapability,
+    GitHubReadChange,
+    GitHubReads,
+    GitHubRemoteGrants,
+};
 
 /// Only a person can change access. Read access names a remote and can
 /// never implicitly authorize a local checkout or a write.

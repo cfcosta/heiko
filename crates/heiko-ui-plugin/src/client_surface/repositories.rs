@@ -10,6 +10,7 @@ use crate::{
     agents::{
         AgentId,
         work::{
+            GitHubCapability,
             GitHubReads,
             RepositoryAccess,
             RepositoryChange,
@@ -32,6 +33,8 @@ pub struct AgentRepositories {
 struct GitHubRead {
     remote: RepositoryName,
     toggle: Toggle<crate::agents::work::GitHubReadChange>,
+    issues_write: Toggle<crate::agents::work::GitHubReadChange>,
+    actions_write: Toggle<crate::agents::work::GitHubReadChange>,
 }
 
 impl AgentRepositories {
@@ -41,7 +44,10 @@ impl AgentRepositories {
         access: &GitHubReads,
         input: &str,
     ) -> Self {
-        let mut names = access.repos(agent).cloned().collect::<BTreeSet<_>>();
+        let mut names = access
+            .all_remotes(agent)
+            .map(|(remote, _)| remote.clone())
+            .collect::<BTreeSet<_>>();
         names.extend(
             local
                 .iter()
@@ -59,18 +65,28 @@ impl AgentRepositories {
             Ok(None) => (None, None),
             Err(error) => (None, Some(error)),
         };
+        let make_toggle = |remote: &RepositoryName, cap: GitHubCapability| {
+            let change = access.toggle_capability(agent, remote.clone(), cap);
+            Toggle {
+                id: canonical_digest(("github-read", &change)),
+                active: !change.allows(),
+                change,
+            }
+        };
         let reads = first
             .into_iter()
             .chain(names)
             .map(|remote| {
-                let change = access.toggle(agent, remote.clone());
+                let toggle = make_toggle(&remote, GitHubCapability::Read);
+                let issues_write =
+                    make_toggle(&remote, GitHubCapability::IssuesWrite);
+                let actions_write =
+                    make_toggle(&remote, GitHubCapability::ActionsWrite);
                 GitHubRead {
                     remote,
-                    toggle: Toggle {
-                        id: canonical_digest(("github-read", &change)),
-                        active: !change.allows(),
-                        change,
-                    },
+                    toggle,
+                    issues_write,
+                    actions_write,
                 }
             })
             .collect();
@@ -84,8 +100,12 @@ impl AgentRepositories {
     pub fn select(self, id: &str) -> Option<RepositoryChange> {
         self.reads
             .into_iter()
-            .find(|read| read.toggle.id == id)
-            .map(|read| read.toggle.change.into())
+            .find_map(|read| {
+                [read.toggle, read.issues_write, read.actions_write]
+                    .into_iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.change.into())
+            })
             .or_else(|| {
                 self.checkouts
                     .into_iter()
@@ -180,6 +200,34 @@ mod tests {
         assert_eq!(
             view("acme/tracker").select(&id),
             Some(access.toggle(agent, "acme/tracker".parse().unwrap()).into())
+        );
+        let issues_id = view("acme/tracker").reads[0].issues_write.id.clone();
+        let actions_id = view("acme/tracker").reads[0].actions_write.id.clone();
+        assert_ne!(id, issues_id);
+        assert_ne!(issues_id, actions_id);
+        assert_eq!(
+            view("acme/tracker").select(&issues_id),
+            Some(
+                access
+                    .toggle_capability(
+                        agent,
+                        "acme/tracker".parse().unwrap(),
+                        GitHubCapability::IssuesWrite,
+                    )
+                    .into()
+            )
+        );
+        assert_eq!(
+            view("acme/tracker").select(&actions_id),
+            Some(
+                access
+                    .toggle_capability(
+                        agent,
+                        "acme/tracker".parse().unwrap(),
+                        GitHubCapability::ActionsWrite,
+                    )
+                    .into()
+            )
         );
     }
 

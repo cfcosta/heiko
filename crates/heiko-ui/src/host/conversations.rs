@@ -405,6 +405,17 @@ impl Host {
                 .filter_map(|repo| repo.for_agent(agent))
                 .collect(),
             github: catalog.list.github_reads.repos(agent).cloned().collect(),
+            github_grants: catalog
+                .list
+                .github_reads
+                .all_remotes(agent)
+                .map(|(repo, grants)| github::RepoAccess {
+                    repo: repo.clone(),
+                    read: grants.read.is_some(),
+                    issues_write: grants.issues_write.is_some(),
+                    actions_write: grants.actions_write.is_some(),
+                })
+                .collect(),
         }
     }
 }

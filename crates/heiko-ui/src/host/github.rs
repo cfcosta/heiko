@@ -31,14 +31,38 @@ impl Host {
         agent: AgentId,
         target: &RepositoryName,
     ) -> anyhow::Result<heiko_ui_plugin::agents::work::RepositoryGrantId> {
+        self.github_capability_grant(
+            agent,
+            target,
+            heiko_ui_plugin::agents::work::GitHubCapability::Read,
+        )
+    }
+
+    pub(super) fn github_capability_grant(
+        &self,
+        agent: AgentId,
+        target: &RepositoryName,
+        capability: heiko_ui_plugin::agents::work::GitHubCapability,
+    ) -> anyhow::Result<heiko_ui_plugin::agents::work::RepositoryGrantId> {
         self.identity(agent)?;
         self.catalog_state()
             .list
             .github_reads
-            .grant(agent, target)
+            .grant_for(agent, target, capability)
             .ok_or_else(|| {
+                let label = match capability {
+                    heiko_ui_plugin::agents::work::GitHubCapability::Read => {
+                        "Read GitHub"
+                    }
+                    heiko_ui_plugin::agents::work::GitHubCapability::IssuesWrite => {
+                        "Issues & comments"
+                    }
+                    heiko_ui_plugin::agents::work::GitHubCapability::ActionsWrite => {
+                        "Actions"
+                    }
+                };
                 anyhow::anyhow!(
-                    "Turn on Read GitHub for the repository in Agent settings"
+                    "Turn on {label} for the repository in Agent settings"
                 )
             })
     }
