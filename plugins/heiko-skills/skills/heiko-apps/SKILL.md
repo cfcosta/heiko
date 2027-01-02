@@ -1,21 +1,23 @@
 ---
 name: heiko-apps
-description: Build an interactive app for a named Heiko agent, add a view or action, edit its records, or restore an earlier version. Use when someone wants a tool they can keep using inside the agent’s workspace.
+description: Build an interactive app in Heiko, add a view or action, edit its records, answer in its chat, or restore an earlier version. Use when someone wants a tool they can keep using.
 ---
 
-# Build an app for your workspace
+# Build an app
 
 Start with the task the person wants to do again. Use their words for the page, fields, and actions. For a single reminder, use a schedule. For work that belongs to a teammate, send a local issue. An app is useful when the person needs to revisit records and interact with them.
 
+Apps belong to no agent. You, your teammates and the person use and change the same ones, so never keep private records in an app that not everyone may see.
+
 ## Look before publishing
 
-Use `tools.app_list({})` for installed apps and `tools.workspace_list({})` for all app folders, including unpublished work. If an app already covers the task, inspect the published files, target and records with `tools.app_read({app = id})`. Keep existing records and write a test for the requested change.
+Use `tools.app_list({})` for installed apps, with who made and last changed each one, and `tools.workspace_list({})` for all app folders, including unpublished work. If an app already covers the task, inspect the published files, target and records with `tools.app_read({app = id})`. Keep existing records and write a test for the requested change.
 
-For a new app, `tools.app_guide({})` gives the interface, limits and a notebook example. An app needs no repository. Its short lowercase id stays fixed. The title in its view becomes a link in the agent’s workspace.
+For a new app, `tools.app_guide({})` gives the interface, limits and a notebook example. An app needs no repository. Its short lowercase id stays fixed. The title in its view becomes its name in the sidebar.
 
 ## Resume an edit
 
-In Codemode, start from the workspace to pick up another session’s work or a change made directly on disk. Edit the complete file set, keeping unrelated files and tests. Save further edits to an unpublished draft **before publishing**. Heiko refuses to replace unpublished files with a different proposal.
+In Codemode, start from the workspace to pick up what another session or a teammate left, or a change made directly on disk. Edit the complete file set, keeping unrelated files and tests. Save further edits to an unpublished draft **before publishing**. Heiko refuses to publish files that the draft does not hold.
 
 ```luau
 local draft = tools.workspace_read({ app = "notes" })
@@ -36,7 +38,7 @@ Paths in `files` are relative to `apps/<id>/`. Reserve `agent.luau` for the work
 
 The host starts fresh Luau for every call. Keep records in the returned data. All pages see the same records.
 
-- `init(ctx)` creates an empty workspace on first install. Use `array({})` for an empty list. Enter real records through the published app’s actions. Keep real records out of source and tests because a handoff shares those files.
+- `init(ctx)` creates an empty workspace on first install. Use `array({})` for an empty list. Enter real records through the published app’s actions. Keep real records out of source and tests, which stay when the records change.
 - `view(data, ctx)` returns a title, pages, and optional `reads` list. Each page has a title and a body built with `require("heiko").ui`. Put `daily = true` on the view when the result depends on `ctx.today`, the local date in YYYY-MM-DD format.
 - `update(data, action, args, fields, ctx)` handles one button. Return `data`, or `data, effects` (up to 8 host effects). Give records stable ids. Parse the entire edit before changing any fields. Apply only the fields the form owns. Use `error("Enter a valid date", 0)` for a problem the person can fix.
 
@@ -46,9 +48,11 @@ Apps do not have to be static CRUD tables. When the person asks for a dashboard,
 
 - **Declarative `reads`:** Set `reads = { "agents", "notices", "schedules", "handoffs", "issues", "memory", "mcp", "models", "repos" }` (include only the slices the app needs) alongside `title` and `pages`. The host re-renders the view automatically whenever subscribed state changes and injects each slice into `ctx` (`ctx.agents`, `ctx.notices`, `ctx.schedules`, `ctx.handoffs`, `ctx.issues`, `ctx.memory`, `ctx.mcp`, `ctx.models`, `ctx.repos`). Always default missing slices with `ctx.agents or {}` so unit tests run cleanly without live data.
 - **Pure `effects`:** Return a second value from `update(data, action, args, fields, ctx)` — an array of up to 8 validated effect tables:
-  - Agent control: `say`, `pause`, `resume`, `command`, `create_agent`, `configure_agent`, `allow_more`, `notify`, `handoff`.
+  - Agent control: `say`, `pause`, `resume`, `command`, `create_agent`, `configure_agent`, `allow_more`, `notify`, `handoff`. An app acts in its own name: `notify` leaves a line in its chat, and the reply to its `handoff` arrives there.
   - Notices & schedules: `answer_notice`, `dismiss_notice`, `schedule`, `unschedule`.
   - Workspace & tools: `issue_create`, `issue_update`, `memory_note`, `mcp_call`.
+- Only the person can press a button that returns `resume`, `create_agent`, `configure_agent`, `allow_more`, `answer_notice` or `dismiss_notice`. `tools.app_press` refuses it.
+- An app uses an MCP server only after the person allows that server for that app. The first `mcp_call` fails and asks them on the app’s page. The answer stays for later versions.
 - Effects run atomically before app data commits; if any effect fails, the app rolls back and shows the error message. Apps still cannot access the filesystem, raw shell, secret values, or repository-grant approvals directly.
 
 Publishing an update or reverting to earlier code keeps the current data. Supply defaults when a field is missing on an older record. Preserve unfamiliar fields when saving so an edit after a revert keeps values added by newer code. Test both cases with fictional records.
@@ -79,28 +83,30 @@ Export every matching page. Label the action when a filter is active. Keep the e
 
 Place tests in `tests/<name>.luau`. Require the app with `require("app")` and use `require("heiko").test`. Exercise a real change and an invalid edit. Include an existing record when testing a replacement.
 
-Use `tools.app_test(saved.revision)` to preview the app against current records. Keep the revision from the workspace read intact. People can keep using the app while you edit. Publishing renders the latest records. If a source file or the installed program changes, read again, merge your edits and save the new draft before testing and publishing its revision.
+Use `tools.app_test(saved.revision)` to preview the app against current records. Keep the revision from the workspace read intact. People can keep using the app while you edit. Publishing renders the latest records and puts the new version in front of everyone at once. If a source file or the installed program changes, read again, merge your edits with what a teammate changed and save the new draft before testing and publishing its revision.
 
 `tools.app_press` takes the current target and one-based page and button numbers. Count buttons in reading order, including table cells. Use the returned target for the next press. A press changes real records. Use the package tests for experiments.
 
 Restore the previous program with `tools.app_revert(current.app.target)`. It must still render the current records. Tell the person what changed and where to use it.
 
-## Work with a teammate
+## Talk in the app’s chat
 
-Use a handoff when another named agent should own a change. Read the source and tests first. Make sure they contain no private records or credentials. Include only the necessary brief. The optional `app` field shares only the published revision’s modules and tests from `app_read`. Records and unpublished workspace edits stay private. A draft alone has no target to share.
+Each app has one chat. The person writes in it beside the app, and @mentions the agents that should answer. You answer in a session of your own for that app, and hear everything that was said since your last answer, with who said it. Read older messages with `tools.app_chat({app = id})`, above all before you change an app that others work on.
+
+- Say what you changed or found in one or two lines. The chat already shows each new version, and your answer leads to your steps.
+- Write `@name` to let a teammate answer after you. They read your message in the same chat. Ask for one concrete thing, and do not mention anyone just to be polite. Heiko stops a chain of agents that goes on without the person.
+- The person can point at records. Each one is an `<about>` line after their text, with the page, record key and name.
+
+For a longer task away from the chat, send a handoff. The teammate can read, edit, test and publish the same app, so the brief only has to name it.
 
 ```luau
 local current = tools.app_read({app = "notes"})
 return tools.agent_handoff({
     to = "atlas", key = "export-notes",
     brief = {title = "Export notes as CSV", criteria = {"One row per note"}},
-    app = current.app.target,
+    app = current.app.target.app,
 })
 ```
-
-As the assignee, read the local issue. Pass the event’s `request` to `tools.app_checkout({request = request})`. Edit the returned `files` in memory. Include a test using invented data. Submit one proposal using `tools.app_propose({request = request, files = files, summary = "Export one note per row"})`. It runs against fresh data. The owner gets a proposal event. An identical retry is safe.
-
-As the owner, inspect `tools.app_review({key = "export-notes"})`. The person sees the same proposal in the app’s tab and can publish or dismiss it. When `published` is true, it is already live and there is nothing left to merge. Check the code, criteria and tests. When `outdated` is true, the published program changed after the handoff. Even a current proposal can miss unpublished edits. Compare `review.files` with the latest workspace and merge approved edits into the draft. Save, test against current records and publish as above.
 
 ## Worked examples
 

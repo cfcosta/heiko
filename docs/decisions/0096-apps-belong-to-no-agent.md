@@ -1,6 +1,6 @@
 # 0096: Apps belong to no agent
 
-- Status: accepted, 2027-01-02. Not built yet. The order of work is in
+- Status: accepted and built, 2027-01-02, in the order of
   [the plan](../plan-apps.md).
 - Replaces the ownership of apps in [0091](0091-agent-workspaces.md),
   proposals for apps in [0092](0092-named-agents-delegate-work-and-share-evidence.md)
@@ -65,8 +65,9 @@ does not receive the steps of another agent, only what was said.
 Who answers:
 
 - The agents the message @mentions, in the order of the mentions.
-- With no mention, the agent that answered last. In a new chat, the agent
-  that first published the app. The message box shows the name.
+- With no mention, the agent that was called last and still has to answer.
+  When nobody has to, the agent that answered last. In a new chat, the
+  agent that first published the app. The message box shows the name.
 - When that agent is gone, nobody, and the box asks for a mention.
 
 An agent can @mention another. Each such message is one step further from
@@ -77,13 +78,30 @@ A message from the person starts the count again.
 One agent answers at a time. The next one therefore reads the answer
 before it.
 
+An agent that is paused or has spent its day does not answer, and the
+chat says why. It hears those words the next time it answers. An answer
+that a restart cut off goes on once by itself.
+
+A session in the chat of an app has the tools of an agent, except those
+that only its Inbox has, such as starting a change in a repository. It
+hands that work over, or the person asks in the agent's own chat.
+
+The sessions are in no list of sessions. Active work shows one while it
+works, by the name of its app. What the agents and the app wrote counts
+at the app in the sidebar, and gives a notice, until the person has seen
+it.
+
 ### An app acts as itself
 
 Notes, handoffs and messages that an app makes carry the app's name. An
 app names the agent whose issue or memory it writes. It has no default.
 
 An app can call an MCP server only after the person allows that server
-for that app. A new version keeps what the person allowed.
+for that app. A new version keeps what the person allowed. The first call
+of a server fails and asks on the app's page. **Not now** forgets the
+question, so the app can ask again.
+
+What an app hands to an agent comes back as an answer in the app's chat.
 
 Some effects change what an agent may do, or speak for the person:
 `create_agent`, `configure_agent`, `allow_more`, `resume`,

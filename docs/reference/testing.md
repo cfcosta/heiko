@@ -595,10 +595,16 @@ rules. Check effects at each boundary.
   [GitHub tests](../../crates/heiko-host-app/tests/host/team/github.rs) exercise
   separate read, publication and merge permissions.
 - [Workspace files](../../crates/plugins/heiko-agents/tests/agents/workspace.rs).
-  Keep working drafts separate from published versions. Check ownership,
-  private files and linked app directories.
+  Keep working drafts separate from published versions. Check who changed
+  an app, private files and linked app directories.
   [App polls](../../crates/plugins/heiko-agents/tests/agents/app_polls.rs)
   read saved records. A test run must leave those records and notices alone.
+- [The chat of an app](../../crates/plugins/heiko-agents/tests/agents/app_chat.rs).
+  A model holds that every word reaches each session once and in order, in
+  any order of messages, answers, failures and restarts. The
+  [screen tests](../../tests/ui/app_chat.luau) hold the @ menu against the
+  draft, and one [host test](../../crates/heiko-host-app/tests/host/team.rs)
+  runs an answer with the real host and reads it after a restart.
 - [Crash recovery](../../crates/heiko-host-app/tests/crash_model.rs). Interrupt
   a store or checkout write, reopen twice and check both session identity
   and the contents of each worktree.

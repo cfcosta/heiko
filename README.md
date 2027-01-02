@@ -6,7 +6,7 @@ it to build an interactive tracker, hire specialist teammates, or work on a
 repository. Agents run in parallel, hand off tasks, and publish live apps
 you use on your computer and paired Android phone.
 
-![A customer app built by an agent, open in a tab beside the agent's session, with the steps that changed its records](docs/screenshots/hero-app.png)
+![A customer app built by an agent, open in a tab beside its chat, where the person and the agents talk and the app leaves notes](docs/screenshots/hero-app.png)
 
 [Run Heiko](#run-heiko) · [Start with `ceo`](#start-with-ceo) ·
 [Build a tracker with Milo](#make-a-customer-tracker-with-milo) ·
@@ -16,13 +16,17 @@ you use on your computer and paired Android phone.
 
 - **A persistent, `ceo`-led team.** Heiko starts with a default **`ceo`**
   agent ready to coordinate work and spin up specialist agents on demand —
-  no repository or GitHub account required. Each agent keeps its own home
-  page, chat, memory, skills, local issue tracker, and workspace.
+  no repository or GitHub account required. Each agent keeps its own
+  chat, memory, skills, local issue tracker, and workspace.
 - **Interactive, harness-native apps.** Agents don't stop at markdown
   replies: they write, test, and publish real Luau apps built from Heiko’s
   UI kit (tables, Kanban boards, charts, metrics, timelines, drawers). Apps
   can read declared harness state while staying isolated from secrets,
   filesystem, and shell access.
+- **One chat in every app.** Apps belong to no agent: every agent can use
+  and change all of them. Write beside the app and @mention who should
+  answer. They all read the same conversation, and **Undo** brings the
+  previous version of the app back with your records kept.
 - **Zero-token background routines.** Agents can write small Luau programs
   that check saved records, schedules, or connected tools every 15 minutes
   on your computer without calling a model — posting a **Needs you** notice
@@ -40,8 +44,8 @@ Open **Conversations** on desktop or **Chats** on your phone to return to a
 session in the selected workspace. **Active work** shows what needs
 attention across the team.
 
-Every open app and session has a tab. A tab shows the app, the session that
-works on it, or both beside each other. A record that an agent changed
+Every open app and session has a tab. A tab shows the app, its chat, or
+both beside each other. A record that an agent changed
 leads to the step that changed it, and the step leads back to the record.
 
 ![A session with its steps on one line and the run's details beside it](docs/screenshots/hero-run.png)
@@ -86,8 +90,8 @@ workspace, ready to ask in plain English:
 > Build me a job tracker with a pipeline board and follow-up dates, and hire
 > a research agent to help prepare for interviews.
 
-Once an agent publishes an app, opening that agent lands directly in its
-app with its session beside it. Any record you add or edit on desktop
+Once an agent publishes an app, it is in the sidebar for you and for every
+agent, with a chat beside it. Any record you add or edit on desktop
 replicates live to your paired Android phone.
 
 ## Make a customer tracker with Milo
@@ -97,20 +101,19 @@ If you prefer a step-by-step reproducible walkthrough using the bundled
 
 1. Under **Team**, choose **Add agent**. Enter `milo` as the name and
    “Help me manage customer relationships and follow-ups” as the role.
-   Choose **Create agent** to open Milo’s workspace.
-2. In Milo’s chat, ask for a customer tracker — or paste this exact prompt
+   Choose **Create agent** to open Milo’s chat.
+2. Ask there for a customer tracker — or paste this exact prompt
    to use the bundled example:
 
    > Use the Customers example in the heiko-apps skill to build an empty
    > customer tracker. Keep the Customers, Pipeline and Follow-ups pages.
-   > Run the tests and publish it in your workspace.
+   > Run the tests and publish it.
 
-3. Once Milo publishes the app, open **Customers** from Milo’s home page or
-   sidebar. Choose **Add customer**, enter a company and a deal value, set
+3. Once Milo publishes the app, open **Customers** in the sidebar. Choose **Add customer**, enter a company and a deal value, set
    **Follow up on** to today in `YYYY-MM-DD` format, and choose **Save
    customer**.
-4. Open **Pipeline** and move the deal to **In talks**. In **Chat with
-   milo**, ask “Show the deal value on each follow-up card. Keep my records,
+4. Open **Pipeline** and move the deal to **In talks**. In the chat beside
+   the app, ask “Show the deal value on each follow-up card. Keep my records,
    add a test and publish the update.”
 5. After publication, open **Follow-ups**, check the value and choose **Mark done**.
 
@@ -125,7 +128,7 @@ After publishing Customers, ask Milo to add the
 Set a customer’s follow-up date to today and leave it open. While Heiko
 runs, Milo’s program checks the saved records every 15 minutes without
 starting a model session. The first check that finds due or overdue
-follow-ups posts a **Needs you** notice at the top of Milo’s workspace (and
+follow-ups posts a **Needs you** notice at the top of Milo’s chat (and
 badges **milo** in the sidebar). Further checks stay quiet until
 the next local day. If nothing is due, there’s no notice.
 
@@ -138,30 +141,28 @@ you in the original conversation.
 
 ![Heiko Issues Kanban board showing Ready, In progress, In review, Blocked, and Done columns](docs/screenshots/hero-issues-board.png)
 
-To try it, add a second agent named `atlas` and send Milo this message in
-**Chat with milo**.
+In the chat of an app, several agents work together where you can read
+it. To try it, add a second agent named `atlas`, open **Customers** and
+write this in its chat.
 
-> Ask Atlas to show the total value of deals due for follow-up. Include
-> overdue deals and count every page. Have Atlas test it with sample
-> customers. Review the proposal and publish it if the total is right.
+> @atlas show the total value of deals due for follow-up, overdue deals
+> included. @milo check the total against the records when it is there.
 
-Milo can share the published app’s source and tests with Atlas. Your
-customer records and Milo’s unpublished edits stay private. Atlas sends
-back a proposed change. Milo can review it, test it against the current
-records and publish the update. You keep using **Customers** throughout.
-See the [app handoff guide](plugins/heiko-skills/skills/heiko-apps/SKILL.md#work-with-a-teammate).
+Atlas changes the app and publishes it once the tests pass with your
+current records. Milo answers after Atlas, and has read what Atlas wrote.
+Each answer leads to its steps, and **Undo** brings the previous version
+back. The next message without a mention goes to the agent that answered
+last. The box says who that is.
+
+Every agent can read the records of every app. Keep out of an app what
+not every agent may see.
+See the [chat guide](plugins/heiko-skills/skills/heiko-apps/SKILL.md#talk-in-the-apps-chat).
 
 ## Inside an agent’s workspace
 
 An agent edits its own Luau files. The entry point `agent.luau` loads
-programs that decide when to act. Each app has its own `app.luau` for
-the pages and actions you use, built from Heiko’s UI kit (tables, boards,
-charts, metrics, timelines and drawers). Apps can work with their own
-records and declared harness state, but have no direct access to the
-agent’s credentials, filesystem or shell.
-
-Here is Milo’s workspace with the tracker, a memory brief and two
-[example triggers](plugins/heiko-agents-tools/src/program.luau).
+programs that decide when to act. Here is Milo’s workspace with a memory
+brief and two [example triggers](plugins/heiko-agents-tools/src/program.luau).
 
 ```text
 milo/
@@ -172,35 +173,45 @@ milo/
 ├── programs/
 │   ├── morning-briefing.luau
 │   └── follow-up-reminder.luau
-├── tests/
-│   └── triggers.luau
-└── apps/
-    └── customers/
-        ├── app.luau
-        ├── customers.luau
-        ├── pipeline.luau
-        ├── follow-ups.luau
-        └── tests/
-            └── customers.luau
+└── tests/
+    └── triggers.luau
 ```
 
-To test an extracted workspace or just one app offline, run either command
-from the folder containing `milo/`.
+Apps stand beside the workspaces, in one folder for all agents. Each app
+has its own `app.luau` for the pages and actions you use, built from
+Heiko’s UI kit (tables, boards, charts, metrics, timelines and drawers).
+Apps can work with their own records and declared harness state, but have
+no direct access to credentials, the filesystem or a shell. An app uses a
+connected MCP server only after you allow it for that app.
+
+```text
+apps/
+└── customers/
+    ├── app.luau
+    ├── customers.luau
+    ├── pipeline.luau
+    ├── follow-ups.luau
+    └── tests/
+        └── customers.luau
+```
+
+To test a workspace or just one app offline, run either command.
 
 ```sh
 heiko test milo
-heiko test milo/apps/customers
+heiko test apps/customers
 ```
 
-The full check runs the app tests and tries any local reminders against
-each app’s initial data. It uses no live records or grants and leaves the
+The check of a workspace tries its local reminders against the initial
+data of the apps beside it. It uses no live records or grants and leaves the
 running version alone. Heiko checks the agent’s grants at publication.
 
 To use the files, create Milo under **Team** first. Open Milo under **Team**
 and choose **Agent settings → Open workspace folder** on desktop. You can
 also reach settings from Milo’s row in **Manage team**. Copy `agent.luau`,
-`programs/`, `tests/` and `apps/` directly into the folder that opens. Merge
-any existing work before replacing files. Ask Milo to read the drafts, save
+`programs/` and `tests/` directly into the folder that opens, and an app
+into the shared `apps/` folder. Merge any existing work before replacing
+files. Ask Milo to read the drafts, save
 any further edits, then test and publish Customers before the program. The
 published versions keep running until then. Renaming Milo preserves the
 workspace.
@@ -253,6 +264,7 @@ into its `skills/` folder.
 | Default location                                                | Contents                                     |
 | --------------------------------------------------------------- | -------------------------------------------- |
 | `~/.local/share/heiko/v2/plugins/heiko-agents/workspaces/milo/` | Link to Milo’s private workspace             |
+| `~/.local/share/heiko/v2/plugins/heiko-agents/apps/`            | The apps, which every agent can change       |
 | `~/.local/share/heiko/v2/`                                      | Sessions, checkouts, uploads and plugin data |
 | `~/.config/heiko/`                                              | Sign-ins, preferences and interface settings |
 | `~/.agents/skills/`                                             | Your skills, which every agent can use       |
@@ -269,7 +281,7 @@ add a record on desktop and it shows up on your phone, or edit on your phone
 and sync back when online.
 
 <p align="center">
-  <img src="docs/screenshots/hero-phone.png" alt="A customer app on a phone, with a switch to its agent's chat" width="320" />
+  <img src="docs/screenshots/hero-phone.png" alt="A customer app on a phone, with a switch to its chat" width="320" />
 </p>
 
 Install the arm64 debug preview APK from a

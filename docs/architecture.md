@@ -16,20 +16,22 @@ registration and its work intact.
 | Session                  | `SessionOrigin` records the agent, and the checkout of a change. The host resolves that identity again when resuming a stored session.                   |
 | Repository               | The host lists repositories in `repositories.json`. A checkout supplies the working directory and VCS operations for that change.                        |
 | Local issue              | `heiko-issues` stores it under its owner. A handoff files work in the recipient's tracker. GitHub issues and PRs have separate identities.               |
+| Chat of an app           | One log per app. Each agent answers from its own session, `SessionOrigin::App`, and hears what was said since its last answer.                           |
 | Agent workspace          | The name in `workspaces/` points to `homes/<agent-id>/`. The host opens files by identity. A new agent can reuse a former name without inheriting files. |
-| Published program or app | The registry selects a tested, immutable Luau archive. Application data and the current view are committed together.                                     |
+| Published program or app | The registry selects a tested, immutable Luau archive. An app's data and current view are committed together. Apps belong to no agent.                   |
 
 `heiko-ui/src/host/entering.rs` builds the session's capabilities from
 the owner and work request. A session without a checkout has a private
 working directory under `runs/`. Its ordinary file edits stay with the
 session. The [agent workspace](decisions/0091-agent-workspaces.md) holds
-the agent's durable programs, skills, brief and app sources. An agent
-can read a draft, save an edit and publish it across separate sessions.
+the agent's durable programs, skills and brief. App sources are in one
+folder that [all agents share](decisions/0096-apps-belong-to-no-agent.md).
+An agent can read a draft, save an edit and publish it across separate sessions.
 
 MCP server definitions come from [Heiko's settings](reference/mcp.md).
 The host grants a named agent only the selected servers. A checkout
-cannot add servers. An app view has no ambient access to the agent's
-tools. The person pressing a button and the host deciding which
+cannot add servers. An app view has no ambient access to any
+tools, and an MCP server needs the person's permission for each app. The person pressing a button and the host deciding which
 operation that button represents are separate steps.
 
 ## Where changes belong
@@ -42,7 +44,7 @@ operation that button represents are separate steps.
 | `heiko-ui-plugin`                                 | Shared typed contracts for host services, tools, extension points and client surfaces.                                                                         |
 | `heiko-ui-state`, `heiko-ui-rune`                 | Reduce events into toolkit-independent state, then render the desktop or phone client with Rune. `heiko-ui-client-luau` hosts the client in `client/default/`. |
 | `heiko-phone`, `heiko-remote`                     | Pair the Android client and mirror the computer's catalog and runs. The computer executes app code and commits changes.                                        |
-| `crates/plugins/heiko-agents`                     | Register agents, deliver messages and work, schedule events, test and activate programs, and serve owned apps.                                                 |
+| `crates/plugins/heiko-agents`                     | Register agents, deliver messages and work, schedule events, test and activate programs, and serve the apps with their chats.                                  |
 | `crates/plugins/heiko-codemode`                   | Let models compose available tools in Luau and call bounded recursive inference. A helper does not acquire a writable checkout.                                |
 | `crates/plugins/heiko-luau-plugins`, `heiko-luau` | Load regular plugins, compile authored modules, run Luau in a sandbox and provide the SDK.                                                                     |
 | `plugins/`                                        | Shipped Luau capabilities, including local issues, memory, skills and named-agent authoring tools. `built-in.toml` lists the enabled packages and defaults.    |

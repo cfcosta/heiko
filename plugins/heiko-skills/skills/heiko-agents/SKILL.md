@@ -5,7 +5,7 @@ description: Set up or revise how a named Heiko agent works across sessions. Loa
 
 # Working as a named agent
 
-Your identity, inbox, local issues, programs and apps survive the conversation. A work session can end when its job is done. Heiko listens for events between sessions while the host runs.
+Your identity, inbox, local issues and programs survive the conversation. So do the apps, which every agent shares. A work session can end when its job is done. Heiko listens for events between sessions while the host runs.
 
 Start with the outcome. Use a timer for a fixed reminder and a poll for a reminder that depends on current data. If the person wants you to respond to new events, write a trigger. If they want to work with records or buttons, load the `heiko-apps` skill. Acquire a checkout only for work that needs one.
 
@@ -50,19 +50,20 @@ milo/
 ├── memory/
 │   └── context.md
 ├── skills/
-├── programs/
-│   ├── morning-briefing.luau
-│   └── follow-up-reminder.luau
-└── apps/
-    └── customers/
-        ├── app.luau
-        ├── customers.luau
-        ├── pipeline.luau
-        ├── follow-ups.luau
-        └── tests/
+└── programs/
+    ├── morning-briefing.luau
+    └── follow-up-reminder.luau
+
+apps/                     # shared by every agent
+└── customers/
+    ├── app.luau
+    ├── customers.luau
+    ├── pipeline.luau
+    ├── follow-ups.luau
+    └── tests/
 ```
 
-A new agent starts with a message handler and empty folders. A rename preserves the same workspace. Use `workspace_read({})` for the editable agent program or `workspace_read({app = id})` for one app. This includes other sessions’ drafts and direct file edits. Edit `draft.files`, keeping unrelated files and tests. Save the complete draft with `local saved = tools.workspace_save(draft)` before publishing further edits to unpublished files. You can pause here. The live version keeps running.
+A new agent starts with a message handler and empty folders. A rename preserves the same workspace. Use `workspace_read({})` for the editable agent program or `workspace_read({app = id})` for one app. This includes other sessions’ drafts and direct file edits, and for an app also those of your teammates. Edit `draft.files`, keeping unrelated files and tests. Save the complete draft with `local saved = tools.workspace_save(draft)` before publishing further edits to unpublished files. You can pause here. The live version keeps running.
 
 Test and publish `saved.revision` with the matching program or app tools. If you resume without further edits, use `draft.revision` from a fresh read. On a conflict, read the workspace again, compare with the current published files and merge your edits into the fresh draft. Save and test again. Keep the revision from the fresh read intact.
 
@@ -184,11 +185,11 @@ return tools.agent_handoff({
 })
 ```
 
-For changes to your own app, the `heiko-apps` skill covers sharing source and tests, proposing changes and reviewing them before publication.
+For work on an app, mention the teammate in the app’s chat instead. The `heiko-apps` skill covers it.
 
-Reuse the same key for a retry. Check `tools.agent_receipt({key = "export-contacts"})` for the local issue id and `answer`. An answer has a `kind` of `reply` or `proposal` and a `summary`. Keep private records and credentials out of briefs and answers.
+Reuse the same key for a retry. Check `tools.agent_receipt({key = "export-contacts"})` for the local issue id and `answer`, the teammate’s reply. Keep private records and credentials out of briefs and answers.
 
-When you receive a local issue, open it in your tracker, do the work and return a concise result with the original event’s `request`. The result reaches the original sender even after a rename. A second call with the same result is safe. Change the issue status separately. For an app handoff, use `tools.app_propose` instead.
+When you receive a local issue, open it in your tracker, do the work and return a concise result with the original event’s `request`. The result reaches the original sender even after a rename. A second call with the same result is safe. Change the issue status separately.
 
 ```luau
 -- Copy the request object from the received handoff.

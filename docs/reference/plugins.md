@@ -811,7 +811,9 @@ See [the plugin examples](../../plugins/examples/).
 
 A named agent edits its own [workspace](../decisions/0091-agent-workspaces.md)
 using Codemode. The root `agent.luau` loads modules from `programs/`.
-Each `apps/<id>/app.luau` loads its own sibling modules. These entry
+The apps are in one `apps/` folder that
+[every agent shares](../decisions/0096-apps-belong-to-no-agent.md). Each
+`apps/<id>/app.luau` loads its own sibling modules. These entry
 points have separate capability limits and cannot install plugins or
 grant access to services. The [agent](../../plugins/heiko-skills/skills/heiko-agents/)
 and [application](../../plugins/heiko-skills/skills/heiko-apps/) skills
@@ -826,7 +828,7 @@ For example, the Inbox can file an issue and request a separate change.
 Only a work session can attach itself to an issue with `issue_open`.
 The host also checks repository grants when it starts the change.
 
-Use `heiko test milo` for a workspace folder or `heiko test milo/apps/customers`
+Use `heiko test milo` for a workspace folder or `heiko test apps/customers`
 for one app. These offline checks use initial app data. In a registered
 workspace, `program_test` and `app_test` check against current records.
 Use the following commands for ordinary plugin packages.
