@@ -4,13 +4,17 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local app_chat = require("./app-chat")
 local kit = require("./ui-kit")
+local sidebar = require("./sidebar")
 local tabs = require("./tabs")
 
 type Tone = kit.Tone
 type ButtonKind = "primary" | "plain" | "ghost"
 type FieldKind = "text" | "number" | "date"
 type ChoiceStyle = "pills" | "dropdown"
-type ChartKind = "bar" | "horizontal_bar" | "line"
+type ChartKind = "bar" | "horizontal_bar" | "line" | "columns"
+type Face = { agent: string?, app: string?, icon: string?, number: number? }
+type Span = { from: number, to: number, label: string?, tone: Tone? }
+type Lane = { title: string, face: Face?, detail: string?, spans: { Span }, share: number? }
 
 type DetailRow = {
 	label: string,
@@ -40,6 +44,20 @@ type TimelineItem = {
 }
 
 type Piece = { piece: "stack" | "row", children: { Piece } }
+	| { piece: "title", text: string, subtitle: string?, face: Face? }
+	| {
+		piece: "item",
+		title: string,
+		face: Face?,
+		detail: string?,
+		note: string?,
+		card: boolean?,
+		record: string?,
+		children: { Piece }?,
+	}
+	| { piece: "tile", label: string, text: string, faces: { Face }?, notes: { { text: string, face: Face? } }? }
+	| { piece: "lanes", from: number, to: number, ticks: { { at: number, label: string } }?, rows: { Lane }, share: string? }
+	| { piece: "open", label: string, kind: ButtonKind? }
 	| { piece: "card", children: { Piece }, record: string? }
 	| { piece: "heading", text: string }
 	| { piece: "text", text: string }
@@ -98,6 +116,7 @@ type View = {
 	selected: number,
 	token: string,
 	body: Piece,
+	aside: Piece?,
 	-- The records an agent changed last, and the one a step led to.
 	marks: { [string]: Mark }?,
 	shown: { record: string, count: number }?,
@@ -120,6 +139,7 @@ type View = {
 
 type Request = { op: "select", page: number }
 	| { op: "press", button: number }
+	| { op: "open", link: number }
 	| { op: "show_step", record: string }
 	| { op: "point", record: string }
 	| { op: "export", download: number }
@@ -133,6 +153,8 @@ local function action(view: View, request: Request): heiko.Action
 end
 
 local MAX_APP_OVERLAYS = 120
+
+local ASIDE = 332
 
 local function can_add_overlay(overlays: { heiko.Overlay }?): boolean
 	return overlays ~= nil and #overlays < MAX_APP_OVERLAYS
@@ -174,14 +196,137 @@ local function fits_line(items: { Piece }, width: number): boolean
 	return width >= 0
 end
 
+local function face_piece(face: Face, size: ("title" | "heading")?): heiko.Piece
+	if face.number then
+		return ui.badge(tostring(face.number), false)
+	elseif face.icon then
+		return ui.style(ui.text(""), { icon = face.icon })
+	end
+	local mark = if face.agent then sidebar.face(face.agent, false) else "app:" .. (face.app or "")
+	return ui.style(ui.text(""), { mark = mark, text = size })
+end
+
+local LANE_NAME, LANE_SHARE = 190, 64
+
+-- Spans in the order of time, each after the one before it.
+local function spans_of(lane: Lane, from: number, to: number): { heiko.TrackSpan }
+	-- What the host sends is read-only.
+	local sorted: { Span } = {}
+	for _, span in lane.spans do table.insert(sorted, span) end
+	table.sort(sorted, function(a: Span, b: Span): boolean
+		return a.from < b.from
+	end)
+	local spans: { heiko.TrackSpan } = {}
+	local reached = 0
+	for _, span in sorted do
+		local start = math.clamp((span.from - from) / (to - from), reached, 1)
+		local stop = math.clamp((span.to - from) / (to - from), start, 1)
+		reached = stop
+		table.insert(spans, { from = start, to = stop, label = span.label, tone = span.tone })
+	end
+	return spans
+end
+
+-- Marks start at their time and end where the next one starts.
+local function marks_of(ticks: { { at: number, label: string } }, from: number, to: number): { heiko.TrackSpan }
+	local spans: { heiko.TrackSpan } = {}
+	for index, tick in ticks do
+		local after = ticks[index + 1]
+		local start = math.clamp((tick.at - from) / (to - from), 0, 1)
+		local stop = if after then math.clamp((after.at - from) / (to - from), start, 1) else 1
+		table.insert(spans, { from = start, to = stop, label = tick.label, bare = true })
+	end
+	return spans
+end
+
+local function share_bar(name: string, share: number): heiko.Piece
+	local part = math.clamp(share / 100, 0, 1)
+	return ui.track({
+		label = `{name}: {share}%`, height = 5,
+		spans = {
+			{ from = 0, to = part, tone = if share >= 90 then "warn" else "info" },
+			{ from = part, to = 1 },
+		},
+	})
+end
+
+local function wide(piece: heiko.Piece, width: number?): heiko.Piece
+	return ui.style(ui.stack({ piece }), if width then { width = width } else { grow = true })
+end
+
+local function lanes_piece(node: { from: number, to: number, ticks: { { at: number, label: string } }?, rows: { Lane }, share: string? }, compact: boolean): heiko.Piece
+	local lines: { heiko.Piece } = {}
+	local ticks = ui.track({ label = "", height = 16, spans = marks_of(node.ticks or {}, node.from, node.to) })
+	local shares = false
+	for _, lane in node.rows do shares = shares or lane.share ~= nil end
+	if compact then
+		table.insert(lines, ticks)
+	else
+		local head = { wide(ui.text(""), LANE_NAME), wide(ticks) }
+		if shares then table.insert(head, wide(kit.caption(node.share or ""), LANE_SHARE)) end
+		table.insert(lines, kit.row(head, "normal", "center"))
+	end
+	for _, lane in node.rows do
+		local words: { heiko.Piece } = { kit.heading(lane.title) }
+		if lane.detail then table.insert(words, kit.caption(lane.detail)) end
+		local name: { heiko.Piece } = { ui.style(ui.stack(words), { spacing = "none", grow = true }) }
+		if lane.face then table.insert(name, 1, face_piece(lane.face, "heading")) end
+		local said: { string } = { lane.title .. (if lane.detail then ", " .. lane.detail else "") }
+		for _, span in lane.spans do
+			if span.label then table.insert(said, span.label) end
+		end
+		local track = ui.track({ label = table.concat(said, ". "), height = 30, spans = spans_of(lane, node.from, node.to) })
+		local line: heiko.Piece
+		if compact then
+			if lane.share then table.insert(name, wide(share_bar(lane.title, lane.share), LANE_SHARE)) end
+			line = kit.stack({ kit.row(name, "small", "center"), track }, "small")
+		else
+			local parts = { wide(kit.row(name, "small", "center"), LANE_NAME), wide(track) }
+			if lane.share then
+				table.insert(parts, wide(share_bar(lane.title, lane.share), LANE_SHARE))
+			elseif shares then
+				table.insert(parts, wide(ui.text(""), LANE_SHARE))
+			end
+			line = kit.row(parts, "normal", "center")
+		end
+		table.insert(lines, ui.rule())
+		table.insert(lines, line)
+	end
+	return kit.stack(lines, "small")
+end
+
+local function columns_piece(series: { ChartPoint }, unit: string, highest: number, format: (number) -> string): heiko.Piece
+	local bars: { heiko.Piece } = {}
+	for _, point in series do
+		local part = if highest > 0 then math.clamp(point.value / highest, 0, 1) else 0
+		table.insert(bars, ui.style(ui.stack({
+			ui.track({
+				label = `{point.label}: {format(point.value)}{unit}`,
+				height = 64, upright = true,
+				spans = { { from = 0, to = part, tone = point.tone } },
+			}),
+			kit.caption(point.label),
+		}), { grow = true, spacing = "small", align = "center" }))
+	end
+	return kit.row(bars, "small", "end")
+end
+
 local function piece_text(node: Piece): string
 	if node.piece == "text" or node.piece == "mono" or node.piece == "heading"
 		or node.piece == "badge" or node.piece == "empty" or node.piece == "code" then
 		return node.text
 	elseif node.piece == "prose" then
 		return node.markdown
-	elseif node.piece == "button" or node.piece == "csv" or node.piece == "switch" then
+	elseif node.piece == "button" or node.piece == "csv" or node.piece == "switch" or node.piece == "open" then
 		return node.label or ""
+	elseif node.piece == "title" then
+		return node.text
+	elseif node.piece == "tile" then
+		return node.label .. " " .. node.text
+	elseif node.piece == "item" then
+		local parts: { string } = { node.title, node.detail or "", node.note or "" }
+		for _, child in node.children or {} do table.insert(parts, piece_text(child)) end
+		return table.concat(parts, " ")
 	elseif node.piece == "metric" then
 		return node.label .. " " .. node.value .. (if node.delta then " " .. node.delta else "")
 	elseif node.piece == "progress" then
@@ -265,6 +410,9 @@ local function render(
 ): heiko.Piece
 	local phone = window.state.phone_navigation ~= nil
 	local width = window.viewport.width - app_chat.width(window) - (if phone then 40 else 300)
+	-- What stands beside the page goes under it when there is no room.
+	local beside = view.aside ~= nil and not phone and width >= 800
+	if beside then width -= ASIDE end
 	local compact = width < 520
 	local draft = view.draft
 	if draft and draft.review then
@@ -289,13 +437,19 @@ local function render(
 		}, "small"), kit.stack(fields, "small"))
 	end
 	local locked = view.pending == true or view.confirm == true
-	local ordinal, downloads, table_ordinal, disclosure_ordinal, drawer_ordinal = 0, 0, 0, 0, 0
+	local ordinal, downloads, table_ordinal, disclosure_ordinal, drawer_ordinal, links = 0, 0, 0, 0, 0, 0
 
 	-- Advance every server-tracked ordinal in exact Page::pieces() pre-order
 	-- when a subtree is hidden (collapsed disclosure or filtered table row).
 	local function advance_tree(node: Piece)
-		if node.piece == "button" or node.piece == "switch" then
+		if node.piece == "button" or node.piece == "switch" or node.piece == "tile" then
 			ordinal += 1
+		elseif node.piece == "open" then
+			links += 1
+		elseif node.piece == "item" then
+			for _, child in node.children or {} do
+				advance_tree(child)
+			end
 		elseif node.piece == "csv" then
 			downloads += 1
 		elseif node.piece == "table" then
@@ -398,6 +552,55 @@ local function render(
 	function draw_piece(node: Piece, link: ("fills" | "fits")?): heiko.Piece
 		if node.piece == "heading" then
 			return kit.heading(node.text)
+		elseif node.piece == "title" then
+			local words: { heiko.Piece } = { ui.style(ui.text(node.text), { text = "title" }) }
+			if node.subtitle and node.subtitle ~= "" then
+				table.insert(words, kit.body(node.subtitle, "neutral"))
+			end
+			local said = ui.style(ui.stack(words), { spacing = "small", grow = if node.face then true else nil })
+			return if node.face then kit.row({ face_piece(node.face, "title"), said }, "normal", "center") else said
+		elseif node.piece == "open" then
+			links += 1
+			return ui.style(
+				ui.button(node.label, action(view, { op = "open", link = links }), "app-open-" .. links),
+				{ variant = button_variant(node.kind), disabled = locked }
+			)
+		elseif node.piece == "tile" then
+			ordinal += 1
+			local faces: { heiko.Piece } = {}
+			for _, face in node.faces or {} do table.insert(faces, face_piece(face, "title")) end
+			local items: { heiko.Piece } = {}
+			if #faces > 0 then table.insert(items, kit.row(faces, "small", "center")) end
+			table.insert(items, kit.heading(node.label))
+			table.insert(items, kit.body(node.text, "neutral"))
+			for _, note in node.notes or {} do
+				local words = kit.caption(note.text)
+				table.insert(items, if note.face then kit.row({ face_piece(note.face), words }, "small", "center") else words)
+			end
+			local content = kit.card(items, "normal")
+			if locked then return content end
+			local press = action(view, { op = "press", button = ordinal })
+			return ui.press(content, ui.button(node.label, press, "app-button-" .. ordinal))
+		elseif node.piece == "item" then
+			local words: { heiko.Piece } = { if node.card then kit.heading(node.title) else kit.body(node.title) }
+			if node.detail and node.detail ~= "" then table.insert(words, kit.caption(node.detail)) end
+			local line: { heiko.Piece } = { ui.style(ui.stack(words), { spacing = "none", grow = true }) }
+			if node.face then table.insert(line, 1, face_piece(node.face, if node.card then "heading" else nil)) end
+			if node.note and node.note ~= "" then table.insert(line, kit.caption(node.note)) end
+			local controls: { heiko.Piece } = {}
+			for _, child in node.children or {} do table.insert(controls, draw(child)) end
+			local under = compact and #controls > 1
+			if #controls > 0 and not under then table.insert(line, kit.row(controls, "small", "center")) end
+			local drawn = with_face(node.record, kit.row(line, "normal", "center"))
+			local parts = { drawn }
+			if under then table.insert(parts, kit.row(controls, "small", "center")) end
+			if node.card then
+				return pointable(node.record, kit.card(parts, { spacing = "normal", reveal = revealed(node.record) }))
+			end
+			table.insert(parts, ui.rule())
+			return pointable(node.record, ui.style(ui.stack(parts), { spacing = "small", reveal = revealed(node.record) }))
+		elseif node.piece == "lanes" then
+			return lanes_piece(node, compact)
 		elseif node.piece == "text" then
 			return kit.body(node.text)
 		elseif node.piece == "prose" then
@@ -613,6 +816,10 @@ local function render(
 				table.insert(items, kit.heading(node.title))
 			end
 			local unit = node.unit or ""
+			if node.kind == "columns" then
+				table.insert(items, columns_piece(node.series, if string.match(unit, "^%a") then " " .. unit else unit, max_val, format_number))
+				return kit.stack(items, "normal")
+			end
 			for _, pt in node.series do
 				local fraction = if max_val > 0 then math.max(0, pt.value) / max_val else 0
 				local value_text = format_number(pt.value) .. (if string.match(unit, "^%a") then " " .. unit else unit)
@@ -982,7 +1189,7 @@ local function render(
 		for _, child in node.children do
 			local item = draw(child)
 			if #pieces == 0 then item = with_face(record, item) end
-			if horizontal and (child.piece == "stack" or child.piece == "card" or child.piece == "input" or child.piece == "metric") then
+			if horizontal and (child.piece == "stack" or child.piece == "card" or child.piece == "input" or child.piece == "metric" or child.piece == "tile") then
 				-- Neither native slots nor already styled pieces accept a second style.
 				item = ui.style(ui.stack({ item }), { grow = true })
 			end
@@ -1006,7 +1213,7 @@ local function render(
 				return kit.stack(kit.chunk_rows(pieces, 2, "small"), "small")
 			end
 			if horizontal then
-				return kit.row(pieces, if compact then "small" else "normal", if first and first.piece == "stack" then "start" else "center")
+				return kit.row(pieces, if compact then "small" else "normal", if first and first.piece == "tile" then "stretch" elseif first and first.piece == "stack" then "start" else "center")
 			end
 			return kit.stack(pieces, "small")
 		end
@@ -1024,16 +1231,16 @@ local function render(
 	end
 	local page_tabs: { heiko.Piece } = {}
 	if #view.pages > 1 then
-		local links: { heiko.Piece } = {}
+		local pages: { heiko.Piece } = {}
 		for index, label in view.pages do
 			local select = action(view, { op = "select", page = index })
-			table.insert(links, ui.style(ui.button(label, select, "app-page-" .. index), {
+			table.insert(pages, ui.style(ui.button(label, select, "app-page-" .. index), {
 				variant = "tab",
 				selected = view.selected == index,
 				disabled = locked,
 			}))
 		end
-		page_tabs = kit.chunk_rows(links, if compact then 3 else 6, "small")
+		page_tabs = kit.chunk_rows(pages, if compact then 3 else 6, "small")
 	end
 	-- The page's own actions stand in the line of its tabs.
 	local actions: { heiko.Piece } = {}
@@ -1056,15 +1263,38 @@ local function render(
 			contents = { kit.stack(contents, "normal") }
 		end
 	end
+	local titled = first ~= nil and first.piece == "title" and #page_tabs == 0
+	if titled and not phone then
+		-- The page says what it is about. Its tab has the name.
+		if view.pending then table.insert(actions, 1, kit.caption("Saving…", "info")) end
+		local sizes = if tabs.size(window) == "thing" then tabs.sizes(window) else nil
+		if sizes then table.insert(actions, sizes) end
+		local line = draw(first)
+		if #actions > 0 then line = kit.row({ wide(line), kit.row(actions, "small", "start") }, "normal", "start") end
+		table.insert(contents, line)
+		for index = 2, #parts do table.insert(contents, draw(parts[index])) end
+		contents = { kit.stack(contents, "large") }
+	end
 	if #contents == 0 then contents = { draw(view.body) } end
-	if not phone then
+	local aside: heiko.Piece? = nil
+	if view.aside then
+		local sections: { heiko.Piece } = {}
+		if view.aside.piece == "stack" then
+			for _, child in view.aside.children do table.insert(sections, draw(child)) end
+		else
+			table.insert(sections, draw(view.aside))
+		end
+		aside = kit.stack(sections, "large")
+	end
+	if aside and not beside then table.insert(contents, aside) end
+	if not phone and not titled then
 		if view.pending then table.insert(actions, 1, kit.caption("Saving…", "info")) end
 		local sizes = if tabs.size(window) == "thing" then tabs.sizes(window) else nil
 		if sizes then table.insert(actions, sizes) end
 	end
 	if phone then
 		table.move(page_tabs, 1, #page_tabs, #heading + 1, heading)
-	else
+	elseif not titled then
 		local pages = if #page_tabs == 0 then kit.heading(view.title)
 			elseif #page_tabs == 1 then page_tabs[1]
 			else kit.stack(page_tabs, "small")
@@ -1098,12 +1328,16 @@ local function render(
 	if view.can_restore and not view.pending and not view.confirm then
 		table.insert(about, kit.button("Undo", action(view, { op = "ask_to_restore" }), "app-ask-restore", "ghost"))
 	end
-	table.insert(contents, kit.row(about, "small", "center"))
+	-- The first version of a page that speaks for itself needs no signature.
+	if not titled or view.can_restore or not view.changed_by then
+		table.insert(contents, kit.row(about, "small", "center"))
+	end
 	if chat then
 		for _, row in app_chat.allowed(chat) do table.insert(contents, row) end
 	end
 	local body = kit.stack(contents, "large")
-	return if #heading == 0 then body else ui.with_header(kit.stack(heading, "normal"), body)
+	local page = if #heading == 0 then body else ui.with_header(kit.stack(heading, "normal"), body)
+	return if aside and beside then ui.split(aside, page, ASIDE, "right") else page
 end
 
 return table.freeze({ render = render })

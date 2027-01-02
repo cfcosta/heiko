@@ -502,6 +502,16 @@ pub trait Conversations: Send + Sync {
         Box::pin(async { Ok(crate::agents::github::Access::default()) })
     }
 
+    /// The registered repositories and the GitHub account, for apps.
+    fn connected(
+        &self,
+    ) -> crate::registry::HostFuture<
+        '_,
+        anyhow::Result<crate::agents::github::Connected>,
+    > {
+        Box::pin(async { Ok(Default::default()) })
+    }
+
     /// An Inbox can ask for local access. No credentials or repository
     /// content leave the host, and the request itself has no authority.
     fn request_repository(

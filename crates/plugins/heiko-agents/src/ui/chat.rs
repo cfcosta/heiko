@@ -321,5 +321,7 @@ fn send(app: &AppId, host: &mut dyn ClientActionHost) {
     host.save_local_ui(NAME, SURFACE, &drafts);
     if let Some((id, act)) = request {
         host.emit_plugin_act_with_request(NAME, json!(act), Some(id));
+        // The app can be alone. The answer comes in its chat.
+        host.show_session();
     }
 }

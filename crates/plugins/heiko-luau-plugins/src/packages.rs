@@ -91,6 +91,10 @@ pub struct Example {
     pub files: Vec<(String, String)>,
 }
 
+/// The guide whose examples are whole apps, in the folder of heiko's
+/// packages.
+pub const APPS: &str = "heiko-skills/skills/heiko-apps";
+
 /// The worked example `name`. It blocks.
 pub fn example(name: &str) -> Result<Example, String> {
     example_from(&find()?, name)

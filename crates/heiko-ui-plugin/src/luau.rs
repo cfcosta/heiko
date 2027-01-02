@@ -442,6 +442,14 @@ pub trait LuauPackages: Send + Sync {
         &self,
         unit: crate::agents::authored::Unit,
     ) -> HostFuture<'_, Result<Arc<dyn CompiledPackage>, String>>;
+
+    /// The files of an app that is installed with heiko.
+    fn shipped_app(
+        &self,
+        name: &'static str,
+    ) -> HostFuture<'_, Result<crate::agents::authored::Modules, String>> {
+        Box::pin(async move { Err(format!("heiko ships no {name} app")) })
+    }
 }
 
 #[cfg(test)]

@@ -60,6 +60,7 @@ mod polling;
 mod resources;
 mod watchers;
 mod work;
+mod worked;
 use jobs::Jobs;
 use watchers::Watch;
 #[cfg(feature = "testing")]
@@ -184,6 +185,13 @@ impl Agents {
             self.0.registry.bind_luau(luau);
         }
         self.0.registry.restore().await;
+        // heiko works without its first page.
+        if let Err(error) = self.ensure_company().await {
+            eprintln!(
+                "{}: cannot install the Company app: {error:#}",
+                crate::NAME
+            );
+        }
         let ticker = self.worker();
         cx.runtime.spawn(async move {
             ticker.0.shutdown.run_until_cancelled(ticker.drive()).await;
@@ -940,6 +948,39 @@ impl Agents {
             .create(name, purpose, std::collections::BTreeSet::new(), settings)
             .await?;
         Ok(Some(profile))
+    }
+
+    /// Every team starts with the Company app, by the agent that leads. An
+    /// agent can change it from then on, so it is installed only once.
+    async fn ensure_company(&self) -> anyhow::Result<()> {
+        let Some(luau) = self.0.env.luau_packages() else {
+            return Ok(());
+        };
+        let team = self.0.roster.list();
+        let lead = team
+            .iter()
+            .find(|agent| agent.name.as_str() == crate::DEFAULT_LEAD_NAME)
+            .or(team.first());
+        let Some(lead) = lead.map(|agent| agent.id) else {
+            return Ok(());
+        };
+        let app = crate::COMPANY_APP
+            .to_owned()
+            .try_into()
+            .map_err(anyhow::Error::msg)?;
+        let files = luau
+            .shipped_app(crate::COMPANY_APP)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let installed = self
+            .0
+            .registry
+            .install_app(lead, app, files, Default::default())
+            .await?;
+        if installed {
+            self.0.env.refresh();
+        }
+        Ok(())
     }
 
     pub(crate) async fn create_agent(

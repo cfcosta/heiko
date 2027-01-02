@@ -31,6 +31,7 @@ use heiko_store::{
     ResumePoint,
     RunRecord,
     SessionOrigin,
+    Spend,
     Store,
     StoreError,
     Table,
@@ -916,6 +917,39 @@ impl Backend for SqliteStore {
                 "negative token spend for {owner}"
             ))
         })
+    }
+
+    async fn spent_since(&self, since: &str) -> Result<Vec<Spend>> {
+        let rows = sqlx::query!(
+            r#"SELECT r.id AS "run!: String", r.title,
+                      json_extract(r.origin, '$.agent') AS "agent: String",
+                      CAST(strftime('%s', s.at) AS INTEGER) AS "at!: i64",
+                      s.tokens
+               FROM spend s JOIN runs r ON r.id = s.run_id
+               WHERE r.origin IS NOT NULL AND s.at >= ?1
+               ORDER BY s.at, s.rowid"#,
+            since
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        rows.into_iter()
+            .map(|row| {
+                let tokens = u64::try_from(row.tokens).map_err(|_| {
+                    StoreError::CorruptHistory(format!(
+                        "negative token spend in {}",
+                        row.run
+                    ))
+                })?;
+                Ok(Spend {
+                    run: row.run,
+                    agent: row.agent,
+                    title: row.title,
+                    at: row.at,
+                    tokens,
+                })
+            })
+            .collect()
     }
 }
 

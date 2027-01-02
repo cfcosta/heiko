@@ -26,7 +26,7 @@ use heiko_ui_plugin::agents::{
     chat::{AppChat, ChatTurn, Edit, Message, Said, Steps},
 };
 use heiko_ui_state::view::{Item, RunView};
-use rune::{El, TextEdit, col, edit_access, row, text, text_input};
+use rune::{Cursor, El, TextEdit, col, edit_access, row, text, text_input};
 use serde_json::{Value, json};
 
 use super::inbox::{
@@ -53,6 +53,8 @@ pub(crate) const COMPOSER: &str = "native/app-message";
 
 /// The size of a face beside a name.
 const FACE: f32 = 20.0;
+/// The face in the line of the message box.
+const LINE_FACE: f32 = 24.0;
 
 fn list(view: &Value, key: &str) -> Vec<String> {
     view[key]
@@ -542,12 +544,15 @@ pub(crate) struct AppChatComposer {
     /// The menu's rows while it is open, and the one Enter takes.
     mentions: Vec<(String, String)>,
     selected: usize,
+    /// The app is on show without its chat.
+    alone: bool,
 }
 
 impl AppChatComposer {
     pub(crate) fn capture(
         state: &RuneShellState,
         view: &Value,
+        alone: bool,
     ) -> Option<Self> {
         let id = AppId::try_from(view["app"].as_str()?.to_owned()).ok()?;
         let mentions = state.mention_rows();
@@ -561,6 +566,7 @@ impl AppChatComposer {
             to: list(view, "to"),
             mentions,
             selected,
+            alone,
         })
     }
 
@@ -596,15 +602,21 @@ impl AppChatComposer {
         let token = self.token.clone();
         let pending = self.pending;
         let placeholder = match self.to.first() {
+            Some(name) if self.alone => format!("Ask {name} anything…"),
             Some(name) => format!("Message {name}, or @mention another agent…"),
             None => "@mention an agent…".to_owned(),
+        };
+        // Beside no chat, a face says who answers in the space of a word.
+        let line = match self.to.as_slice() {
+            [one] if self.alone && self.about.is_empty() => Some(one),
+            _ => None,
         };
         let input = text_input(edit, text_style(Type::COMPOSER))
             .key("app-message")
             .label(format!("Message in the chat of {}", self.title))
             .w_full()
             .min_w(0.0)
-            .min_h(control::MEDIUM)
+            .min_h(if line.is_some() { 0.0 } else { control::MEDIUM })
             .color(t.text)
             .placeholder(placeholder, t.dim)
             .on_edit(edit_access(move |s: &mut RuneShellState| {
@@ -653,15 +665,29 @@ impl AppChatComposer {
                 .child(input)
         };
         let answers = self.answers();
-        let sentence = vec![Phrase::Word(parts::picker_word_button(
-            "app-answers",
-            &answers,
-            format!("{answers}. Choose another agent"),
-            t,
-            |s| {
-                s.team_composer_popover.toggle(ComposerPopover::Mention);
-            },
-        ))];
+        let choose = |s: &mut RuneShellState| {
+            s.team_composer_popover.toggle(ComposerPopover::Mention);
+        };
+        let about = format!("{answers}. Choose another agent");
+        let sentence = vec![Phrase::Word(match line {
+            Some(name) => row()
+                .key("app-answers")
+                .role("button")
+                .label(about)
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .radius(radius::CONTROL)
+                .hover_fill(t.card)
+                .child(pieces::face(name, false, LINE_FACE))
+                .on_press(choose),
+            None => parts::picker_word_button(
+                "app-answers",
+                &answers,
+                about,
+                t,
+                choose,
+            ),
+        })];
         let hints = vec![parts::hint_kbd_button(
             "@",
             "app-mention-btn",
@@ -694,7 +720,11 @@ impl AppChatComposer {
                 sentence,
                 hints,
                 actions: vec![send],
-                look: ComposerLook::Phone,
+                look: if line.is_some() {
+                    ComposerLook::Line
+                } else {
+                    ComposerLook::Phone
+                },
             },
             t,
         ))

@@ -347,6 +347,13 @@ impl Backend for FusedStore {
     ) -> heiko_store::Result<u64> {
         self.inner.tokens_since(owner, since).await
     }
+
+    async fn spent_since(
+        &self,
+        since: &str,
+    ) -> heiko_store::Result<Vec<heiko_store::Spend>> {
+        self.inner.spent_since(since).await
+    }
 }
 
 /// The checkout behind a [`Fuse`], as the kernel asks it: each call that

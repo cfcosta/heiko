@@ -150,10 +150,7 @@ impl NavigationModel {
     #[rule(weight = 3)]
     fn go_back(&mut self, _tc: TestCase) {
         self.ws.go_back();
-        self.route = self
-            .back_stack
-            .pop()
-            .unwrap_or_else(|| Route::default_for(self.ws.owner));
+        self.route = self.back_stack.pop().unwrap_or_else(Route::company);
     }
 
     #[rule(weight = 2)]

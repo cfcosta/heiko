@@ -633,14 +633,14 @@ impl Host {
     pub(crate) fn forge(
         &self,
     ) -> Option<Arc<dyn heiko_ui_plugin::forge::Forge>> {
-        self.forge_override.clone().or_else(|| {
-            let source = self
-                .slots
-                .lock()
-                .expect("not poisoned")
-                .get(&heiko_ui_plugin::forge::FORGE)?;
-            source()
-        })
+        self.forge_source().get()
+    }
+
+    fn forge_source(&self) -> conversations::ForgeSource {
+        conversations::ForgeSource {
+            fixed: self.forge_override.clone(),
+            slots: Arc::downgrade(&self.slots),
+        }
     }
 
     /// Each slot some plugin can fill, with them in its order, for the

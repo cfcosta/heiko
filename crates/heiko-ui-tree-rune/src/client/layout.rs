@@ -429,6 +429,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             Some(Alignment::Start) => base.items_start(),
             Some(Alignment::Center) => base.items_center(),
             Some(Alignment::End) => base.items_end(),
+            Some(Alignment::Stretch) => base.items_stretch(),
         };
         let gap = match style.spacing.unwrap_or(Spacing::Normal) {
             Spacing::None => 0.0,
@@ -523,6 +524,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             Some(Alignment::Start) => col().items_start(),
             Some(Alignment::Center) => col().items_center(),
             Some(Alignment::End) => col().items_end(),
+            Some(Alignment::Stretch) => col().items_stretch(),
         };
         if chrome == Chrome::Rail {
             layout = layout.w_full();
@@ -675,6 +677,9 @@ fn apply_layout_style(mut el: El, style: &Style, palette: &Palette) -> El {
     };
     if style.grow == Some(true) {
         el = el.grow(1.0).w(0.0).min_w(0.0);
+    }
+    if let Some(width) = style.width {
+        el = el.w(f32::from(width)).min_w(0.0).shrink_by(0.0);
     }
     if let Some(max_w) = style.max_width {
         el = el.max_w(f32::from(max_w));

@@ -63,7 +63,7 @@ The host starts fresh Luau for every call. Keep records in the returned data. Al
 
 Apps do not have to be static CRUD tables. When the person asks for a dashboard, control center, or workflow tool that observes or controls the team, declare `reads` on the view and return `effects` from `update`:
 
-- **Declarative `reads`:** Set `reads = { "agents", "notices", "schedules", "handoffs", "issues", "memory", "mcp", "models", "repos" }` (include only the slices the app needs) alongside `title` and `pages`. The host re-renders the view automatically whenever subscribed state changes and injects each slice into `ctx` (`ctx.agents`, `ctx.notices`, `ctx.schedules`, `ctx.handoffs`, `ctx.issues`, `ctx.memory`, `ctx.mcp`, `ctx.models`, `ctx.repos`). Always default missing slices with `ctx.agents or {}` so unit tests run cleanly without live data.
+- **Declarative `reads`:** Set `reads = { "agents", "notices", "schedules", "handoffs", "issues", "memory", "mcp", "models", "repos", "work", "apps", "connected" }` (include only the slices the app needs) alongside `title` and `pages`. The host re-renders the view automatically whenever subscribed state changes and injects each slice into `ctx` (`ctx.agents`, `ctx.notices`, `ctx.schedules`, `ctx.handoffs`, `ctx.issues`, `ctx.memory`, `ctx.mcp`, `ctx.models`, `ctx.repos`, `ctx.work`, `ctx.apps`, `ctx.connected`). Always default missing slices with `ctx.agents or {}` so unit tests run cleanly without live data.
 - **Pure `effects`:** Return a second value from `update(data, action, args, fields, ctx)` — an array of up to 8 validated effect tables:
   - Agent control: `say`, `pause`, `resume`, `command`, `create_agent`, `configure_agent`, `allow_more`, `notify`, `handoff`. An app acts in its own name: `notify` leaves a line in its chat, and the reply to its `handoff` arrives there.
   - Notices & schedules: `answer_notice`, `dismiss_notice`, `schedule`, `unschedule`.
@@ -86,9 +86,10 @@ Build each page body with `local ui = require("heiko").ui`. Tones are `neutral`,
 
 - **Layout and text:** `ui.stack(children)`, `ui.row(children)`, `ui.card(children)`, `ui.heading(text)`, `ui.text(text)`, `ui.mono(text)`, `ui.badge(text, hot?)`, `ui.prose(markdown)`, `ui.rule()`, `ui.empty(text)`, `ui.code(lang, text)`, `ui.progress(value, { label?, tone? })` (0–100), and `ui.alert(tone, text, title?)`.
 - **Data display:** `ui.metric(label, value, { delta?, tone? })`, `ui.details(rows)` (1–24 `{ label, value }` pairs where `value` is text or a piece), `ui.board(columns)` (1–6 `{ title, badge?, items }` Kanban columns), `ui.disclosure(title, children, open?)`, `ui.chart(kind, series, { title?, unit? })` (`kind`: `bar`, `horizontal_bar`, or `line`; 1–24 finite `{ label, value, tone? }` points), `ui.timeline(items)` (up to 40 `{ date, title, detail?, badge?, tone?, children? }` entries), `ui.drawer(trigger, title, children, kind?)`, and `ui.table(columns, rows, { sortable?, searchable? })` (1–8 columns).
+- **Dashboards:** read `references/dashboards.md` first. It has titles, lines with a face, tiles, lanes of a day, a second column, links, and the slices `work`, `apps` and `connected`.
 - **Inputs and actions:** `ui.input(id, { placeholder?, initial?, multiline?, keep?, kind?, prefix?, suffix? })`, `ui.number(id, opts?)` (supports `prefix`/`suffix`), `ui.date(id, opts?)` (`YYYY-MM-DD`), `ui.choice(id, options, { label?, initial?, multi?, keep? })` (1–32 pill options), `ui.select(id, options, { label?, initial?, multi?, keep? })` (1–32 dropdown options), `ui.switch(label, detail?, on, action, args)`, `ui.button(label, action, args, kind?, { confirm? })` (`confirm` asks before submitting), and `ui.map(piece, lift)` to lift child component actions cleanly. Use `require("heiko").args` (`trim`, `need_string`, `opt_string`, `opt_bool`, `opt_int`) and `require("heiko").text` instead of hand-rolling parsers.
 
-Inputs and choices share unique ids and the 12-field limit per page. Both `ui.button` and `ui.switch` count in reading order for `app_press`, including inside tables, boards, timelines, disclosures, and drawers. Keep views within 1–12 pages, 512 pieces, 12 nesting levels, and 32 KiB.
+Inputs and choices share unique ids and the 12-field limit per page. `ui.button`, `ui.tile` and `ui.switch` count in reading order for `app_press`, the body before the aside, including inside items, tables, boards, timelines, disclosures, and drawers. Keep views within 1–12 pages, 512 pieces, 12 nesting levels, and 32 KiB.
 
 ## Offer an export
 
@@ -128,6 +129,7 @@ return tools.agent_handoff({
 ## Worked examples
 
 - `customers`: a customer list, sales pipeline, and daily follow-ups.
+- `company`: heiko’s first page, which every team has as the app `company`. It shows what needs the person, who worked when, what is next and what was finished. Take its code for a page about work that leads with one sentence, and change the installed app when the person wants another first page.
 - `team-console`: how to read and control the team live. Take its code for that, and lay out your own page for what the person asked. It subscribes to `reads` (`agents`, `notices`, `schedules`, `handoffs`, `issues`, `mcp`) and controls agents, notices and issues with returned `effects`.
 
 Load an example from the skill in Codemode. Read the modules and tests, then adapt them to the workflow the person requested. If the person wants a reminder when follow-ups are due, publish the app first, then load the `due-follow-ups` program example that the `heiko-agents` skill describes in its guide to programs.

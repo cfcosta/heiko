@@ -425,6 +425,8 @@ pub trait ClientActionHost: ClientSurfaceHost {
         _change: crate::agents::work::RepositoryChange,
     ) {
     }
+    /// Goes to a place that an app leads to, when it is still there.
+    fn navigate_place(&mut self, _place: &crate::agents::apps::Destination) {}
     /// Only the local desktop can resolve a registered agent to a folder.
     fn open_agent_folder(&mut self, _agent: crate::agents::AgentId) -> bool {
         false

@@ -1,0 +1,620 @@
+{
+  "morning": {
+    "daily": false,
+    "reads": ["agents", "notices", "schedules", "issues", "work", "apps", "connected"],
+    "title": "Company",
+    "pages": [
+      {
+        "title": "Company",
+        "body": {
+          "piece": "stack",
+          "children": [
+            {
+              "piece": "title",
+              "text": "Good morning. Two things need you, and three finished in the last day."
+            },
+            {
+              "piece": "stack",
+              "children": [
+                {
+                  "piece": "item",
+                  "title": "The parser is twice as fast now, and every test passes. Should I ship it?",
+                  "face": {
+                    "agent": "engineering-lead"
+                  },
+                  "detail": "engineering-lead",
+                  "card": true,
+                  "children": [
+                    {
+                      "piece": "button",
+                      "label": "Ship it",
+                      "action": "answer",
+                      "args": {
+                        "agent": "engineering-lead",
+                        "answer": "Ship it",
+                        "notice": "0199b283-f06a-722b-8c75-476700ee4001"
+                      },
+                      "kind": "primary"
+                    },
+                    {
+                      "piece": "button",
+                      "label": "Show me first",
+                      "action": "answer",
+                      "args": {
+                        "agent": "engineering-lead",
+                        "answer": "Show me first",
+                        "notice": "0199b283-f06a-722b-8c75-476700ee4001"
+                      },
+                      "kind": "plain"
+                    }
+                  ]
+                },
+                {
+                  "piece": "item",
+                  "title": "client-manager needs someone to write the monthly report. Should I hire a writer?",
+                  "face": {
+                    "agent": "ceo"
+                  },
+                  "detail": "ceo",
+                  "card": true,
+                  "children": [
+                    {
+                      "piece": "button",
+                      "label": "Hire",
+                      "action": "answer",
+                      "args": {
+                        "agent": "ceo",
+                        "answer": "Hire",
+                        "notice": "0199b283-f06a-722b-8c75-476700ee4002"
+                      },
+                      "kind": "primary"
+                    },
+                    {
+                      "piece": "button",
+                      "label": "Not now",
+                      "action": "answer",
+                      "args": {
+                        "agent": "ceo",
+                        "answer": "Not now",
+                        "notice": "0199b283-f06a-722b-8c75-476700ee4002"
+                      },
+                      "kind": "plain"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "piece": "stack",
+              "children": [
+                {
+                  "piece": "heading",
+                  "text": "Work"
+                },
+                {
+                  "piece": "lanes",
+                  "from": 1798827000.0,
+                  "to": 1798879200.0,
+                  "ticks": [
+                    {
+                      "at": 1798837200.0,
+                      "label": "21:00"
+                    },
+                    {
+                      "at": 1798848000.0,
+                      "label": "00:00"
+                    },
+                    {
+                      "at": 1798858800.0,
+                      "label": "03:00"
+                    },
+                    {
+                      "at": 1798869600.0,
+                      "label": "06:00"
+                    }
+                  ],
+                  "rows": [
+                    {
+                      "title": "ceo",
+                      "face": {
+                        "agent": "ceo"
+                      },
+                      "detail": "Waiting for your answer",
+                      "spans": [
+                        {
+                          "from": 1798827000.0,
+                          "to": 1798828800.0,
+                          "tone": "neutral"
+                        },
+                        {
+                          "from": 1798875600.0,
+                          "to": 1798877100.0,
+                          "tone": "neutral"
+                        }
+                      ],
+                      "share": 31
+                    },
+                    {
+                      "title": "engineering-lead",
+                      "face": {
+                        "agent": "engineering-lead"
+                      },
+                      "detail": "Waiting for your answer",
+                      "spans": [
+                        {
+                          "from": 1798829100.0,
+                          "to": 1798839000.0,
+                          "label": "Make the parser faster",
+                          "tone": "neutral"
+                        },
+                        {
+                          "from": 1798867200.0,
+                          "to": 1798876200.0,
+                          "label": "Make the parser faster",
+                          "tone": "neutral"
+                        },
+                        {
+                          "from": 1798876500.0,
+                          "to": 1798879080.0,
+                          "tone": "good"
+                        }
+                      ],
+                      "share": 72
+                    },
+                    {
+                      "title": "quality-reviewer",
+                      "face": {
+                        "agent": "quality-reviewer"
+                      },
+                      "detail": "Test the parser on old…",
+                      "spans": [
+                        {
+                          "from": 1798839300.0,
+                          "to": 1798847880.0,
+                          "label": "Test the parser on old sessions",
+                          "tone": "neutral"
+                        },
+                        {
+                          "from": 1798849200.0,
+                          "to": 1798857600.0,
+                          "label": "Test the parser on old sessions",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "share": 54
+                    },
+                    {
+                      "title": "client-manager",
+                      "face": {
+                        "agent": "client-manager"
+                      },
+                      "detail": "Answer Orbit Freight",
+                      "spans": [
+                        {
+                          "from": 1798871400.0,
+                          "to": 1798872900.0,
+                          "tone": "neutral"
+                        }
+                      ],
+                      "share": 9
+                    }
+                  ],
+                  "share": "Daily limit"
+                }
+              ]
+            },
+            {
+              "piece": "stack",
+              "children": [
+                {
+                  "piece": "heading",
+                  "text": "Next"
+                },
+                {
+                  "piece": "item",
+                  "title": "Plan the week",
+                  "face": {
+                    "icon": "clock"
+                  },
+                  "note": "ceo, 09:00",
+                  "card": false
+                },
+                {
+                  "piece": "item",
+                  "title": "Call the two customers that are due",
+                  "face": {
+                    "icon": "clock"
+                  },
+                  "note": "client-manager, 14:00",
+                  "card": false
+                },
+                {
+                  "piece": "item",
+                  "title": "Find out why the cache misses",
+                  "face": {
+                    "icon": "issue"
+                  },
+                  "note": "quality-reviewer",
+                  "card": false
+                }
+              ]
+            }
+          ]
+        },
+        "aside": {
+          "piece": "stack",
+          "children": [
+            {
+              "piece": "stack",
+              "children": [
+                {
+                  "piece": "heading",
+                  "text": "Finished"
+                },
+                {
+                  "piece": "item",
+                  "title": "Make the parser faster",
+                  "face": {
+                    "agent": "engineering-lead"
+                  },
+                  "detail": "engineering-lead, 07:50",
+                  "card": false,
+                  "children": [
+                    {
+                      "piece": "open",
+                      "label": "Look",
+                      "to": {
+                        "session": "r-parser"
+                      },
+                      "kind": "ghost"
+                    }
+                  ]
+                },
+                {
+                  "piece": "item",
+                  "title": "Answer Orbit Freight",
+                  "face": {
+                    "agent": "client-manager"
+                  },
+                  "detail": "client-manager, 06:55",
+                  "card": false,
+                  "children": [
+                    {
+                      "piece": "open",
+                      "label": "Look",
+                      "to": {
+                        "session": "r-orbit"
+                      },
+                      "kind": "ghost"
+                    }
+                  ]
+                },
+                {
+                  "piece": "item",
+                  "title": "Test the parser on old sessions",
+                  "face": {
+                    "agent": "quality-reviewer"
+                  },
+                  "detail": "quality-reviewer, 02:40",
+                  "card": false,
+                  "children": [
+                    {
+                      "piece": "open",
+                      "label": "Look",
+                      "to": {
+                        "session": "r-tests"
+                      },
+                      "kind": "ghost"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "piece": "stack",
+              "children": [
+                {
+                  "piece": "heading",
+                  "text": "Apps"
+                },
+                {
+                  "piece": "item",
+                  "title": "Customers",
+                  "face": {
+                    "app": "Customers"
+                  },
+                  "card": false,
+                  "children": [
+                    {
+                      "piece": "open",
+                      "label": "Open",
+                      "to": {
+                        "app": "customers"
+                      },
+                      "kind": "ghost"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "piece": "stack",
+              "children": [
+                {
+                  "piece": "item",
+                  "title": "Tokens",
+                  "note": "1.7M today",
+                  "card": false
+                },
+                {
+                  "piece": "chart",
+                  "kind": "columns",
+                  "series": [
+                    {
+                      "label": "Sun",
+                      "value": 800000.0,
+                      "tone": "neutral"
+                    },
+                    {
+                      "label": "Mon",
+                      "value": 1400000.0,
+                      "tone": "neutral"
+                    },
+                    {
+                      "label": "Tue",
+                      "value": 2100000.0,
+                      "tone": "neutral"
+                    },
+                    {
+                      "label": "Wed",
+                      "value": 1700000.0,
+                      "tone": "neutral"
+                    },
+                    {
+                      "label": "Thu",
+                      "value": 2600000.0,
+                      "tone": "neutral"
+                    },
+                    {
+                      "label": "Fri",
+                      "value": 1900000.0,
+                      "tone": "neutral"
+                    },
+                    {
+                      "label": "Sat",
+                      "value": 1660000.0,
+                      "tone": "info"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "piece": "stack",
+              "children": [
+                {
+                  "piece": "heading",
+                  "text": "Still to connect"
+                },
+                {
+                  "piece": "item",
+                  "title": "Your phone",
+                  "face": {
+                    "icon": "phone"
+                  },
+                  "detail": "The same company, anywhere",
+                  "card": false,
+                  "children": [
+                    {
+                      "piece": "open",
+                      "label": "Pair",
+                      "to": "phones",
+                      "kind": "plain"
+                    }
+                  ]
+                },
+                {
+                  "piece": "item",
+                  "title": "Other tools",
+                  "face": {
+                    "icon": "plug"
+                  },
+                  "detail": "Anything with an MCP server",
+                  "card": false,
+                  "children": [
+                    {
+                      "piece": "open",
+                      "label": "Add",
+                      "to": "plugins",
+                      "kind": "plain"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "question": {
+    "daily": false,
+    "reads": ["agents", "notices", "schedules", "issues", "work", "apps", "connected"],
+    "title": "Company",
+    "pages": [
+      {
+        "title": "Company",
+        "body": {
+          "piece": "stack",
+          "children": [
+            {
+              "piece": "title",
+              "text": "Hi, I'm ceo. What do you spend most of your time on?",
+              "subtitle": "You don't need a goal yet. Pick one and I'll suggest a team and a first job.",
+              "face": {
+                "agent": "ceo"
+              }
+            },
+            {
+              "piece": "row",
+              "children": [
+                {
+                  "piece": "tile",
+                  "label": "Building software",
+                  "text": "An engineer and a reviewer read your code and bring you three things worth fixing.",
+                  "faces": [
+                    {
+                      "agent": "engineering-lead"
+                    },
+                    {
+                      "agent": "quality-reviewer"
+                    }
+                  ],
+                  "notes": [
+                    {
+                      "text": "Uses a repository",
+                      "face": {
+                        "icon": "repo"
+                      }
+                    }
+                  ],
+                  "action": "start",
+                  "args": {
+                    "way": "software"
+                  }
+                },
+                {
+                  "piece": "tile",
+                  "label": "Working with clients",
+                  "text": "Someone keeps track of who to answer and who still owes you money.",
+                  "faces": [
+                    {
+                      "agent": "client-manager"
+                    }
+                  ],
+                  "notes": [
+                    {
+                      "text": "Customers",
+                      "face": {
+                        "app": "Customers"
+                      }
+                    },
+                    {
+                      "text": "Unpaid Invoices",
+                      "face": {
+                        "app": "Unpaid Invoices"
+                      }
+                    }
+                  ],
+                  "action": "start",
+                  "args": {
+                    "way": "clients"
+                  }
+                },
+                {
+                  "piece": "tile",
+                  "label": "Just looking around",
+                  "text": "I build one small app while you watch, and change it when you ask.",
+                  "faces": [
+                    {
+                      "agent": "ceo"
+                    }
+                  ],
+                  "notes": [
+                    {
+                      "text": "Takes a few minutes",
+                      "face": {
+                        "icon": "clock"
+                      }
+                    }
+                  ],
+                  "action": "start",
+                  "args": {
+                    "way": "looking"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "aside": {
+          "piece": "stack",
+          "children": [
+            {
+              "piece": "heading",
+              "text": "Connect what you use"
+            },
+            {
+              "piece": "item",
+              "title": "A repository",
+              "face": {
+                "icon": "repo"
+              },
+              "detail": "So agents can read your code",
+              "card": false,
+              "children": [
+                {
+                  "piece": "open",
+                  "label": "Add",
+                  "to": "repositories",
+                  "kind": "plain"
+                }
+              ]
+            },
+            {
+              "piece": "item",
+              "title": "GitHub",
+              "face": {
+                "icon": "branch"
+              },
+              "detail": "Issues and pull requests",
+              "card": false,
+              "children": [
+                {
+                  "piece": "open",
+                  "label": "Sign in",
+                  "to": "repositories",
+                  "kind": "plain"
+                }
+              ]
+            },
+            {
+              "piece": "item",
+              "title": "Your phone",
+              "face": {
+                "icon": "phone"
+              },
+              "detail": "The same company, anywhere",
+              "card": false,
+              "children": [
+                {
+                  "piece": "open",
+                  "label": "Pair",
+                  "to": "phones",
+                  "kind": "plain"
+                }
+              ]
+            },
+            {
+              "piece": "item",
+              "title": "Other tools",
+              "face": {
+                "icon": "plug"
+              },
+              "detail": "Anything with an MCP server",
+              "card": false,
+              "children": [
+                {
+                  "piece": "open",
+                  "label": "Add",
+                  "to": "plugins",
+                  "kind": "plain"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

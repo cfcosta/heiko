@@ -275,10 +275,10 @@ pub struct HeadlessWorkspace {
 }
 
 impl HeadlessWorkspace {
-    /// A workspace on the board, with nothing from the host
+    /// A workspace on the Company page, with nothing from the host
     /// yet, whose Class A edits carry `replica`.
     pub fn new(replica: ReplicaId) -> Self {
-        Self::at(replica, Route::board())
+        Self::at(replica, Route::company())
     }
 
     fn at(replica: ReplicaId, route: Route) -> Self {
@@ -708,7 +708,7 @@ impl HeadlessWorkspace {
     }
 
     pub fn navigate(&mut self, route: Route) -> Vec<WorkspaceEvent> {
-        // Only an agent has a home. Without one it is the board.
+        // Only an agent has a home. Without one it is the company's.
         let route = match route {
             Route::Home => Route::default_for(self.owner),
             route => route,
@@ -736,13 +736,13 @@ impl HeadlessWorkspace {
 
     fn pop_route(&mut self) -> Route {
         let Some(previous) = self.back_stack.pop() else {
-            return Route::default_for(self.owner);
+            return Route::company();
         };
         self.owner = previous.owner;
         previous.route
     }
 
-    /// Returns to the previous screen, or to the workspace's default route.
+    /// Returns to the previous screen, or to the page heiko opens on.
     pub fn go_back(&mut self) -> Vec<WorkspaceEvent> {
         self.route = self.pop_route();
         self.entered()
@@ -992,9 +992,6 @@ impl HeadlessWorkspace {
             && !owners.agents.is_empty()
         {
             self.owner = owners.default_owner();
-            if self.route == Route::board() {
-                self.route = Route::default_for(self.owner);
-            }
             return Vec::new();
         }
         if owners.get(owner).is_some() {
@@ -1114,7 +1111,7 @@ impl HeadlessWorkspace {
             return self.navigate(Route::Setup(SetupStep::Plugin(page)));
         }
         self.back_stack.clear();
-        self.route = Route::default_for(self.owner);
+        self.route = Route::company();
         self.entered()
     }
 
@@ -1527,13 +1524,15 @@ mod inbox_scope_tests {
     }
 
     #[test]
-    fn home_without_an_agent_is_the_board() {
+    fn home_without_an_agent_is_the_company() {
         let mut ws = HeadlessWorkspace::new(replica(1));
+        assert_eq!(ws.route(), &Route::company());
         ws.navigate(Route::Models);
         ws.navigate(Route::Home);
-        assert_eq!(ws.route(), &Route::board());
+        assert_eq!(ws.route(), &Route::company());
+        // The team arrives, and the page that is open stays.
         ws.apply(&HostUpdate::catalog(catalog_two_owners()), 1);
-        assert_eq!(ws.route(), &Route::Home);
+        assert_eq!(ws.route(), &Route::company());
         ws.navigate(Route::Models);
         ws.navigate(Route::Home);
         assert_eq!(ws.route(), &Route::Home);
@@ -1608,7 +1607,7 @@ mod inbox_scope_tests {
         assert_eq!(ws.owner, heiko_ui_plugin::sample::CEO);
         assert_eq!(ws.route(), &Route::Home);
         ws.go_back();
-        assert_eq!(ws.route(), &Route::Home);
+        assert_eq!(ws.route(), &Route::company());
     }
 
     fn only(owner: OwnerId) -> HostUpdate {

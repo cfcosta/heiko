@@ -647,6 +647,8 @@ pub fn page_title(label: impl Into<String>, compact: bool, t: &Theme) -> El {
 pub enum ComposerLook {
     Run,
     Phone,
+    /// One line: who answers, the words, and the buttons.
+    Line,
 }
 
 /// Interactive word in the composer sentence (model, branch, issue).
@@ -715,6 +717,19 @@ pub fn composer_shell(
             .pr(sp(2.0))
             .pb(sp(2.0))
             .pl(sp(3.0)),
+        ComposerLook::Line => {
+            return shell.my(sp(3.0)).px(sp(2.0)).py(sp(2.0)).child(
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .center_y()
+                    .gap(sp(2.0))
+                    .child(sentence)
+                    .child(col().grow(1.0).w(0.0).min_w(0.0).child(input))
+                    .children(hints)
+                    .children(actions),
+            );
+        }
     };
 
     let hints_row = row().gap(sp(1.5)).children(hints);

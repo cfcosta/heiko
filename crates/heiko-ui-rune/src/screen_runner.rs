@@ -40,6 +40,9 @@ impl RuneScreenRunner {
             viewport,
             scale,
         };
+        // A test looks at where things end up. Settling lands a page that
+        // moves, and not one that is still scrolling to a record.
+        runner.runtime.set_system_reduced_motion(true);
         runner.settle();
         runner
     }

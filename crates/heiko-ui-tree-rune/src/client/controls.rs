@@ -832,7 +832,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         );
         if framed {
             // The line of a selected frame goes around the frame's own.
-            area = area.w_full().px(size::LINE).py(size::LINE);
+            area = area.w_full().px(size::LINE).py(size::LINE).grow(1.0);
         } else {
             area = area
                 .mx(-sp(2.0))
@@ -845,7 +845,12 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         if selected {
             area = area.border(size::LINE, to_rune_color(palette.accent));
         }
-        Ok(area.child(content_el))
+        // A frame that is as high as its neighbours has its surface all over.
+        Ok(area.child(if framed {
+            content_el.grow(1.0)
+        } else {
+            content_el
+        }))
     }
 
     pub(super) fn control(

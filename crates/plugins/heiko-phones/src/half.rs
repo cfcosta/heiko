@@ -3,7 +3,15 @@
 
 use std::sync::Arc;
 
-use heiko_ui_plugin::{Group, HostHalf, PluginHost, PluginInfo, ScopedHostCx};
+use heiko_ui_plugin::{
+    Group,
+    HostHalf,
+    PluginHost,
+    PluginInfo,
+    Provide,
+    ScopedHostCx,
+    phones::PairedPhones,
+};
 
 use crate::{Act, PhonesData, PhonesUi, bridge::Phones};
 
@@ -61,6 +69,15 @@ impl HostHalf for PhonesHost {
 
     async fn data(&self, host: &Host, _: &ScopedHostCx) -> PhonesData {
         host.phones.as_deref().map(Phones::data).unwrap_or_default()
+    }
+
+    fn provide(&self, host: &Host, services: &mut Provide<'_>) {
+        if let Some(phones) = &host.phones {
+            services.offer(
+                heiko_ui_plugin::services::names::PAIRED_PHONES,
+                phones.clone() as Arc<dyn PairedPhones>,
+            );
+        }
     }
 
     /// Listens for phones as the host starts, if they were allowed.

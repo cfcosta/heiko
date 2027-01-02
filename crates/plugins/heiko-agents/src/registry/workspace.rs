@@ -18,7 +18,7 @@ use heiko_ai::files::{
 };
 use heiko_ui_plugin::agents::{
     AgentId,
-    apps::AppId,
+    apps::{AppId, AppRevision},
     authored::{
         Application,
         Draft,
@@ -469,6 +469,54 @@ async fn edit<E: Layout>(
 }
 
 impl Registry {
+    /// Publish `files` as a new app. Nothing happens when the app is there,
+    /// or when its folder holds other files: an agent works on its own.
+    pub(crate) async fn install_app(
+        &self,
+        by: AgentId,
+        app: AppId,
+        files: Modules,
+        ctx: serde_json::Map<String, Value>,
+    ) -> anyhow::Result<bool> {
+        let place = Application::place(self, &app)?;
+        let slot = self.0.apps.slot(app.clone());
+        let registry = self.clone();
+        let id = app.clone();
+        let saved = slot
+            .publish(async move {
+                let there =
+                    registry.0.apps.read(id.clone(), Option::is_some).await?;
+                if there {
+                    return Ok(None);
+                }
+                if tokio::fs::try_exists(&place).await? {
+                    // heiko can stop after it saved the files and before it
+                    // published them.
+                    let saved =
+                        edit::<Application>(&registry, id, None, Edit::Read)
+                            .await?;
+                    let same = saved["files"] == serde_json::to_value(&files)?;
+                    return Ok(same.then_some(saved));
+                }
+                let files = Files::<Application>::try_from(files)
+                    .map_err(anyhow::Error::msg)?;
+                let stamp = Stamp::of(&id, None, &Modules::new())?;
+                let save = Edit::Save { stamp, files };
+                edit(&registry, id, None, save).await.map(Some)
+            })
+            .await?;
+        let Some(saved) = saved else {
+            return Ok(false);
+        };
+        let draft: Draft = serde_json::from_value(saved)?;
+        let revision = AppRevision {
+            app,
+            stamp: draft.revision.stamp,
+        };
+        self.publish_app_with_ctx(by.into(), revision, ctx).await?;
+        Ok(true)
+    }
+
     pub(crate) async fn workspace_command(
         &self,
         owner: AgentId,

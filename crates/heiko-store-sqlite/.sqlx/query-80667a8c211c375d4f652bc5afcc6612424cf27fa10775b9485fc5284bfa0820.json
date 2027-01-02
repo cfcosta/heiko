@@ -1,0 +1,64 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT r.id AS \"run!: String\", r.title,\n                      json_extract(r.origin, '$.agent') AS \"agent: String\",\n                      CAST(strftime('%s', s.at) AS INTEGER) AS \"at!: i64\",\n                      s.tokens\n               FROM spend s JOIN runs r ON r.id = s.run_id\n               WHERE r.origin IS NOT NULL AND s.at >= ?1\n               ORDER BY s.at, s.rowid",
+  "describe": {
+    "columns": [
+      {
+        "name": "run!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "agent: String",
+        "ordinal": 2,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "at!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "tokens",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "spend",
+            "name": "tokens"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "80667a8c211c375d4f652bc5afcc6612424cf27fa10775b9485fc5284bfa0820"
+}

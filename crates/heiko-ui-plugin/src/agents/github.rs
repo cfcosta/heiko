@@ -19,6 +19,14 @@ pub struct RepoAccess {
     pub actions_write: bool,
 }
 
+/// What the person connected to work with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Connected {
+    pub repositories: usize,
+    /// The GitHub account, once signed in.
+    pub github: Option<String>,
+}
+
 /// Checkout permission and GitHub remote permissions are independent.
 #[derive(Debug, Default, Serialize)]
 pub struct Access {

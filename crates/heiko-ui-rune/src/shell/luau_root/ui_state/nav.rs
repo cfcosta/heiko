@@ -352,6 +352,47 @@ pub(in crate::shell::luau_root) fn app_route(
     })
 }
 
+pub(in crate::shell::luau_root) enum Place {
+    Owner(OwnerId),
+    Route(Route),
+}
+
+/// Where a link of an app leads. An agent or an app that is gone leads
+/// nowhere.
+pub(in crate::shell::luau_root) fn place(
+    state: &RuneShellState,
+    to: &heiko_ui_plugin::agents::apps::Destination,
+) -> Option<Place> {
+    use heiko_ui_plugin::agents::apps::Destination as To;
+    Some(Place::Route(match to {
+        To::Repositories => Route::Repositories,
+        To::Phones => crate::shell::phones_route(phone_layout(state)),
+        To::Plugins => Route::Plugins,
+        To::Models => Route::Models,
+        To::Issues => Route::board(),
+        To::ActiveWork => Route::Active,
+        To::Session(run) => Route::Run(run.clone()),
+        To::App(id) => {
+            apps(state)
+                .into_iter()
+                .map(|app| app.route)
+                .find(|route| {
+                    matches!(route, Route::Plugin { params, .. }
+                    if params.get("app").map(String::as_str) == Some(id.as_str()))
+                })?
+        }
+        To::Agent(name) => {
+            return state.with_workspace(|ws| {
+                super::super::plugin_helpers::read_overview(ws)?
+                    .agents
+                    .iter()
+                    .find(|agent| agent.name.as_str() == name.as_str())
+                    .map(|agent| Place::Owner(OwnerId::Agent(agent.id)))
+            });
+        }
+    }))
+}
+
 /// Every app, whichever agent is selected.
 fn apps(state: &RuneShellState) -> Vec<AppEntry> {
     contributions_by(state, points::APPS, &AtApp)

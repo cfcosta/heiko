@@ -40,6 +40,7 @@ use heiko_store::{
     Revision,
     SessionOrigin,
     Slot,
+    Spend,
     Store,
     StoreError,
     Trigger,
@@ -144,6 +145,32 @@ impl Model {
             .map(|(_, _, tokens)| tokens)
             .sum();
         u64::try_from(tokens).unwrap()
+    }
+
+    /// Every write at `since` or later in a session of an agent, in the
+    /// order of the clock.
+    fn spent_since(&self, since: u64) -> Vec<Spend> {
+        let mut spent: Vec<_> = self
+            .spend
+            .iter()
+            .filter(|(_, at, _)| *at >= since)
+            .collect();
+        spent.sort_by_key(|(_, at, _)| *at);
+        spent
+            .into_iter()
+            .filter_map(|(run, at, tokens)| {
+                let model = &self.runs[run];
+                let origin = model.origin.as_ref()?;
+                Some(Spend {
+                    run: run.clone(),
+                    agent: origin.owner().agent().map(|id| id.to_string()),
+                    title: model.title.clone(),
+                    // The model counts from the start of 2026.
+                    at: 1_767_225_600 + (at / 1000) as i64,
+                    tokens: u64::try_from(*tokens).unwrap(),
+                })
+            })
+            .collect()
     }
 
     /// What each plugin charged the runs made at `since` or later.
@@ -933,12 +960,14 @@ impl StoreMachine {
                 0 => at,
                 _ => at + 1,
             };
-        let (used, spend) = self.runtime.block_on(async {
+        let (used, spend, spent) = self.runtime.block_on(async {
             (
                 self.store.tokens_since(owner, &stamp(since)).await.unwrap(),
                 self.store.plugin_spend(&stamp(since)).await.unwrap(),
+                self.store.spent_since(&stamp(since)).await.unwrap(),
             )
         });
+        assert_eq!(spent, self.model.spent_since(since));
         assert_eq!(used, self.model.tokens_since(owner, since), "{owner}");
         assert_eq!(spend, self.model.plugin_spend(since));
     }

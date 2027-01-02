@@ -136,7 +136,7 @@ impl ShellStateMachine {
             ])
             .print_as_debug(),
         );
-        // Only an agent has a home. Without one it is the board.
+        // Only an agent has a home. Without one it is the company's.
         let lands = match &target {
             Route::Home => Route::default_for(self.state.active_owner()),
             target => target.clone(),
@@ -158,10 +158,12 @@ impl ShellStateMachine {
     fn go_back(&mut self, _tc: TestCase) {
         let consumed_by_phone_overlay = self.expected_layout.is_phone()
             && self.state.overlay != heiko_ui_rune::ShellOverlay::None;
-        if !consumed_by_phone_overlay
-            && let Some(prev) = self.expected_back_stack.pop()
-        {
-            self.expected_route = prev;
+        if !consumed_by_phone_overlay {
+            // With nothing behind it, a page goes back to the first one.
+            self.expected_route = self
+                .expected_back_stack
+                .pop()
+                .unwrap_or_else(Route::company);
         }
         self.state.apply(ShellAction::GoBack);
     }

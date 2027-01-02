@@ -83,7 +83,11 @@ end
 local function wrap(view: View, content: heiko.Piece, window: heiko.Window, children: heiko.RootChildren): heiko.Piece
 	local size = tabs.size(window)
 	if size == "session" then return panel(view, window, children, true) end
-	if size ~= "both" then return content end
+	if size ~= "both" then
+		-- An app on its own still has the box to ask for something.
+		local message = children["native/app-message"]
+		return if message then ui.with_footer(content, message) else content
+	end
 	return ui.split(panel(view, window, children, false), content, CHAT, "right")
 end
 

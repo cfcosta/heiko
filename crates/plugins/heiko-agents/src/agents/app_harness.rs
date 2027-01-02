@@ -35,7 +35,7 @@ use heiko_ui_plugin::{
 };
 use serde_json::{Map, Value, json};
 
-use super::Agents;
+use super::{Agents, worked};
 use crate::{Agent, AgentAction, Overview, Status, clock, registry::Revision};
 
 #[derive(Clone)]
@@ -242,6 +242,9 @@ impl Agents {
                                 "description": issue.description,
                                 "status": issue.column,
                                 "priority": issue.priority,
+                                "created": issue.created,
+                                "runs": issue.runs,
+                                "waits_on": issue.waits_on.len(),
                             }));
                         }
                     }
@@ -299,6 +302,50 @@ impl Agents {
             }
             ctx.insert("repos".to_owned(), Value::Array(repos));
         }
+        if reads.contains(&ReadSource::Work) {
+            let clock = self.0.clock.as_ref();
+            match self.0.env.spent_since(worked::since(clock)).await {
+                Ok(spent) => {
+                    let names = agents
+                        .iter()
+                        .map(|agent| {
+                            (agent.id.to_string(), agent.name.as_str())
+                        })
+                        .collect();
+                    let work = worked::project(clock, &names, &spent);
+                    ctx.insert("work".to_owned(), work);
+                }
+                Err(error) => eprintln!(
+                    "{}: cannot read the work of the agents: {error:#}",
+                    crate::NAME
+                ),
+            }
+        }
+        if reads.contains(&ReadSource::Apps) {
+            let listed = self.0.registry.apps().await.unwrap_or_default();
+            let apps = listed.iter().map(
+                |app| json!({"id": app.target.app, "title": app.view.title()}),
+            );
+            ctx.insert("apps".to_owned(), apps.collect());
+        }
+        if reads.contains(&ReadSource::Connected) {
+            let connected = match self.0.env.conversations() {
+                Some(conversations) => {
+                    conversations.connected().await.unwrap_or_default()
+                }
+                None => Default::default(),
+            };
+            let tools = self.0.env.mcp_servers().await;
+            ctx.insert(
+                "connected".to_owned(),
+                json!({
+                    "repositories": connected.repositories,
+                    "github": connected.github.unwrap_or_default(),
+                    "phones": self.0.env.phones(),
+                    "tools": tools.map_or(0, |servers| servers.len()),
+                }),
+            );
+        }
         ctx
     }
 
@@ -316,6 +363,9 @@ impl Agents {
             ReadSource::Mcp,
             ReadSource::Models,
             ReadSource::Repos,
+            ReadSource::Work,
+            ReadSource::Apps,
+            ReadSource::Connected,
         ]);
         let overview = self.overview_raw().await;
         self.app_context_from_overview(
@@ -864,5 +914,8 @@ fn read_source_key(source: ReadSource) -> &'static str {
         ReadSource::Mcp => "mcp",
         ReadSource::Models => "models",
         ReadSource::Repos => "repos",
+        ReadSource::Work => "work",
+        ReadSource::Apps => "apps",
+        ReadSource::Connected => "connected",
     }
 }

@@ -14,6 +14,7 @@ use heiko_ui_plugin::{
     WatchError,
     agents::{AgentId, ServerAccess, work::Tracker},
     luau::LuauPackages,
+    phones::PairedPhones,
     registry::HostFuture,
 };
 use serde_json::Value;
@@ -34,6 +35,19 @@ pub trait Env: Send + Sync {
         agent: AgentId,
         since: i64,
     ) -> HostFuture<'_, anyhow::Result<u64>>;
+
+    /// What every session was charged since the given Unix second.
+    fn spent_since(
+        &self,
+        _since: i64,
+    ) -> HostFuture<'_, anyhow::Result<Vec<heiko_store::Spend>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// How many phones are paired.
+    fn phones(&self) -> usize {
+        0
+    }
 
     /// The host's conversations, when it lets them be driven.
     fn conversations(&self) -> Option<Arc<dyn Conversations>>;
@@ -130,6 +144,7 @@ pub struct HostEnv {
     cx: ScopedHostCx,
     grants: OnceLock<ArtifactGrants>,
     tracker: OnceLock<Arc<dyn Tracker>>,
+    phones: OnceLock<Arc<dyn PairedPhones>>,
     luau_packages: OnceLock<Arc<dyn LuauPackages>>,
 }
 
@@ -139,6 +154,7 @@ impl HostEnv {
             cx,
             grants: OnceLock::new(),
             tracker: OnceLock::new(),
+            phones: OnceLock::new(),
             luau_packages: OnceLock::new(),
         };
         env.bind(&env.cx);
@@ -178,6 +194,20 @@ impl Env for HostEnv {
                 .tokens_since(agent.scope(), &crate::clock::stamp(since))
                 .await?)
         })
+    }
+
+    fn spent_since(
+        &self,
+        since: i64,
+    ) -> HostFuture<'_, anyhow::Result<Vec<heiko_store::Spend>>> {
+        Box::pin(async move {
+            let since = crate::clock::stamp(since);
+            Ok(self.cx.store.spent_since(&since).await?)
+        })
+    }
+
+    fn phones(&self) -> usize {
+        self.phones.get().map_or(0, |phones| phones.count())
     }
 
     fn conversations(&self) -> Option<Arc<dyn Conversations>> {
@@ -233,6 +263,7 @@ impl Env for HostEnv {
             }
         }
         capture(&self.tracker, cx);
+        capture(&self.phones, cx);
         capture(&self.grants, cx);
         capture(&self.luau_packages, cx);
     }

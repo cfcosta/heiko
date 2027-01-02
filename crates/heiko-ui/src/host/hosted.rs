@@ -241,6 +241,8 @@ impl Host {
                 store: self.store.clone(),
                 run_table: self.run_table.clone(),
                 asks: self.asks.clone(),
+                catalog_state: self.catalog_state.clone(),
+                forge: self.forge_source(),
             });
         let app: Arc<dyn heiko_ui_plugin::app::App> = self.mirror.clone();
         services = self.provided(

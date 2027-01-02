@@ -150,6 +150,8 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("agent-new", |ws, host| agents(ws, host, AgentsAt::New)),
     ("agents-home", |ws, host| agents(ws, host, AgentsAt::Home)),
     // An app with its chat beside it (ADR 0096).
+    ("company-question", |ws, host| company(ws, host, "question")),
+    ("company", |ws, host| company(ws, host, "morning")),
     ("app", |ws, host| {
         agents(ws, host, AgentsAt::App(TabSize::Both))
     }),
@@ -1245,6 +1247,93 @@ fn customers_chat(
         answers: Some(sales),
         sessions: vec![rid(SALES_SEAT)],
     }
+}
+
+/// heiko's first page at one point in its life: the Company app as it
+/// draws what it reads in `company-contexts.json`, with the same team.
+fn company(ws: &mut HeadlessWorkspace, host: &DemoHost, at: &str) {
+    let read = |text: &str| -> serde_json::Value {
+        serde_json::from_str(text).expect("the fixture is JSON")
+    };
+    let view = read(include_str!("../fixtures/company-pages.json"));
+    let ctx = read(include_str!("../fixtures/company-contexts.json"));
+    let ids = [
+        heiko_ui_plugin::sample::CEO.agent().expect("an agent"),
+        demo_agent("0199b283-f06a-722b-8c75-476700ee1011"),
+        demo_agent("0199b283-f06a-722b-8c75-476700ee1012"),
+        demo_agent("0199b283-f06a-722b-8c75-476700ee1013"),
+    ];
+    let mut overview = team();
+    let model = overview.agents[0].clone();
+    let listed = ctx[at]["agents"].as_array().expect("the team");
+    overview.handoffs.clear();
+    overview.agents = ids
+        .into_iter()
+        .zip(listed)
+        .map(|(id, agent)| heiko_agents::Agent {
+            id,
+            name: agent["name"].as_str().expect("a name").into(),
+            purpose: agent["purpose"].as_str().expect("a purpose").into(),
+            used_today: agent["used_today"].as_u64().expect("tokens"),
+            status: if agent["status"] == "working" {
+                heiko_agents::Status::Working
+            } else {
+                heiko_agents::Status::Waiting
+            },
+            chat: None,
+            ..model.clone()
+        })
+        .collect();
+    let owners = ws.synced.catalog.owners.as_mut().expect("demo catalog");
+    owners.agents = overview
+        .agents
+        .iter()
+        .map(|agent| {
+            let info = heiko_ui_state::catalog::OwnerInfo::new(&agent.name);
+            (agent.id, info)
+        })
+        .collect();
+    let ceo = ids[0];
+    let app = |id: &str, version: &str, view: &serde_json::Value| {
+        serde_json::from_value::<heiko_ui_plugin::agents::apps::App>(json!({
+            "servers": {},
+            "target": {"app": id, "version": version},
+            "installation": version,
+            "can_revert": false,
+            "made_by": ceo,
+            "edited": {
+                "at": 1_790_000_000, "by": {"kind": "agent", "agent": ceo},
+            },
+            "view": view,
+            "changes": [],
+        }))
+        .expect("the demo's app is an app")
+    };
+    overview.apps.push(app(
+        "company",
+        "0199b283-f06a-722b-8c75-476700ee2011",
+        &view[at],
+    ));
+    if at != "question" {
+        overview.apps.push(customers_app(ids[3], false));
+    }
+    overview.chats.push(AppChat {
+        app: "company".to_owned().try_into().expect("an app id"),
+        seen: 0,
+        messages: Vec::new(),
+        earlier: false,
+        turns: Vec::new(),
+        answers: Some(ceo),
+        sessions: Vec::new(),
+    });
+    pin_plugin_data(ws, host, heiko_agents::NAME, PluginValue::typed(overview));
+    let _ = ws.select_owner(ceo.scope());
+    nav(ws, Route::company());
+    ws.settle_tab(true, 1);
+}
+
+fn demo_agent(id: &str) -> heiko_ui_plugin::agents::AgentId {
+    id.to_owned().try_into().expect("an agent's id")
 }
 
 /// The Customers example that ships with the heiko-apps skill, as its

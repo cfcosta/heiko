@@ -12,7 +12,9 @@ export type ButtonSize = "small" | "medium" | "large"
 export type GapSize = "small" | "medium" | "large"
 export type FieldKind = "text" | "number" | "date"
 export type ChoiceStyle = "pills" | "dropdown"
-export type ChartKind = "bar" | "horizontal_bar" | "line"
+export type ChartKind = "bar" | "horizontal_bar" | "line" | "columns"
+-- What stands before a line: an agent, an app, one of heiko's icons or a number.
+export type Face = { agent: string } | { app: string } | { icon: string } | { number: number }
 export type State = "working" | "done" | "met" | "stopped" | "ask" | "ready" | "flagged" | "held" | "goal" | "idle"
 export type BarsLook = "calm" | "hot"
 export type StepState = "done" | "running" | "failed" | "waits" | "stopped"
@@ -706,13 +708,14 @@ local CHART_KINDS: { [string]: boolean } = table.freeze({
 	bar = true,
 	horizontal_bar = true,
 	line = true,
+	columns = true,
 } :: { [string]: boolean })
 
--- A chart (`bar`, `horizontal_bar`, or `line`) with `series` points and optional `title`/`unit`.
+-- A chart (`bar`, `horizontal_bar`, `line`, or `columns`) with `series` points and optional `title`/`unit`.
 function ui.chart(kind: ChartKind?, series: { { [string]: any } }?, opts: ChartOpts?): UiPiece
 	local chart_kind: any = kind or "bar"
 	if type(chart_kind) ~= "string" or not CHART_KINDS[chart_kind] then
-		error(`a chart's kind is bar, horizontal_bar or line, not {tostring(chart_kind)}`, 2)
+		error(`a chart's kind is bar, horizontal_bar, line or columns, not {tostring(chart_kind)}`, 2)
 	end
 	local out: { { label: string, value: number, tone: Tone? } } = array({})
 	for _, point in (series or {}) :: { { [string]: any } } do
@@ -778,15 +781,19 @@ end
 
 -- A title on a page that has no bar of its own, with what it is about
 -- under it: `(text, subtitle?)` or `(text, { subtitle? })`.
-function ui.title(text: any, subtitle: (string | { subtitle: string? })?): UiPiece
+-- In an app, `face` stands before it.
+function ui.title(text: any, subtitle: (string | { subtitle: string?, face: Face? })?): UiPiece
 	local sub: any = subtitle
+	local face: Face? = nil
 	if type(sub) == "table" then
+		face = sub.face
 		sub = sub.subtitle
 	end
 	return {
 		piece = "title",
 		text = tostring(text),
 		subtitle = if sub then tostring(sub) else json.null,
+		face = face,
 	}
 end
 

@@ -1,6 +1,7 @@
 -- Pairing states, the manual connection flow, and the Phones page.
 local heiko = require("heiko")
 local t = heiko.test
+local ui = require("ui")
 
 local function run_pairing_flow(app, mode)
 	app:open("pair")
@@ -63,7 +64,7 @@ local function run_pairing_flow(app, mode)
 end
 
 local function run_paired_and_unreachable_actions(app, mode)
-	-- Paired -> Done -> Inbox
+	-- Paired -> Done -> the first page
 	app:open("pair-paired")
 	t.equal(app:route(), "Pair(Paired)", mode .. ": opens Pair(Paired)")
 	app:assert_visible("Done")
@@ -73,8 +74,8 @@ local function run_paired_and_unreachable_actions(app, mode)
 	app:click("Done")
 	t.equal(
 		app:route(),
-		"Home",
-		mode .. ": Done opens the agent's chat"
+		ui.FIRST_PAGE,
+		mode .. ": Done opens the first page"
 	)
 	app:assert_layout_clean()
 

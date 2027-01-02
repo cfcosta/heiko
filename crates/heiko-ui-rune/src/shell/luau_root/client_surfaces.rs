@@ -396,6 +396,21 @@ impl ClientActionHost for RuneShellState {
         }
     }
 
+    fn navigate_place(
+        &mut self,
+        place: &heiko_ui_plugin::agents::apps::Destination,
+    ) {
+        match super::ui_state::nav::place(self, place) {
+            Some(super::ui_state::nav::Place::Owner(owner)) => {
+                self.select_owner(owner)
+            }
+            Some(super::ui_state::nav::Place::Route(route)) => {
+                self.navigate_workspace(route)
+            }
+            None => (),
+        }
+    }
+
     fn navigate_plugin(
         &mut self,
         plugin: &str,

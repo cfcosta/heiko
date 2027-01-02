@@ -354,8 +354,7 @@ impl PhoneBridge {
         // The shared reducer already recorded `update` in the workspace
         // (`HeadlessWorkspace::apply_pairing`); this is the phone's own view.
         if connected && was_pairing {
-            let route = shell.with_workspace(|ws| Route::default_for(ws.owner));
-            shell.navigate_workspace(route);
+            shell.navigate_workspace(Route::company());
         }
     }
 

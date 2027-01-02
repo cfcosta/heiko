@@ -81,7 +81,7 @@ t.screen("client_pairing_flow retries the saved recipient and returns from the p
 		app:assert_text("Connected to your computer")
 		t.equal(app:take_events(), {})
 		click(app, "Done")
-		app:assert_route("Issues { view: Board, column: None, filters: {} }")
+		app:assert_route(ui.FIRST_PAGE)
 		t.equal(app:take_events(), {})
 	end
 end)

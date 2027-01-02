@@ -141,6 +141,15 @@ impl Drop for Phones {
     }
 }
 
+impl heiko_ui_plugin::phones::PairedPhones for Phones {
+    fn count(&self) -> usize {
+        match &*self.state() {
+            Listener::Listening(live) => live.paired.len(),
+            _ => 0,
+        }
+    }
+}
+
 impl Phones {
     pub async fn open(
         dir: PathBuf,

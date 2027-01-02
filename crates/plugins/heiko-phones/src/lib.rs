@@ -50,7 +50,10 @@ impl UiPlugin for PhonesUi {
     }
 
     fn declaration(&self) -> Declaration {
-        Declaration::new().services(&[names::APP]).computer_only()
+        Declaration::new()
+            .provides(&[names::PAIRED_PHONES])
+            .services(&[names::APP])
+            .computer_only()
     }
 
     fn manifest(&self) -> Manifest<Self> {

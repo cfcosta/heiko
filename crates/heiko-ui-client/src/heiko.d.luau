@@ -40,7 +40,7 @@ export type Style = {
 	text: ("caption" | "body" | "heading" | "title" | "mono" | "figure" | "tool")?,
 	tone: Tone?,
 	spacing: ("none" | "small" | "normal" | "large")?,
-	align: ("start" | "center" | "end")?,
+	align: ("start" | "center" | "end" | "stretch")?,
 	accessible_name: string?,
 	disabled: boolean?,
 	selected: boolean?,
@@ -53,6 +53,7 @@ export type Style = {
 	surface: ("none" | "card" | "panel" | "inset" | "segmented" | "drop_zone" | "outline" | "table_head" | "table_row" | "step" | "step_now" | "step_bad" | "said" | "message" | "tabs" | "tab")?,
 	grow: boolean?,
 	max_width: number?,
+	width: number?,
 	meter: string?,
 	stick_bottom: boolean?,
 	reveal: string?,
@@ -79,6 +80,23 @@ export type GraphLayout = {
 	edges: { { string } },
 	done: number,
 	total: number,
+}
+
+-- Spans go from 0 to 1, in order and without an overlap.
+export type TrackSpan = {
+	from: number,
+	to: number,
+	label: string?,
+	tone: Tone?,
+	bare: boolean?,
+}
+
+export type TrackSpec = {
+	key: string?,
+	label: string,
+	height: number,
+	upright: boolean?,
+	spans: { TrackSpan },
 }
 
 export type GraphSpec = {
@@ -349,6 +367,7 @@ export type HeikoUi = {
 	rule: (key: string?) -> Piece,
 	input: (key: string, label: string, field: string, opts: InputOptions?) -> Piece,
 	graph: (spec: GraphSpec) -> Piece,
+	track: (spec: TrackSpec) -> Piece,
 	virtual_list: (spec: VirtualListSpec, viewport: VirtualViewport?) -> Piece,
 	button: (label: any, binding: Action, key: string?) -> Piece,
 	press: (content: Piece, button: Piece, selected: boolean?) -> Piece,

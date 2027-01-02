@@ -8,6 +8,11 @@ pub const NAME: &str = "heiko-phones";
 /// The Phones page.
 pub const PAGE: &str = "phones";
 
+/// What others may know of the paired phones.
+pub trait PairedPhones: Send + Sync {
+    fn count(&self) -> usize;
+}
+
 /// What the Phones page shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhonesData {

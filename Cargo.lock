@@ -3303,6 +3303,7 @@ dependencies = [
  "heiko-codemode",
  "heiko-luau-plugins",
  "heiko-net",
+ "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",
  "heiko-tools",

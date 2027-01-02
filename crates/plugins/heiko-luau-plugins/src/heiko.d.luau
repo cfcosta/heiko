@@ -610,6 +610,29 @@ export type HeikoCmd = {
 	infer: (request: InferRequest) -> Command,
 }
 
+-- What stands before a line in an app: an agent, an app, one of heiko's
+-- icons or a number.
+export type Face = { agent: string } | { app: string } | { icon: string } | { number: number }
+
+export type Destination = "repositories" | "phones" | "plugins" | "models" | "issues" | "active_work"
+	| { agent: string } | { app: string } | { session: string }
+
+export type Lanes = {
+	from: number,
+	to: number,
+	ticks: { { at: number, label: string } }?,
+	rows: {
+		{
+			title: string,
+			face: Face?,
+			detail: string?,
+			spans: { { from: number, to: number, label: string?, tone: Tone? } }?,
+			share: number?,
+		}
+	},
+	share: string?,
+}
+
 type HeikoUiReceipt = {
 	count: (n: number, noun: string) -> ReceiptPart,
 	stamp: (text: string, of: Tone?) -> ReceiptPart,
@@ -657,7 +680,7 @@ type HeikoUi = {
 	board: (columns: { { title: string, badge: (string | number)?, items: { UiChild }? } }) -> UiPiece,
 	disclosure: (title: string, children: { UiChild }, open: boolean?) -> UiPiece,
 	chart: (
-		kind: ("bar" | "horizontal_bar" | "line")?,
+		kind: ("bar" | "horizontal_bar" | "line" | "columns")?,
 		series: { { label: string, value: number, tone: Tone? } },
 		opts: { title: string?, unit: string? }?
 	) -> UiPiece,
@@ -665,7 +688,24 @@ type HeikoUi = {
 	drawer: (trigger: string, title: string, children: { UiChild }, kind: ButtonKind?) -> UiPiece,
 	pill: (text: string, mono: boolean?) -> UiPiece,
 	heading: (text: string) -> UiPiece,
-	title: (text: string, subtitle_or_opts: (string | { subtitle: string? })?) -> UiPiece,
+	title: (text: string, subtitle_or_opts: (string | { subtitle: string?, face: Face? })?) -> UiPiece,
+	item: (title: string, opts: {
+		face: Face?,
+		detail: string?,
+		note: string?,
+		card: boolean?,
+		record: (string | number)?,
+		children: { UiChild }?,
+	}?) -> UiPiece,
+	tile: (
+		label: string,
+		text: string,
+		action: string,
+		args: { [string]: any }?,
+		opts: { faces: { Face }?, notes: { { text: string, face: Face? } }? }?
+	) -> UiPiece,
+	lanes: (lanes: Lanes) -> UiPiece,
+	open: (label: string, to: Destination, kind: ButtonKind?) -> UiPiece,
 	header: (title: string, opts: { meta: (string | number | { UiChild })?, actions: { UiChild }? }?) -> UiPiece,
 	bars: (lit: number, opts: { total: number?, look: BarsLook?, marks: { number }?, labels: { BarLabel }? }?) -> UiPiece,
 	status: (of: State, count: number?, label: string?) -> UiPiece,

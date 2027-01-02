@@ -139,7 +139,12 @@ impl Tabs {
         let at = beside
             .and_then(|beside| self.position(beside))
             .map_or(self.0.len(), |at| at + 1);
-        let size = TabSize::default();
+        // The first page is read before anyone is asked for anything.
+        let size = if thing.route() == Route::company() {
+            TabSize::Thing
+        } else {
+            TabSize::default()
+        };
         self.0.insert(at, Tab { thing, size });
     }
 
@@ -202,6 +207,18 @@ mod tests {
         let next = open.close(&run("b"), |tab| tab != &run("gone"));
         assert_eq!(next, Some(run("a")));
         assert_eq!(open.close(&run("a"), |tab| tab != &run("gone")), None);
+    }
+
+    #[test]
+    fn the_company_opens_without_its_chat_and_keeps_the_size_it_gets() {
+        let app = |route: Route| Thing::of(&route).unwrap();
+        let company = app(Route::company());
+        let mut open = Tabs::default();
+        open.open(company.clone(), None);
+        assert_eq!(open.size(&company), Some(TabSize::Thing));
+        open.resize(&company, TabSize::Both);
+        open.open(company.clone(), None);
+        assert_eq!(open.size(&company), Some(TabSize::Both));
     }
 
     #[test]

@@ -119,6 +119,10 @@ enum Action {
     Point {
         record: String,
     },
+    /// Goes to the place a link names.
+    Open {
+        link: NonZeroU16,
+    },
     /// Leads from a record to the step that changed it.
     ShowStep {
         record: String,
@@ -470,6 +474,9 @@ impl<'a> Open<'a> {
             "token": self.token(selected.map(|i| &forms[i])), "pages": pages, "selected": self.ordinal,
             "body": self.page.body, "can_restore": self.app.can_revert,
         });
+        if let Some(aside) = &self.page.aside {
+            view["aside"] = json!(aside);
+        }
         if let Some(agent) = self.app.edited.by.agent() {
             view["changed_by"] = json!(self.name(agent));
         }
@@ -733,6 +740,13 @@ impl ClientSurface for AppSurface {
             host.save_local_ui(NAME, &key, &shown);
         }
         match &action {
+            Action::Open { link } => {
+                let link = usize::from(link.get() - 1);
+                if let Some(to) = open.page.links().nth(link) {
+                    host.navigate_place(to);
+                }
+                return true;
+            }
             Action::ShowStep { record } => {
                 let step =
                     Label::try_from(record.clone()).ok().and_then(|record| {

@@ -404,6 +404,6 @@ end }
     click(&mut runner, "Go on");
     assert_eq!(route(&runner), setup(FIRST), "never the forge's step");
     click(&mut runner, "Skip for now");
-    assert_eq!(route(&runner), Route::board());
+    assert_eq!(route(&runner), Route::company());
     quiet(&mut runner);
 }

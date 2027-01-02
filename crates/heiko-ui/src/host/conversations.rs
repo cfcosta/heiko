@@ -45,10 +45,6 @@ pub(super) enum Ask {
         inbox: RunId,
         done: oneshot::Sender<anyhow::Result<github::Access>>,
     },
-    RepositoriesSummary {
-        agent: AgentId,
-        done: oneshot::Sender<anyhow::Result<github::Access>>,
-    },
     RequestRepository {
         actor: Actor,
         inbox: RunId,
@@ -126,11 +122,35 @@ impl ToolCaller {
     }
 }
 
+/// The forge of this host, which a plugin can offer later. The slots are
+/// the host's: what fills them keeps the host's services, and this is in
+/// one of those, so holding on to them would keep a closed host open.
+#[derive(Clone)]
+pub(super) struct ForgeSource {
+    pub(super) fixed: Option<Arc<dyn heiko_ui_plugin::forge::Forge>>,
+    pub(super) slots: std::sync::Weak<Mutex<heiko_ui_plugin::slots::Fills>>,
+}
+
+impl ForgeSource {
+    pub(super) fn get(&self) -> Option<Arc<dyn heiko_ui_plugin::forge::Forge>> {
+        self.fixed.clone().or_else(|| {
+            let slots = self.slots.upgrade()?;
+            let source = slots
+                .lock()
+                .expect("not poisoned")
+                .get(&heiko_ui_plugin::forge::FORGE)?;
+            source()
+        })
+    }
+}
+
 /// [`Conversations`] on this host.
 pub(super) struct HostConversations {
     pub(super) store: Store,
     pub(super) run_table: Arc<Mutex<super::RunTable>>,
     pub(super) asks: mpsc::UnboundedSender<Ask>,
+    pub(super) catalog_state: Arc<Mutex<super::repos::CatalogState>>,
+    pub(super) forge: ForgeSource,
 }
 
 impl HostConversations {
@@ -295,7 +315,28 @@ impl Conversations for HostConversations {
         &self,
         agent: AgentId,
     ) -> HostFuture<'_, anyhow::Result<github::Access>> {
-        self.ask(move |done| Ask::RepositoriesSummary { agent, done })
+        let access = {
+            let catalog = self.catalog_state.lock().expect("not poisoned");
+            repositories_of(&catalog, agent)
+        };
+        Box::pin(async move { Ok(access) })
+    }
+
+    fn connected(&self) -> HostFuture<'_, anyhow::Result<github::Connected>> {
+        Box::pin(async move {
+            let repositories = {
+                let catalog = self.catalog_state.lock().expect("not poisoned");
+                catalog.list.entries().len()
+            };
+            let github = match self.forge.get() {
+                Some(forge) => forge.signed_in().await,
+                None => None,
+            };
+            Ok(github::Connected {
+                repositories,
+                github,
+            })
+        })
     }
 
     fn request_repository(
@@ -448,33 +489,77 @@ impl Host {
         inbox: &RunId,
     ) -> anyhow::Result<github::Access> {
         self.inbox_control(agent, inbox).await?;
-        Ok(self.agent_repositories_summary(agent))
+        Ok(repositories_of(&self.catalog_state(), agent))
     }
+}
 
-    pub(super) fn agent_repositories_summary(
-        &self,
-        agent: AgentId,
-    ) -> github::Access {
-        let catalog = self.catalog_state();
-        github::Access {
-            repositories: catalog
-                .list
-                .entries()
-                .iter()
-                .filter_map(|repo| repo.for_agent(agent))
-                .collect(),
-            github: catalog.list.github_reads.repos(agent).cloned().collect(),
-            github_grants: catalog
-                .list
-                .github_reads
-                .all_remotes(agent)
-                .map(|(repo, grants)| github::RepoAccess {
-                    repo: repo.clone(),
-                    read: grants.read.is_some(),
-                    issues_write: grants.issues_write.is_some(),
-                    actions_write: grants.actions_write.is_some(),
-                })
-                .collect(),
-        }
+/// What `agent` may use. An app can show it on its page, so it comes from
+/// the catalog itself: the driver draws the pages before it answers anyone.
+fn repositories_of(
+    catalog: &super::repos::CatalogState,
+    agent: AgentId,
+) -> github::Access {
+    github::Access {
+        repositories: catalog
+            .list
+            .entries()
+            .iter()
+            .filter_map(|repo| repo.for_agent(agent))
+            .collect(),
+        github: catalog.list.github_reads.repos(agent).cloned().collect(),
+        github_grants: catalog
+            .list
+            .github_reads
+            .all_remotes(agent)
+            .map(|(repo, grants)| github::RepoAccess {
+                repo: repo.clone(),
+                read: grants.read.is_some(),
+                issues_write: grants.issues_write.is_some(),
+                actions_write: grants.actions_write.is_some(),
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    /// An app on show reads what is connected and what each agent may use.
+    /// The driver draws it before it answers anyone, so waiting for the
+    /// driver here kept heiko from starting.
+    #[test]
+    fn what_an_app_shows_does_not_wait_for_the_driver() {
+        heiko_testing::block_on_io(async {
+            // The driver holds its end and never answers.
+            let (asks, _driver) = mpsc::unbounded_channel();
+            let conversations = HostConversations {
+                store: heiko_store_sqlite::memory().await.unwrap(),
+                run_table: Arc::default(),
+                asks,
+                catalog_state: Arc::default(),
+                forge: ForgeSource {
+                    fixed: None,
+                    slots: std::sync::Weak::new(),
+                },
+            };
+            let soon = Duration::from_secs(5);
+            let connected =
+                tokio::time::timeout(soon, conversations.connected())
+                    .await
+                    .expect("answers by itself")
+                    .unwrap();
+            assert_eq!((connected.repositories, connected.github), (0, None));
+            let access = tokio::time::timeout(
+                soon,
+                conversations.agent_repositories_summary(AgentId::allocate()),
+            )
+            .await
+            .expect("answers by itself")
+            .unwrap();
+            assert!(access.repositories.is_empty());
+        });
     }
 }

@@ -188,11 +188,16 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         };
         if style.mark.is_some() || style.icon.is_some() {
             let mut r = row().center_y().gap(sp(1.75)).min_w(0.0);
-            if let Some(mark) = style
-                .mark
-                .as_deref()
-                .and_then(|name| named_mark(name, 18.0, &theme))
-            {
+            if let Some(mark) = style.mark.as_deref().and_then(|name| {
+                // On its own, a mark is as large as the words it stands
+                // before.
+                let side = match (label.is_empty(), hierarchy) {
+                    (true, TextHierarchy::Title) => 44.0,
+                    (true, TextHierarchy::Heading) => 28.0,
+                    _ => 18.0,
+                };
+                named_mark(name, side, &theme)
+            }) {
                 r = r.child(mark);
             }
             if let Some(glyph) = style.icon.as_deref().and_then(named_icon) {
@@ -205,7 +210,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     false,
                 ));
             }
-            view = r.child(view);
+            view = if label.is_empty() { r } else { r.child(view) };
         }
         if let Some(spec) = style.meter.as_deref() {
             let bar = draw_meter(

@@ -155,7 +155,11 @@ fn a_message_can_build_and_reopen_an_app_without_a_repository() {
     let published = |host: &Host| {
         let catalog = host.block_on(host.catalog());
         let team = catalog.plugin_data[NAME].get::<heiko_agents::Overview>();
-        let [app] = team.apps.as_slice() else {
+        let Some(app) = team
+            .apps
+            .iter()
+            .find(|app| app.target.app.as_str() == "customers")
+        else {
             panic!("Expected a published app. {:?}", requests[1].transcript);
         };
         assert_eq!(app.made_by, milo);
@@ -208,7 +212,11 @@ fn an_agent_answers_in_the_chat_of_an_app_and_it_all_stays() {
     let chat = |host: &Host| {
         let catalog = host.block_on(host.catalog());
         let team = catalog.plugin_data[NAME].get::<Overview>();
-        team.chats[0].clone()
+        let chat = team
+            .chats
+            .iter()
+            .find(|chat| chat.app.as_str() == "customers");
+        chat.expect("the chat of Customers").clone()
     };
     let answer = |host: &Host| {
         chat(host).messages.into_iter().find_map(|m| match m.said {

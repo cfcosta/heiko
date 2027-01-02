@@ -10,6 +10,14 @@ type GraphSpec = {
 	edges: { any }?,
 }
 
+type TrackSpec = {
+	key: string?,
+	label: string,
+	height: number,
+	upright: boolean?,
+	spans: { any },
+}
+
 type VirtualListPage = {
 	revision: string,
 	rows: { any },
@@ -272,6 +280,18 @@ function heiko.ui.graph(spec: GraphSpec): Piece
 		height = if spec.height ~= nil then spec.height else 16,
 		nodes = array_fn(if spec.nodes ~= nil then spec.nodes else {}),
 		edges = array_fn(if spec.edges ~= nil then spec.edges else {}),
+	}
+end
+
+-- Parts of one length beside each other, from 0 to 1.
+function heiko.ui.track(spec: TrackSpec): Piece
+	return {
+		piece = "track",
+		key = spec.key,
+		label = spec.label,
+		height = spec.height,
+		upright = spec.upright == true,
+		spans = array_fn(spec.spans),
 	}
 end
 

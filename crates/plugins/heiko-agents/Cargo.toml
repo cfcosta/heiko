@@ -12,6 +12,7 @@ publish.workspace = true
 default = ["host"]
 # The host loads tested revisions and delivers events to on-demand sessions.
 host = [
+  "dep:heiko-store",
   "dep:anyhow",
   "dep:async-trait",
   "dep:base64",
@@ -57,6 +58,7 @@ heiko-net = { workspace = true, optional = true }
 # What an `mcp` trigger read last, as a digest.
 sha2 = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
+heiko-store = { workspace = true, optional = true }
 # The files of a proposed change to an app.
 similar = { workspace = true, optional = true }
 sqlx = { workspace = true, optional = true, features = ["json"] }

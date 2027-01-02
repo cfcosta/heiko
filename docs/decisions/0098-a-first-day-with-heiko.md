@@ -38,8 +38,10 @@ to know what to ask for. Most people do not.
 - **heiko looks for keys only on the page that offers them**, names the
   variable it found and never uses one until told to.
 - **The first app is the Company dashboard.** heiko installs it when it makes
-  `ceo`, in the same way as any other app: agents can change it, and it can
-  be deleted. It is the first thing on the screen after connecting.
+  `ceo`, once, as an app like any other: agents can change it, and a later
+  heiko does not write over their version. It is the first thing on the
+  screen after connecting, and where Back leads when nothing is behind a
+  page.
 - **Nobody is asked for a goal.** The dashboard asks what the person does,
   with three answers to press and a field. `ceo` answers with a plan: a
   first job, who would do it and what they may use. Nothing starts before

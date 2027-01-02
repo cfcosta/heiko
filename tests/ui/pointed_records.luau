@@ -88,9 +88,9 @@ end)
 
 t.screen("pointed_records the chat shows itself for the message", function(app)
 	open(app, "app-alone", 1440)
-	t.equal(ui.find_by_id(app, "app-message"), nil)
+	t.equal(ui.has_text(app, "sales answers"), false)
 	ui.click_button(app, ASK)
-	app:assert_visible("app-message")
+	app:assert_text("sales answers")
 	ui.assert_button_hittable(app, REMOVE)
 end)
 

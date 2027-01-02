@@ -9,9 +9,11 @@ use std::{
 };
 
 mod about;
+mod company;
 mod records;
 mod sheet;
 pub use about::{About, point_at, read_about, write_about};
+pub use company::{Destination, Face, Lane, Lanes, Note};
 pub use heiko_identity::AppId;
 use heiko_identity::RequestId;
 pub use records::{Change, MAX_CHANGES, Place, Seen, Step};
@@ -189,6 +191,8 @@ pub enum ChartKind {
     Bar,
     HorizontalBar,
     Line,
+    /// Upright bars beside each other, such as the days of a week.
+    Columns,
 }
 
 /// Opaque app JSON stored under the collection, app and possibly a view
@@ -331,6 +335,52 @@ pub enum Piece {
     Heading {
         text: Label,
     },
+    /// The first line of a page, in large type.
+    Title {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subtitle: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        face: Option<Face>,
+    },
+    /// One thing on a line of its own, with what can be done about it.
+    Item {
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        face: Option<Face>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+        /// Short words at the end of the line, such as a time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        /// It stands out from the lines around it.
+        #[serde(default)]
+        card: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        record: Option<Label>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        children: Vec<Self>,
+    },
+    /// A choice as large as a card. The whole card is the button.
+    Tile {
+        label: Label,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        faces: Vec<Face>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        notes: Vec<Note>,
+        action: Label,
+        #[serde(default)]
+        args: AppValue,
+    },
+    Lanes(Lanes),
+    /// Leads to a place in heiko.
+    Open {
+        label: Label,
+        to: Destination,
+        #[serde(default)]
+        kind: Style,
+    },
     Rule,
     Empty {
         text: String,
@@ -451,6 +501,9 @@ pub struct Page {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record: Option<Label>,
     pub body: Piece,
+    /// Stands beside the body, or under it in a narrow window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside: Option<Piece>,
 }
 
 /// Live harness state slices an app can subscribe to in its rendered `View`.
@@ -479,6 +532,12 @@ pub enum ReadSource {
     Mcp,
     Models,
     Repos,
+    /// Who worked when, on what, and the tokens of the last days.
+    Work,
+    /// The other apps.
+    Apps,
+    /// What the person connected: repositories, GitHub, phones.
+    Connected,
 }
 
 /// Maximum number of harness effects a single `update(...)` call may return.
@@ -677,6 +736,12 @@ impl TryFrom<Layout> for View {
                             "Chart must have 1 to 24 finite data points",
                         );
                     }
+                    Piece::Lanes(lanes) => lanes.check()?,
+                    Piece::Tile { faces, notes, .. }
+                        if faces.len() > 3 || notes.len() > 4 =>
+                    {
+                        return Err("A tile has at most 3 faces and 4 notes");
+                    }
                     Piece::Timeline { items } if items.len() > 40 => {
                         return Err("Timeline may have at most 40 items");
                     }
@@ -727,7 +792,12 @@ impl View {
 
 impl Page {
     fn pieces(&self) -> impl Iterator<Item = (usize, &Piece)> {
-        let mut stack = vec![(1, &self.body)];
+        let mut stack: Vec<_> = self
+            .aside
+            .iter()
+            .chain([&self.body])
+            .map(|piece| (1, piece))
+            .collect();
         std::iter::from_fn(move || {
             let (depth, node) = stack.pop()?;
             let child = |piece| (depth + 1, piece);
@@ -735,6 +805,7 @@ impl Page {
                 Piece::Row { children }
                 | Piece::Stack { children }
                 | Piece::Card { children, .. }
+                | Piece::Item { children, .. }
                 | Piece::Disclosure { children, .. }
                 | Piece::Drawer { children, .. } => {
                     stack.extend(children.iter().rev().map(child))
@@ -799,9 +870,18 @@ impl Page {
         })
     }
 
+    /// The places it leads to, in reading order.
+    pub fn links(&self) -> impl Iterator<Item = &Destination> {
+        self.pieces().filter_map(|(_, piece)| match piece {
+            Piece::Open { to, .. } => Some(to),
+            _ => None,
+        })
+    }
+
     pub fn buttons(&self) -> impl Iterator<Item = (&str, &Value)> {
         self.pieces().filter_map(|(_, piece)| match piece {
             Piece::Button { action, args, .. }
+            | Piece::Tile { action, args, .. }
             | Piece::Switch { action, args, .. } => {
                 Some((action.as_str(), args.as_json()))
             }
@@ -1008,6 +1088,76 @@ mod tests {
         assert_eq!(choices, ["stage"]);
         let searchable: Vec<u16> = page.searchable_tables().collect();
         assert_eq!(searchable, [1]);
+    }
+
+    #[test]
+    fn a_page_reads_its_body_before_what_stands_beside_it() {
+        let page = json!({"title": "Company", "pages": [{
+            "title": "Home",
+            "body": {"piece": "stack", "children": [
+                {"piece": "title", "text": "Hi", "face": {"agent": "ceo"}},
+                {"piece": "tile", "label": "Clients", "text": "Calls",
+                 "faces": [{"agent": "sales"}], "action": "pick",
+                 "args": "clients",
+                 "notes": [{"text": "Customers", "face": {"app": "Customers"}}]},
+                {"piece": "item", "title": "Ship it?", "card": true,
+                 "face": {"number": 1}, "children": [
+                    {"piece": "button", "label": "Ship", "action": "ship"},
+                    {"piece": "open", "label": "Show", "to": {"agent": "ceo"}},
+                 ]},
+            ]},
+            "aside": {"piece": "stack", "children": [
+                {"piece": "item", "title": "Phone",
+                 "face": {"icon": "phone"}, "children": [
+                    {"piece": "open", "label": "Pair", "to": "phones"},
+                 ]},
+                {"piece": "button", "label": "Hide", "action": "hide"},
+            ]},
+        }]});
+        let view: View = serde_json::from_value(page.clone()).unwrap();
+        let shown = &view.pages()[0];
+        let buttons: Vec<_> = shown.buttons().map(|(name, _)| name).collect();
+        assert_eq!(buttons, ["pick", "ship", "hide"]);
+        let links: Vec<_> = shown.links().collect();
+        assert!(matches!(
+            links[..],
+            [Destination::Agent(_), Destination::Phones]
+        ));
+        let again: View =
+            serde_json::from_value(serde_json::to_value(&view).unwrap())
+                .unwrap();
+        assert_eq!(again, view);
+    }
+
+    #[test]
+    fn a_page_about_work_says_what_is_wrong_with_it() {
+        let refused = |piece: Value| {
+            serde_json::from_value::<View>(layout(json!([piece])))
+                .unwrap_err()
+                .to_string()
+        };
+        let face = json!({"agent": "ceo"});
+        let tile = |faces: usize, notes: usize| {
+            json!({"piece": "tile", "label": "A", "text": "B", "action": "go",
+                "faces": vec![face.clone(); faces],
+                "notes": vec![json!({"text": "N"}); notes]})
+        };
+        assert!(
+            serde_json::from_value::<View>(layout(json!([tile(3, 4)]))).is_ok()
+        );
+        for (faces, notes) in [(4, 0), (0, 5)] {
+            assert!(refused(tile(faces, notes)).contains("at most 3 faces"));
+        }
+        let icon = json!({"piece": "title", "text": "A",
+            "face": {"icon": "unicorn"}});
+        assert!(refused(icon).contains("There is no icon \"unicorn\""));
+        // An app leads to places heiko names, never to an address.
+        for to in [json!("settings"), json!({"url": "https://example.com"})] {
+            refused(json!({"piece": "open", "label": "Go", "to": to}));
+        }
+        let lanes = json!({"piece": "lanes", "from": 5, "to": 5,
+            "rows": [{"title": "ceo"}]});
+        assert!(refused(lanes).contains("comes before"));
     }
 
     #[test]

@@ -674,14 +674,14 @@ mod tests {
         assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[2].page)));
         assert!(!ws.is_setup_import());
         ws.skip_plugin_setup_step("ext", &pages);
-        assert_eq!(ws.route(), &Route::board());
+        assert_eq!(ws.route(), &Route::company());
         assert!(ws.back_stack().next().is_none());
 
         ws.start_setup(SetupStep::Connect);
         ws.models_connected(&pages[..2]);
-        assert_eq!(ws.route(), &Route::board());
+        assert_eq!(ws.route(), &Route::company());
         assert!(ws.models_connected(&pages).is_empty());
-        assert_eq!(ws.route(), &Route::board());
+        assert_eq!(ws.route(), &Route::company());
     }
 
     #[test]

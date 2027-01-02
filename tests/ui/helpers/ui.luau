@@ -8,6 +8,9 @@ function ui.click(app, target)
 	app:click(target)
 end
 
+-- The page heiko opens on: the Company app (ADR 0098).
+ui.FIRST_PAGE = 'Plugin { plugin: "heiko-agents", page: "app", params: {"app": "company"} }'
+
 function ui.assert_default_root(app, expected_route)
 	local root = app:root()
 	t.equal(root.kind, "luau")

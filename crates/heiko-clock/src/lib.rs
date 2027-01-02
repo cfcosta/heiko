@@ -154,21 +154,22 @@ pub fn day(clock: &dyn Clock, at: i64) -> String {
 /// midnight, the day begins when they change.
 pub fn midnight(clock: &dyn Clock, at: i64) -> i64 {
     let days = local_days(at, clock.offset(at));
-    let wall = days * DAY;
+    let wall = days.saturating_mul(DAY);
     let in_day = |time: i64| local_days(time, clock.offset(time)) >= days;
-    let guess = wall - i64::from(clock.offset(at));
-    let mut midnight = wall - i64::from(clock.offset(guess));
+    let utc = |offset: i32| wall.saturating_sub(i64::from(offset));
+    let guess = utc(clock.offset(at));
+    let mut midnight = utc(clock.offset(guess));
     // When clocks fall back onto 00:00, `midnight` can land on the second
     // 00:00 while `midnight - 1` is already on `days`; step back to the
     // earlier offset so we return the first instant of the day.
-    if in_day(midnight - 1) {
-        let earlier = wall - i64::from(clock.offset(midnight - 1));
+    if in_day(midnight.saturating_sub(1)) {
+        let earlier = utc(clock.offset(midnight.saturating_sub(1)));
         if earlier < midnight {
             midnight = earlier;
         }
     }
-    if midnight + i64::from(clock.offset(midnight)) == wall
-        && !in_day(midnight - 1)
+    if midnight.saturating_add(i64::from(clock.offset(midnight))) == wall
+        && !in_day(midnight.saturating_sub(1))
     {
         return midnight;
     }
@@ -177,7 +178,7 @@ pub fn midnight(clock: &dyn Clock, at: i64) -> i64 {
     let mut before = guess.min(midnight);
     let mut after = guess.max(midnight);
     if in_day(before) {
-        before = wall - DAY;
+        before = wall.saturating_sub(DAY);
     }
     if !in_day(after) {
         after = at;
@@ -185,7 +186,7 @@ pub fn midnight(clock: &dyn Clock, at: i64) -> i64 {
     if in_day(before) || !in_day(after) {
         return midnight;
     }
-    while after - before > 1 {
+    while after.saturating_sub(before) > 1 {
         let half = before + (after - before) / 2;
         if in_day(half) {
             after = half;

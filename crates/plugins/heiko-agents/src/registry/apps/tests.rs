@@ -5,7 +5,10 @@ use heiko_ui_plugin::{
     Services,
     UiPlugin,
     UnscopedHostCx,
-    agents::apps::{Command, Step},
+    agents::{
+        apps::{Command, Step},
+        authored::Modules,
+    },
 };
 
 use super::*;
@@ -511,6 +514,121 @@ fn a_program_tested_offline_reads_the_shared_apps() -> anyhow::Result<()> {
             .await
             .unwrap_err();
         assert!(format!("{error:#}").contains("Missing apps/missing/app.luau"));
+        Ok(())
+    })
+}
+
+async fn shipped_company() -> anyhow::Result<(AppId, Modules)> {
+    use heiko_ui_plugin::luau::LuauPackages as _;
+
+    let files = heiko_luau_plugins::LuauPackageRuntime
+        .shipped_app(crate::COMPANY_APP)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    let id = crate::COMPANY_APP
+        .to_owned()
+        .try_into()
+        .map_err(anyhow::Error::msg)?;
+    Ok((id, files))
+}
+
+#[test]
+fn an_app_is_installed_once_and_what_an_agent_wrote_stays() -> anyhow::Result<()>
+{
+    heiko_testing::block_on_io(async {
+        let home = tempfile::tempdir()?;
+        let (agents, owner, _) = installed(home.path()).await?;
+        let registry = agents.registry();
+        let (id, files) = shipped_company().await?;
+        let install = |id: AppId, files: Modules| {
+            registry.install_app(owner, id, files, Default::default())
+        };
+        assert!(install(id.clone(), files.clone()).await?);
+        let apps = registry.apps().await?;
+        assert!(apps.iter().any(|app| app.target.app == id));
+        // The next start, and one with a newer version of the app.
+        assert!(!install(id.clone(), files.clone()).await?);
+        let newer = [("app.luau".to_owned(), APP.to_owned())].into();
+        assert!(!install(id.clone(), newer).await?);
+        assert_eq!(registry.apps().await?, apps);
+
+        // An agent wrote a draft under this name first.
+        let own: AppId = "own".to_owned().try_into().unwrap();
+        let folder = registry.app_sources().join("own");
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("app.luau"), APP)?;
+        assert!(!install(own, files).await?);
+        assert_eq!(fs::read_to_string(folder.join("app.luau"))?, APP);
+        assert_eq!(registry.apps().await?, apps);
+        Ok(())
+    })
+}
+
+/// heiko stopped after it saved the files and before it published them.
+#[test]
+fn an_installation_that_was_cut_short_is_finished() -> anyhow::Result<()> {
+    heiko_testing::block_on_io(async {
+        let home = tempfile::tempdir()?;
+        let (agents, owner, _) = installed(home.path()).await?;
+        let registry = agents.registry();
+        let (id, files) = shipped_company().await?;
+        let folder = registry.app_sources().join(id.as_str());
+        for (path, text) in &files {
+            let path = folder.join(path);
+            fs::create_dir_all(path.parent().unwrap())?;
+            fs::write(path, text)?;
+        }
+        assert!(
+            registry
+                .install_app(owner, id.clone(), files, Default::default())
+                .await?
+        );
+        let apps = registry.apps().await?;
+        assert!(apps.iter().any(|app| app.target.app == id));
+        Ok(())
+    })
+}
+
+/// The demo shows the Company app as the app itself draws it. Run with
+/// `BLESS=1` after a change to the app.
+#[test]
+fn the_demo_shows_the_company_app_as_it_is() -> anyhow::Result<()> {
+    heiko_testing::block_on_io(async {
+        use heiko_ui_plugin::luau::LuauPackages as _;
+
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../heiko-demo/fixtures");
+        let luau = heiko_luau_plugins::LuauPackageRuntime;
+        let files = luau
+            .shipped_app(crate::COMPANY_APP)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let files = Files::<Application>::try_from(files)
+            .map_err(anyhow::Error::msg)?;
+        let code = luau
+            .compile(files.into())
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let contexts: std::collections::BTreeMap<String, Map<String, Value>> =
+            serde_json::from_slice(&fs::read(
+                fixtures.join("company-contexts.json"),
+            )?)?;
+        let clock = FakeClock::new(0, 0);
+        let mut views = Map::new();
+        for (name, ctx) in contexts {
+            let runtime = Runtime::with_ctx(&clock, code.as_ref(), ctx);
+            let data = runtime
+                .data(r#"return require("app").init(input.ctx)"#, Value::Null)
+                .await?;
+            views.insert(name, json!(runtime.render(&data).await?));
+        }
+        let path = fixtures.join("company-pages.json");
+        if std::env::var_os("BLESS").is_some() {
+            let text = serde_json::to_string_pretty(&views)? + "\n";
+            fs::write(&path, text)?;
+        }
+        let shown: Value = serde_json::from_slice(&fs::read(&path)?)?;
+        assert_eq!(shown, Value::Object(views), "run with BLESS=1");
         Ok(())
     })
 }

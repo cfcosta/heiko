@@ -392,4 +392,12 @@ impl Backend for FaultyStore {
         self.check(StoreOp::TokensSince)?;
         self.inner.tokens_since(owner, since).await
     }
+
+    async fn spent_since(
+        &self,
+        since: &str,
+    ) -> Result<Vec<heiko_store::Spend>> {
+        self.check(StoreOp::TokensSince)?;
+        self.inner.spent_since(since).await
+    }
 }

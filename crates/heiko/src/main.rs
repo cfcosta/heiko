@@ -1671,7 +1671,7 @@ mod tests {
     fn signed_in_people_can_start_without_a_repository() {
         let args = Args::default();
         for (args, catalog, signed_in, expected) in [
-            (&args, Some(Catalog::default()), true, Route::board()),
+            (&args, Some(Catalog::default()), true, Route::company()),
             (
                 &args,
                 Some(Catalog::default()),

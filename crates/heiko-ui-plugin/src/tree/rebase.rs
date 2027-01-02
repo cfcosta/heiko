@@ -239,6 +239,7 @@ fn rebase_plan_node(
         | PlanNode::Prose { .. }
         | PlanNode::Code { .. }
         | PlanNode::Rule { .. }
+        | PlanNode::Track { .. }
         | PlanNode::Badge { .. }
         | PlanNode::VirtualList { .. } => {}
     }

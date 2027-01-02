@@ -40,7 +40,7 @@ t.screen("GitHub is asked for on the way to add a repository", function(app)
 	app:assert_text("GitHub")
 	require("ui").assert_not_hittable(app, "Skip for now")
 	app:click("Cancel")
-	app:assert_route("Home")
+	app:assert_route(require("ui").FIRST_PAGE)
 
 	app:open("github-signed-in")
 	app:take_events()

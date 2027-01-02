@@ -1,0 +1,530 @@
+{
+  "question": {
+    "agents": [
+      {
+        "name": "ceo",
+        "purpose": "Runs the team.",
+        "status": "waiting",
+        "paused": false,
+        "queued": 0,
+        "used_today": 0,
+        "daily_cap": 1000000,
+        "grant_tokens": 0
+      }
+    ],
+    "notices": [],
+    "schedules": [],
+    "issues": [],
+    "apps": [
+      {
+        "id": "company",
+        "title": "Company"
+      }
+    ],
+    "work": {
+      "now": 1798879200,
+      "time": "08:40",
+      "sessions": [],
+      "hours": [
+        {
+          "at": 1798794000,
+          "time": "09:00"
+        },
+        {
+          "at": 1798797600,
+          "time": "10:00"
+        },
+        {
+          "at": 1798801200,
+          "time": "11:00"
+        },
+        {
+          "at": 1798804800,
+          "time": "12:00"
+        },
+        {
+          "at": 1798808400,
+          "time": "13:00"
+        },
+        {
+          "at": 1798812000,
+          "time": "14:00"
+        },
+        {
+          "at": 1798815600,
+          "time": "15:00"
+        },
+        {
+          "at": 1798819200,
+          "time": "16:00"
+        },
+        {
+          "at": 1798822800,
+          "time": "17:00"
+        },
+        {
+          "at": 1798826400,
+          "time": "18:00"
+        },
+        {
+          "at": 1798830000,
+          "time": "19:00"
+        },
+        {
+          "at": 1798833600,
+          "time": "20:00"
+        },
+        {
+          "at": 1798837200,
+          "time": "21:00"
+        },
+        {
+          "at": 1798840800,
+          "time": "22:00"
+        },
+        {
+          "at": 1798844400,
+          "time": "23:00"
+        },
+        {
+          "at": 1798848000,
+          "time": "00:00"
+        },
+        {
+          "at": 1798851600,
+          "time": "01:00"
+        },
+        {
+          "at": 1798855200,
+          "time": "02:00"
+        },
+        {
+          "at": 1798858800,
+          "time": "03:00"
+        },
+        {
+          "at": 1798862400,
+          "time": "04:00"
+        },
+        {
+          "at": 1798866000,
+          "time": "05:00"
+        },
+        {
+          "at": 1798869600,
+          "time": "06:00"
+        },
+        {
+          "at": 1798873200,
+          "time": "07:00"
+        },
+        {
+          "at": 1798876800,
+          "time": "08:00"
+        }
+      ],
+      "days": [
+        {
+          "day": "Sun",
+          "date": "2026-12-27",
+          "tokens": 0
+        },
+        {
+          "day": "Mon",
+          "date": "2026-12-28",
+          "tokens": 0
+        },
+        {
+          "day": "Tue",
+          "date": "2026-12-29",
+          "tokens": 0
+        },
+        {
+          "day": "Wed",
+          "date": "2026-12-30",
+          "tokens": 0
+        },
+        {
+          "day": "Thu",
+          "date": "2026-12-31",
+          "tokens": 0
+        },
+        {
+          "day": "Fri",
+          "date": "2027-01-01",
+          "tokens": 0
+        },
+        {
+          "day": "Sat",
+          "date": "2027-01-02",
+          "tokens": 0
+        }
+      ]
+    },
+    "connected": {
+      "repositories": 0,
+      "github": "",
+      "phones": 0,
+      "tools": 0
+    }
+  },
+  "morning": {
+    "agents": [
+      {
+        "name": "ceo",
+        "purpose": "Runs the team.",
+        "status": "waiting",
+        "paused": false,
+        "queued": 0,
+        "used_today": 310000,
+        "daily_cap": 1000000,
+        "grant_tokens": 0
+      },
+      {
+        "name": "engineering-lead",
+        "purpose": "Plans and reviews the code.",
+        "status": "working",
+        "paused": false,
+        "queued": 0,
+        "used_today": 720000,
+        "daily_cap": 1000000,
+        "grant_tokens": 0
+      },
+      {
+        "name": "quality-reviewer",
+        "purpose": "Tests what changed.",
+        "status": "waiting",
+        "paused": false,
+        "queued": 0,
+        "used_today": 540000,
+        "daily_cap": 1000000,
+        "grant_tokens": 0
+      },
+      {
+        "name": "client-manager",
+        "purpose": "Looks after customers.",
+        "status": "waiting",
+        "paused": false,
+        "queued": 0,
+        "used_today": 90000,
+        "daily_cap": 1000000,
+        "grant_tokens": 0
+      }
+    ],
+    "notices": [
+      {
+        "agent": "engineering-lead",
+        "id": "0199b283-f06a-722b-8c75-476700ee4001",
+        "at": 1798876200,
+        "kind": "ask",
+        "text": "The parser is twice as fast now, and every test passes. Should I ship it?",
+        "choices": ["Ship it", "Show me first"]
+      },
+      {
+        "agent": "ceo",
+        "id": "0199b283-f06a-722b-8c75-476700ee4002",
+        "at": 1798877100,
+        "kind": "ask",
+        "text": "client-manager needs someone to write the monthly report. Should I hire a writer?",
+        "choices": ["Hire", "Not now"]
+      }
+    ],
+    "schedules": [
+      {
+        "agent": "ceo",
+        "name": "week",
+        "note": "Plan the week",
+        "next": 1798880400,
+        "next_local": "2027-01-02 09:00"
+      },
+      {
+        "agent": "client-manager",
+        "name": "follow-ups",
+        "note": "Call the two customers that are due",
+        "next": 1798898400,
+        "next_local": "2027-01-02 14:00"
+      }
+    ],
+    "issues": [
+      {
+        "id": "is-1a01",
+        "owner": "engineering-lead",
+        "title": "Make the parser faster",
+        "status": "done",
+        "priority": "P1",
+        "created": 1,
+        "runs": ["r-parser"],
+        "waits_on": 0
+      },
+      {
+        "id": "is-1a02",
+        "owner": "quality-reviewer",
+        "title": "Test the parser on old sessions",
+        "status": "done",
+        "priority": "P2",
+        "created": 2,
+        "runs": ["r-tests"],
+        "waits_on": 0
+      },
+      {
+        "id": "is-1a03",
+        "owner": "client-manager",
+        "title": "Answer Orbit Freight",
+        "status": "done",
+        "priority": "P2",
+        "created": 3,
+        "runs": ["r-orbit"],
+        "waits_on": 0
+      },
+      {
+        "id": "is-1a04",
+        "owner": "quality-reviewer",
+        "title": "Find out why the cache misses",
+        "status": "ready",
+        "priority": "P2",
+        "created": 4,
+        "runs": [],
+        "waits_on": 0
+      }
+    ],
+    "apps": [
+      {
+        "id": "company",
+        "title": "Company"
+      },
+      {
+        "id": "customers",
+        "title": "Customers"
+      }
+    ],
+    "work": {
+      "now": 1798879200,
+      "time": "08:40",
+      "hours": [
+        {
+          "at": 1798794000,
+          "time": "09:00"
+        },
+        {
+          "at": 1798797600,
+          "time": "10:00"
+        },
+        {
+          "at": 1798801200,
+          "time": "11:00"
+        },
+        {
+          "at": 1798804800,
+          "time": "12:00"
+        },
+        {
+          "at": 1798808400,
+          "time": "13:00"
+        },
+        {
+          "at": 1798812000,
+          "time": "14:00"
+        },
+        {
+          "at": 1798815600,
+          "time": "15:00"
+        },
+        {
+          "at": 1798819200,
+          "time": "16:00"
+        },
+        {
+          "at": 1798822800,
+          "time": "17:00"
+        },
+        {
+          "at": 1798826400,
+          "time": "18:00"
+        },
+        {
+          "at": 1798830000,
+          "time": "19:00"
+        },
+        {
+          "at": 1798833600,
+          "time": "20:00"
+        },
+        {
+          "at": 1798837200,
+          "time": "21:00"
+        },
+        {
+          "at": 1798840800,
+          "time": "22:00"
+        },
+        {
+          "at": 1798844400,
+          "time": "23:00"
+        },
+        {
+          "at": 1798848000,
+          "time": "00:00"
+        },
+        {
+          "at": 1798851600,
+          "time": "01:00"
+        },
+        {
+          "at": 1798855200,
+          "time": "02:00"
+        },
+        {
+          "at": 1798858800,
+          "time": "03:00"
+        },
+        {
+          "at": 1798862400,
+          "time": "04:00"
+        },
+        {
+          "at": 1798866000,
+          "time": "05:00"
+        },
+        {
+          "at": 1798869600,
+          "time": "06:00"
+        },
+        {
+          "at": 1798873200,
+          "time": "07:00"
+        },
+        {
+          "at": 1798876800,
+          "time": "08:00"
+        }
+      ],
+      "days": [
+        {
+          "day": "Sun",
+          "date": "2026-12-27",
+          "tokens": 800000
+        },
+        {
+          "day": "Mon",
+          "date": "2026-12-28",
+          "tokens": 1400000
+        },
+        {
+          "day": "Tue",
+          "date": "2026-12-29",
+          "tokens": 2100000
+        },
+        {
+          "day": "Wed",
+          "date": "2026-12-30",
+          "tokens": 1700000
+        },
+        {
+          "day": "Thu",
+          "date": "2026-12-31",
+          "tokens": 2600000
+        },
+        {
+          "day": "Fri",
+          "date": "2027-01-01",
+          "tokens": 1900000
+        },
+        {
+          "day": "Sat",
+          "date": "2027-01-02",
+          "tokens": 1660000
+        }
+      ],
+      "sessions": [
+        {
+          "id": "r-cache",
+          "agent": "engineering-lead",
+          "title": "Read how the cache works",
+          "tokens": 40000,
+          "last": 1798879080,
+          "last_time": "08:38",
+          "spans": [
+            {
+              "from": 1798876500,
+              "to": 1798879080
+            }
+          ]
+        },
+        {
+          "id": "r-plan",
+          "agent": "ceo",
+          "title": "Hand out the work",
+          "tokens": 40000,
+          "last": 1798877100,
+          "last_time": "08:05",
+          "spans": [
+            {
+              "from": 1798827000,
+              "to": 1798828800
+            },
+            {
+              "from": 1798875600,
+              "to": 1798877100
+            }
+          ]
+        },
+        {
+          "id": "r-parser",
+          "agent": "engineering-lead",
+          "title": "Make the parser faster",
+          "tokens": 40000,
+          "last": 1798876200,
+          "last_time": "07:50",
+          "spans": [
+            {
+              "from": 1798829100,
+              "to": 1798839000
+            },
+            {
+              "from": 1798867200,
+              "to": 1798876200
+            }
+          ]
+        },
+        {
+          "id": "r-orbit",
+          "agent": "client-manager",
+          "title": "Answer Orbit Freight",
+          "tokens": 40000,
+          "last": 1798872900,
+          "last_time": "06:55",
+          "spans": [
+            {
+              "from": 1798871400,
+              "to": 1798872900
+            }
+          ]
+        },
+        {
+          "id": "r-tests",
+          "agent": "quality-reviewer",
+          "title": "Test the parser on old sessions",
+          "tokens": 40000,
+          "last": 1798857600,
+          "last_time": "02:40",
+          "spans": [
+            {
+              "from": 1798839300,
+              "to": 1798847880
+            },
+            {
+              "from": 1798849200,
+              "to": 1798857600
+            }
+          ]
+        }
+      ]
+    },
+    "connected": {
+      "repositories": 1,
+      "github": "someone",
+      "phones": 0,
+      "tools": 0
+    }
+  }
+}

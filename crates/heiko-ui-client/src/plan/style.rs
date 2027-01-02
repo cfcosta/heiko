@@ -39,6 +39,9 @@ pub struct Style {
     pub grow: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_width: Option<u16>,
+    /// Exactly this wide, so that what stands in columns lines up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meter: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -146,4 +149,6 @@ pub enum Alignment {
     Start,
     Center,
     End,
+    /// Each is as high, or in a stack as wide, as the largest.
+    Stretch,
 }

@@ -261,6 +261,18 @@ pub struct TurnUsage {
     pub turns: u32,
 }
 
+/// One charge to a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spend {
+    pub run: String,
+    /// The id of the agent whose session it is.
+    pub agent: Option<String>,
+    pub title: Option<String>,
+    /// Seconds since the epoch.
+    pub at: i64,
+    pub tokens: u64,
+}
+
 /// A run as stored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunRecord {
@@ -457,4 +469,7 @@ pub trait Backend: Debug + Send + Sync {
     /// every write's, its turns', its compactions' and its plugins'
     /// charges.
     async fn tokens_since(&self, owner: OwnerId, since: &str) -> Result<u64>;
+
+    /// What every session was charged from `since` on, oldest first.
+    async fn spent_since(&self, since: &str) -> Result<Vec<Spend>>;
 }

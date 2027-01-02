@@ -11,7 +11,7 @@ t.screen("client_setup_steps recovers from a removed step and leaves clipboard u
 		app:assert_text("This setup step is unavailable.")
 		quiet(app)
 		click(app, "Continue")
-		owner(app, "Issues { view: Board, column: None, filters: {} }")
+		owner(app, ui.FIRST_PAGE)
 		t.equal(ui.find_by_id(app, "composer-input"), nil)
 		t.equal(#app:take_events(), 0)
 		quiet(app)

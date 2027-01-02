@@ -7,7 +7,7 @@ export type Tone = "neutral" | "good" | "warn" | "bad" | "info"
 -- Session marks come from RunDisplay::word in heiko-ui-state.
 export type RunWord = "working" | "done" | "failed" | "stopped"
 export type Spacing = "none" | "small" | "normal" | "large"
-export type Align = "start" | "center" | "end"
+export type Align = "start" | "center" | "end" | "stretch"
 export type Surface = "none" | "card" | "panel" | "inset" | "segmented" | "drop_zone" | "table_head" | "table_row"
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "chip" | "tab" | "segment" | "pill" | "check"
 

@@ -142,6 +142,20 @@ pub enum Node {
         nodes: Vec<GraphNode>,
         edges: Vec<[NodeKey; 2]>,
     },
+    /// Parts of one length beside each other: a bar, a line of time, the
+    /// marks under it.
+    Track {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<NodeKey>,
+        /// What it says to someone who cannot see it.
+        label: String,
+        /// In pixels.
+        height: u16,
+        /// Runs from the bottom up instead of from left to right.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        upright: bool,
+        spans: Vec<TrackSpan>,
+    },
     VirtualList {
         key: NodeKey,
         list: VirtualList,
@@ -197,7 +211,8 @@ impl Node {
             | Self::Rule { key, .. }
             | Self::Badge { key, .. }
             | Self::Row { key, .. }
-            | Self::Stack { key, .. } => key.as_ref(),
+            | Self::Stack { key, .. }
+            | Self::Track { key, .. } => key.as_ref(),
             Self::Button { key, .. }
             | Self::Input { key, .. }
             | Self::Graph { key, .. }
@@ -395,6 +410,23 @@ pub struct GraphNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binding: Option<BindingRef>,
 }
+
+/// A part of a track, in order and without an overlap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrackSpan {
+    pub from: Coordinate,
+    pub to: Coordinate,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub tone: GraphTone,
+    /// Only the label, without a bar behind it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bare: bool,
+}
+
+pub const TRACK_HEIGHTS: std::ops::RangeInclusive<u16> = 2..=320;
 
 /// A graph control's identity includes the graph and the node because
 /// separate graphs can contain the same node ID.
@@ -735,6 +767,36 @@ impl Budget {
                     }
                 }
             }
+            Node::Track {
+                label,
+                height,
+                spans,
+                ..
+            } => {
+                self.charge(label, path)?;
+                if !TRACK_HEIGHTS.contains(height) {
+                    return Err(error(
+                        &format!("{path}.height"),
+                        "a track is 2 to 320 pixels high",
+                    ));
+                }
+                if spans.len() > self.limits.children {
+                    return Err(error(path, "track exceeds its span limit"));
+                }
+                let mut reached = 0.0;
+                for (index, span) in spans.iter().enumerate() {
+                    let at = format!("{path}.spans[{index}]");
+                    let (from, to) = (f64::from(span.from), f64::from(span.to));
+                    if from < reached || to < from {
+                        return Err(error(
+                            &at,
+                            "track spans must be in order, without an overlap",
+                        ));
+                    }
+                    reached = to;
+                    self.charge(span.label.as_deref().unwrap_or(""), &at)?;
+                }
+            }
             Node::Footer { footer, content } => {
                 self.check(
                     content,
@@ -890,6 +952,7 @@ impl Budget {
             ("surface", style.surface.is_none() || layout),
             ("grow", style.grow.is_none() || layout || text || button),
             ("max_width", style.max_width.is_none() || layout),
+            ("width", style.width.is_none() || layout),
             ("meter", style.meter.is_none() || text),
             ("stick_bottom", style.stick_bottom.is_none() || layout),
             ("reveal", style.reveal.is_none() || layout),
@@ -1081,6 +1144,61 @@ mod tests {
             Plan::new(press(text("ask"), text("Orbit")), Limits::default())
                 .unwrap_err();
         assert_eq!(failure.path, "plan.children[0].press");
+    }
+
+    fn track(height: u16, spans: &[(f64, f64)]) -> Node {
+        Node::Track {
+            key: None,
+            label: "Work of ceo".to_owned(),
+            height,
+            upright: false,
+            spans: spans
+                .iter()
+                .map(|(from, to)| TrackSpan {
+                    from: (*from).try_into().unwrap(),
+                    to: (*to).try_into().unwrap(),
+                    label: None,
+                    tone: GraphTone::default(),
+                    bare: false,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_spans_of_a_track_are_in_order() {
+        let checked =
+            |node| Plan::new(stack(vec![node]), Limits::default()).map(drop);
+        let touching = track(8, &[(0.0, 0.5), (0.5, 0.5), (0.5, 1.0)]);
+        assert!(checked(touching).is_ok());
+        assert!(checked(track(8, &[])).is_ok());
+        for (node, path) in [
+            (track(1, &[]), "plan.children[0].height"),
+            (track(321, &[]), "plan.children[0].height"),
+            (
+                track(8, &[(0.0, 0.5), (0.4, 0.6)]),
+                "plan.children[0].spans[1]",
+            ),
+            (track(8, &[(0.5, 0.4)]), "plan.children[0].spans[0]"),
+        ] {
+            assert_eq!(checked(node).unwrap_err().path, path);
+        }
+    }
+
+    /// Any spans are taken exactly when none starts before the last ends.
+    #[hegel::test(test_cases = 200)]
+    fn a_track_takes_only_spans_that_do_not_overlap(tc: TestCase) {
+        let point = || gs::integers::<u32>().max_value(20);
+        let spans: Vec<(f64, f64)> = tc
+            .draw(gs::vecs(gs::tuples!(point(), point())).max_size(4))
+            .into_iter()
+            .map(|(a, b)| (f64::from(a) / 20.0, f64::from(b) / 20.0))
+            .collect();
+        let edges: Vec<f64> = spans.iter().flat_map(|s| [s.0, s.1]).collect();
+        assert_eq!(
+            Plan::new(track(8, &spans), Limits::default()).is_ok(),
+            edges.is_sorted()
+        );
     }
 
     #[test]

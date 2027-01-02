@@ -101,8 +101,7 @@ pub(super) fn apply(
             }
         }
         SetupDispatchEvent::PairFlowDone => {
-            let route = state.with_workspace(|ws| Route::default_for(ws.owner));
-            state.navigate_workspace(route);
+            state.navigate_workspace(Route::company());
         }
         SetupDispatchEvent::PhonesSetAllowed { allowed } => {
             phones_management::allow(state, allowed)

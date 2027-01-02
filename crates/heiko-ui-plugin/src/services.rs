@@ -70,6 +70,10 @@ pub mod names {
     /// Shared host-managed GitHub API transport (`heiko_net::github::GithubTransport`, ADR 0095).
     pub const GITHUB_TRANSPORT: &str = "heiko.github-transport";
 
+    /// How many phones are paired
+    /// (`Arc<dyn crate::phones::PairedPhones>`).
+    pub const PAIRED_PHONES: &str = "heiko.paired-phones";
+
     /// Every service the host offers by name.
     pub const ALL: &[&str] = &[
         WORKSPACE_DIR,
@@ -91,6 +95,7 @@ pub mod names {
         CLIENT_SERVICES,
         AGENTS,
         ISSUE_TRACKER,
+        PAIRED_PHONES,
         AGENT_DIRECTORY,
         AGENT_KEYS,
         DECIDE_KEY,

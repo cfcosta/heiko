@@ -773,6 +773,13 @@ impl Backend for Flaky {
     ) -> heiko_store::Result<u64> {
         self.track(self.inner.tokens_since(owner, since)).await
     }
+
+    async fn spent_since(
+        &self,
+        since: &str,
+    ) -> heiko_store::Result<Vec<heiko_store::Spend>> {
+        self.track(self.inner.spent_since(since)).await
+    }
 }
 
 // The model.

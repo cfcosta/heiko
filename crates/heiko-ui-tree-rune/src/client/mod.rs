@@ -4,6 +4,7 @@ mod controls;
 mod graph;
 mod layout;
 mod marks;
+mod track;
 
 #[cfg(test)]
 mod tests;
@@ -562,6 +563,13 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 controls,
                 shortcuts,
             )?,
+            Node::Track {
+                label,
+                height,
+                upright,
+                spans,
+                ..
+            } => self.render_track(label, *height, *upright, spans),
             Node::Press {
                 press,
                 selected,

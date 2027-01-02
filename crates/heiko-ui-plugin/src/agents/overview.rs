@@ -49,6 +49,9 @@ impl Allowance {
 /// The host plugin's name, for both its halves.
 pub const NAME: &str = "heiko-agents";
 
+/// The app that is heiko's first page (ADR 0098).
+pub const COMPANY_APP: &str = "company";
+
 /// The settings target is also the workspace selected by navigation.
 pub fn settings_link(agent: AgentId) -> crate::Link {
     crate::Link::page("settings").param("owner", agent.scope().to_string())

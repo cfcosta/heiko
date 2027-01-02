@@ -14,7 +14,7 @@ local families = {
 	Conversations = "conversations",
 	Plugin = "plugins-memory plugins-compaction memory memory-you memory-note memory-agent "
 		.. "skills mcp plugins-yours plugins-yours-entry agents agent-new outputs-page phones "
-		.. "app app-alone app-busy app-chat",
+		.. "company company-question app app-alone app-busy app-chat",
 	Plugins = "plugins",
 	Models = "models",
 	Accounts = "accounts",
@@ -52,7 +52,7 @@ local function setup(app, name)
 		t.equal(#app:take_events(), 0)
 	elseif name == "github" or name == "github-signed-in" or name == "token" then
 		click(app, "Cancel")
-		app:assert_route("Home")
+		app:assert_route(ui.FIRST_PAGE)
 	elseif name == "model-signed-in" then
 		click(app, "Open your company")
 		t.equal(string.match(app:route(), "^Setup"), nil)
@@ -76,7 +76,7 @@ local function pair_step(app, name)
 		app:assert_route("Pair(Welcome)")
 	elseif name == "pair-paired" then
 		click(app, "Done")
-		app:assert_route("Home")
+		app:assert_route(ui.FIRST_PAGE)
 	elseif name == "pair-unreachable" or name == "outbox" then
 		click(app, "Enter address")
 		app:assert_route("Pair(Address)")

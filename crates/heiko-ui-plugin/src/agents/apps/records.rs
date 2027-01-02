@@ -95,7 +95,9 @@ fn first_words<'a>(pieces: impl IntoIterator<Item = &'a Piece>) -> String {
             | Piece::Mono { text }
             | Piece::Badge { text, .. } => text,
             Piece::Prose { markdown } => markdown,
+            Piece::Title { text, .. } | Piece::Item { title: text, .. } => text,
             Piece::Button { label, .. }
+            | Piece::Tile { label, .. }
             | Piece::Metric { label, .. }
             | Piece::Switch { label, .. } => label.as_str(),
             Piece::Disclosure { title, .. } => title.as_str(),
@@ -135,6 +137,24 @@ fn visit<'a>(piece: &'a Piece, under: &str, out: &mut Vec<Drawn<'a>>) {
                     whole_page: false,
                     title: first_words(children),
                     content: shown(&(under, children)),
+                });
+            }
+            for child in children {
+                visit(child, under, out);
+            }
+        }
+        Piece::Item {
+            title,
+            record,
+            children,
+            ..
+        } => {
+            if let Some(record) = record {
+                out.push(Drawn {
+                    record,
+                    whole_page: false,
+                    title: title.lines().next().unwrap_or_default().to_owned(),
+                    content: shown(&(under, piece)),
                 });
             }
             for child in children {
@@ -197,7 +217,9 @@ impl Page {
                 content: shown(&self.body),
             });
         }
-        visit(&self.body, "", &mut out);
+        for piece in std::iter::once(&self.body).chain(&self.aside) {
+            visit(piece, "", &mut out);
+        }
         out
     }
 

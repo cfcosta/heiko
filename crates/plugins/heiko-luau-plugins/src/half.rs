@@ -93,6 +93,24 @@ impl heiko_ui_plugin::luau::LuauPackages for LuauPackageRuntime {
                 >)
         })
     }
+
+    fn shipped_app(
+        &self,
+        name: &'static str,
+    ) -> heiko_ui_plugin::registry::HostFuture<
+        '_,
+        Result<heiko_ui_plugin::agents::authored::Modules, String>,
+    > {
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                let apps = crate::packages::find()?.join(crate::packages::APPS);
+                let app = crate::packages::example_from(&apps, name)?;
+                Ok(app.files.into_iter().collect())
+            })
+            .await
+            .map_err(|error| error.to_string())?
+        })
+    }
 }
 
 /// The published versions available to this session and its owner.

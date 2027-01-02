@@ -79,8 +79,18 @@ impl Route {
     /// Default landing route for a workspace owner.
     pub fn default_for(owner: heiko_ui_plugin::OwnerId) -> Self {
         match owner {
-            heiko_ui_plugin::OwnerId::Nobody => Self::board(),
+            heiko_ui_plugin::OwnerId::Nobody => Self::company(),
             heiko_ui_plugin::OwnerId::Agent(_) => Self::Home,
+        }
+    }
+
+    /// heiko's first page: the Company app.
+    pub fn company() -> Self {
+        use heiko_ui_plugin::agents::{COMPANY_APP, NAME};
+        Self::Plugin {
+            plugin: NAME.to_owned(),
+            page: "app".to_owned(),
+            params: [("app".to_owned(), COMPANY_APP.to_owned())].into(),
         }
     }
 

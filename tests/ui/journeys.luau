@@ -129,7 +129,7 @@ t.screen("desktop onboarding recovers from repository and clone failures and ope
 	app:click("Sign in with ChatGPT")
 	host:step()
 	app:click("Open your company")
-	app:assert_route("Home")
+	app:assert_route(ui.FIRST_PAGE)
 	for _, event in app:take_events() do assert(event ~= "RefreshRepos") end
 	app:click("Repositories")
 	app:click("Add a repository")
@@ -178,13 +178,13 @@ t.screen("desktop chat journey opens, switches, steers, and cancels runs", funct
 	})
 	host:push_catalog()
 
-	-- Setup ends in the agent's chat.
+	-- Setup ends on the company's first page.
 	app:click("Open your company")
-	app:assert_route("Home")
-	-- The agent starts two changes. Neither takes you away from its chat.
+	app:assert_route(ui.FIRST_PAGE)
+	-- The agent starts two changes. Neither takes you away from the page.
 	host:start("Add rate limiting to API")
 	host:start("Update API changelog")
-	app:assert_route("Home")
+	app:assert_route(ui.FIRST_PAGE)
 
 	-- Both runs appear in the sidebar and clicking switches between them.
 	assert(ui.find_button(app, "Add rate limiting to API") ~= nil, "expected scripted-1 in sidebar")
@@ -224,12 +224,12 @@ t.screen("phone onboarding clones a selected repository and opens the workspace"
 
 	local host = ScriptedHost.new(app, "phone", { signed_in = false, pull_requests = true })
 
-	-- ChatGPT sign-in, then the agent's chat.
+	-- ChatGPT sign-in, then the company's first page.
 	app:click("Sign in with ChatGPT")
 	host:step()
 	app:assert_layout_clean()
 	app:click("Open your company")
-	app:assert_route("Home")
+	app:assert_route(ui.FIRST_PAGE)
 	for _, event in app:take_events() do assert(event ~= "RefreshRepos") end
 	app:click("More")
 	app:click("Repositories")
@@ -266,13 +266,13 @@ t.screen("phone chat journey opens, switches, steers, and cancels runs", functio
 	})
 	host:push_catalog()
 
-	-- Setup ends in the agent's chat.
+	-- Setup ends on the company's first page.
 	app:click("Open your company")
-	app:assert_route("Home")
-	-- The agent starts two changes. Neither takes you away from its chat.
+	app:assert_route(ui.FIRST_PAGE)
+	-- The agent starts two changes. Neither takes you away from the page.
 	host:start("Fix safe area inset")
 	host:start("Polish touch targets")
-	app:assert_route("Home")
+	app:assert_route(ui.FIRST_PAGE)
 	app:assert_layout_clean()
 
 	-- Open phone drawer via bottom More tab and select run 1.

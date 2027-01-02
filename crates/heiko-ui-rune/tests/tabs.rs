@@ -23,7 +23,9 @@ use crate::common::{
 };
 
 const SIZES: [&str; 3] = ["App only", "App and chat", "Chat only"];
-const COMPOSER: &str = "Message in the chat of customers";
+/// Who answers, which only the chat says in words. An app on its own has
+/// one line to ask in.
+const CHAT: &str = "sales answers";
 const SALES: &str = "agent-0199b283-f06a-722b-8c75-476700ee1003";
 
 fn app(id: &str) -> Value {
@@ -68,6 +70,13 @@ fn catalog(apps: &[&str]) -> HostUpdate {
         .into(),
     );
     HostUpdate::catalog(catalog)
+}
+
+fn chat_shows(runner: &RuneScreenRunner) -> bool {
+    runner
+        .elements()
+        .iter()
+        .any(|el| !el.exiting && el.text.as_deref() == Some(CHAT))
 }
 
 fn runner(size: (f32, f32), runs: usize) -> RuneScreenRunner {
@@ -208,7 +217,7 @@ fn an_app_and_its_chat_share_the_tab_in_three_sizes() {
                 .iter()
                 .any(|el| !el.exiting && el.label.as_deref() == Some(label))
         };
-        (has("Due"), has(COMPOSER))
+        (has("Due"), chat_shows(runner))
     };
     click_label(&mut runner, "customers");
     assert_eq!(shows(&runner), (true, true));
@@ -232,12 +241,7 @@ fn a_narrow_window_shows_one_half_of_a_tab() {
     click_label(&mut runner, "customers");
     assert!(button_by_label(&runner, "App and chat").is_none());
     click_label(&mut runner, "Chat only");
-    assert!(
-        runner
-            .elements()
-            .iter()
-            .any(|el| { !el.exiting && el.label.as_deref() == Some(COMPOSER) })
-    );
+    assert!(chat_shows(&runner));
 }
 
 /// Which device's tabs were saved.
@@ -275,16 +279,10 @@ fn a_phone_shows_an_app_or_its_chat() {
     let shown = route(&runner);
     assert!(matches!(&shown, Route::Plugin { page, .. } if page == "app"));
     assert!(button_by_label(&runner, "App and chat").is_none());
-    let composer = |runner: &RuneScreenRunner| {
-        runner
-            .elements()
-            .iter()
-            .any(|el| !el.exiting && el.label.as_deref() == Some(COMPOSER))
-    };
-    assert!(!composer(&runner));
+    assert!(!chat_shows(&runner));
     click_label(&mut runner, "Chat only");
-    assert!(composer(&runner));
+    assert!(chat_shows(&runner));
     assert_eq!(route(&runner), shown);
     click_label(&mut runner, "App only");
-    assert!(!composer(&runner));
+    assert!(!chat_shows(&runner));
 }

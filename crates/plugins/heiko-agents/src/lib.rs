@@ -96,6 +96,8 @@ pub const COMMAND: &str = "agent";
 /// The file at an agent's root that declares what wakes it.
 pub const ENTRY: &str = Program::ROOT.entry;
 
+pub use heiko_ui_plugin::agents::COMPANY_APP;
+
 /// The default lead agent name provisioned automatically when no agents exist.
 pub const DEFAULT_LEAD_NAME: &str = "ceo";
 

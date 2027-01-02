@@ -179,7 +179,11 @@ impl Input {
             native_slots::app_chat::AppChatBody::capture(state, view)
         });
         let app_composer_slot = app_view.and_then(|view| {
-            native_slots::app_chat::AppChatComposer::capture(state, view)
+            native_slots::app_chat::AppChatComposer::capture(
+                state,
+                view,
+                !chat_shows,
+            )
         });
         let ui_state::Captured {
             snapshot: mut ui_state,
