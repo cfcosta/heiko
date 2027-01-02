@@ -284,7 +284,9 @@ t.case("a handoff sends the explicit brief and reads the host receipt", function
 	t.equal(received.recipient, sent.recipient)
 	t.equal(received.status, { kind = "filed", issue = "is-abc1" })
 	local request = { sender = "owner", key = "login-42" }
-	t.equal(run:tool("agent_reply", { request = request, summary = "Fixed" }), { submitted = true })
+	local sent = run:tool("agent_reply", { request = request, summary = "Fixed" })
+	t.equal(sent.submitted, true)
+	t.contains(sent.next, "issue_propose")
 end)
 
 t.case("save_skill writes one private procedure with quoted frontmatter", function()

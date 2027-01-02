@@ -27,7 +27,8 @@ Picture the person opening the app on a busy day, on a computer and on a phone.
 - Let them act where they look: mark it paid in its row, and do not send them to another page for it.
 - Ask only for fields the task needs, and fill in what can be known, such as today's date.
 - Leave out text that explains the app, invented sample records, and numbers that nobody will use. When it is empty, say in one line what to add first.
-- A dashboard shows what the data says. If something is not measured yet, leave it out.
+- A dashboard is read in sentences, not in counters: what was finished lately, what is going on now and who does it, what waits on the person, and what comes next, each by its title and its agent. Four boxes that say 0 tell them nothing. Use a number for what they would compare from day to day, and show a count only when it is not zero. Leave out what is not measured.
+- Put everything a first look needs on one page. Add a page for the details of it, and not for a second list of the same things.
 
 `app_test` returns the view as the person will see it. Read it with real records in it and with none, before you publish.
 
@@ -127,7 +128,7 @@ return tools.agent_handoff({
 ## Worked examples
 
 - `customers`: a customer list, sales pipeline, and daily follow-ups.
-- `team-console`: a live agent activity dashboard subscribing to `reads` (`agents`, `notices`, `schedules`, `handoffs`, `issues`, `mcp`) and controlling agents, notices, and issues via returned `effects`.
+- `team-console`: how to read and control the team live. Take its code for that, and lay out your own page for what the person asked. It subscribes to `reads` (`agents`, `notices`, `schedules`, `handoffs`, `issues`, `mcp`) and controls agents, notices and issues with returned `effects`.
 
 Load an example from the skill in Codemode. Read the modules and tests, then adapt them to the workflow the person requested. If the person wants a reminder when follow-ups are due, publish the app first, then load the `due-follow-ups` program example that the `heiko-agents` skill describes in its guide to programs.
 

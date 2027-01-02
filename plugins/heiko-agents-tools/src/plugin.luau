@@ -421,13 +421,24 @@ return heiko.plugin({
 
 		agent_reply = {
 			description = "Return a result to the sender of an assigned local issue. Pass the event's request unchanged. "
-				.. "One answer per issue. Repeating the same answer is safe. This leaves the issue status to its tracker.",
+				.. "One answer per issue. Repeating the same answer is safe. Then move the issue to done with issue_propose.",
 			parameters = author.object({
 				request = author.request,
 				summary = author.summary,
 			}, { "request", "summary" }),
-			output_schema = author.submitted,
-			call = forward(cmd.agents.reply),
+			output_schema = author.object(
+				{ submitted = heiko.schema.boolean(), next = heiko.schema.string() },
+				{ "submitted", "next" }
+			),
+			call = function(args)
+				local sent = heiko.await(cmd.agents.reply(args))
+				return {
+					submitted = sent.submitted,
+					-- The tracker is another plugin's, and an issue left open
+					-- shows the person work that nobody does.
+					next = "If the work is finished, move its issue to done with issue_propose.",
+				}
+			end,
 		},
 
 		agent_receipt = {

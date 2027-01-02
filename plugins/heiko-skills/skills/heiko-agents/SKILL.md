@@ -58,7 +58,7 @@ return tools.agent_reply({
 })
 ```
 
-Say what is different now, what you checked and what is still open. Make a sensible choice yourself when the brief leaves something out, and name the choice. Reply that you are blocked only when you cannot go on. Each handoff takes one answer, so if you gave parts of it to others, wait for them and answer once with the whole. Their results arrive with a list, `you_still_owe`, of the requests that wait for you. Close the issue separately: closing it sends nothing.
+Say what is different now, what you checked and what is still open. Make a sensible choice yourself when the brief leaves something out, and name the choice. Reply that you are blocked only when you cannot go on. Each handoff takes one answer, so if you gave parts of it to others, wait for them and answer once with the whole. Their results arrive with a list, `you_still_owe`, of the requests that wait for you. Then move the issue to done. Do both: the answer leaves the issue open, and closing the issue sends nothing.
 
 ## Hire
 
