@@ -51,7 +51,7 @@ return tools.workspace_save(draft).revision
     {
         let mut forge = forge.lock().unwrap();
         assert_eq!(forge.reads[0].kind, github::Kind::Pull);
-        assert_eq!(forge.reads[0].number.get(), 42);
+        assert_eq!(forge.reads[0].number.unwrap().get(), 42);
         forge.grants.clear();
         forge.answer["checks"] = json!("passed");
     }
@@ -129,7 +129,7 @@ return tools.program_publish(tools.workspace_save(draft).revision)
     {
         let mut forge = forge.lock().unwrap();
         assert_eq!(forge.reads[0].kind, github::Kind::Issue);
-        assert_eq!(forge.reads[0].number.get(), 7);
+        assert_eq!(forge.reads[0].number.unwrap().get(), 7);
         forge.answer["state"] = json!("closed");
     }
     f.clock.advance(900);

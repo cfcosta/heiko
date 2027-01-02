@@ -39,6 +39,16 @@ pub enum Caller {
 pub enum Kind {
     Issue,
     Pull,
+    WorkflowRuns,
+    Issues,
+    Pulls,
+    Releases,
+}
+
+impl Kind {
+    pub fn is_single_item(self) -> bool {
+        matches!(self, Self::Issue | Self::Pull)
+    }
 }
 
 /// The same item number must reach the forge and round-trip through Luau.
@@ -65,11 +75,126 @@ impl TryFrom<u64> for Number {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "RawRead")]
 pub struct Read {
     pub repo: RepositoryName,
     pub kind: Kind,
-    pub number: Number,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRead {
+    repo: RepositoryName,
+    kind: Kind,
+    #[serde(default)]
+    number: Option<Number>,
+    #[serde(default)]
+    workflow: Option<String>,
+    #[serde(default)]
+    branch: Option<String>,
+    #[serde(default)]
+    event: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    labels: Option<Vec<String>>,
+    #[serde(default)]
+    assignee: Option<String>,
+    #[serde(default)]
+    base: Option<String>,
+    #[serde(default)]
+    limit: Option<u32>,
+}
+
+impl TryFrom<RawRead> for Read {
+    type Error = &'static str;
+
+    fn try_from(raw: RawRead) -> Result<Self, Self::Error> {
+        if raw.kind.is_single_item() {
+            if raw.number.is_none() {
+                return Err(
+                    "GitHub `issue` and `pull` reads require a positive `number`",
+                );
+            }
+            if raw.workflow.is_some()
+                || raw.branch.is_some()
+                || raw.event.is_some()
+                || raw.status.is_some()
+                || raw.state.is_some()
+                || raw.labels.is_some()
+                || raw.assignee.is_some()
+                || raw.base.is_some()
+                || raw.limit.is_some()
+            {
+                return Err(
+                    "Single-item GitHub reads do not take collection filters",
+                );
+            }
+        } else if raw.number.is_some() {
+            return Err("Collection GitHub polls do not take `number`");
+        }
+        Ok(Self {
+            repo: raw.repo,
+            kind: raw.kind,
+            number: raw.number,
+            workflow: raw.workflow,
+            branch: raw.branch,
+            event: raw.event,
+            status: raw.status,
+            state: raw.state,
+            labels: raw.labels,
+            assignee: raw.assignee,
+            base: raw.base,
+            limit: raw.limit,
+        })
+    }
+}
+
+impl Read {
+    /// Human-readable label shown in **Triggers and timers**.
+    pub fn describe(&self) -> String {
+        match self.kind {
+            Kind::Pull => format!(
+                "GitHub PR {}#{}",
+                self.repo,
+                self.number.map_or(0, Number::get)
+            ),
+            Kind::Issue => format!(
+                "GitHub issue {}#{}",
+                self.repo,
+                self.number.map_or(0, Number::get)
+            ),
+            Kind::WorkflowRuns => match self.workflow.as_deref() {
+                Some(wf) => format!("GitHub workflows {} ({wf})", self.repo),
+                None => format!("GitHub workflows {}", self.repo),
+            },
+            Kind::Issues => format!("GitHub issues {}", self.repo),
+            Kind::Pulls => format!("GitHub PRs {}", self.repo),
+            Kind::Releases => format!("GitHub releases {}", self.repo),
+        }
+    }
 }
 
 /// A proposal is bound to one prepared revision and base. The same id
@@ -425,5 +550,52 @@ impl Operation {
             | Self::ReposCompare { repo, .. } => Some(repo),
             Self::SearchIssues { .. } => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn read_validates_single_item_and_collection_feed_shapes() {
+        let pr: Read = serde_json::from_value(json!({
+            "repo": "acme/widgets",
+            "kind": "pull",
+            "number": 42,
+        }))
+        .unwrap();
+        assert_eq!(pr.describe(), "GitHub PR acme/widgets#42");
+
+        let wf: Read = serde_json::from_value(json!({
+            "repo": "acme/widgets",
+            "kind": "workflow_runs",
+            "workflow": "ci.yml",
+            "branch": "main",
+            "status": "completed",
+        }))
+        .unwrap();
+        assert_eq!(wf.describe(), "GitHub workflows acme/widgets (ci.yml)");
+        assert!(wf.number.is_none());
+
+        // Single-item read without number fails.
+        assert!(
+            serde_json::from_value::<Read>(json!({
+                "repo": "acme/widgets",
+                "kind": "issue",
+            }))
+            .is_err()
+        );
+        // Collection feed with number fails.
+        assert!(
+            serde_json::from_value::<Read>(json!({
+                "repo": "acme/widgets",
+                "kind": "releases",
+                "number": 1,
+            }))
+            .is_err()
+        );
     }
 }

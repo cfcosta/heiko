@@ -189,7 +189,7 @@ mod tests {
         let request = json!({"repo":"team/api","kind":"pull","number":42});
         assert!(parse("github", request.clone()).is_err());
         assert!(
-            matches!(repository("github", request.clone()),Ok(InboxCommand::Github(read)) if read.number.get()==42)
+            matches!(repository("github", request.clone()),Ok(InboxCommand::Github(read)) if read.number.map(heiko_ui_plugin::agents::github::Number::get)==Some(42))
         );
         for (field, value) in [
             ("repo", json!("team/api/other")),

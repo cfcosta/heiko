@@ -16,8 +16,8 @@ use crate::{poll::Polled, resource::Watched, state::Kept};
 pub enum PollSource {
     /// A read-only snapshot of an app in this agent's own workspace.
     App(AppId),
-    /// One pull request or issue in a repository granted for GitHub reads.
-    Github(github::Read),
+    /// One pull request, issue, or collection feed in a repository granted for GitHub reads.
+    Github(Box<github::Read>),
     /// A tool call, with optional JSON arguments.
     Tool {
         name: String,

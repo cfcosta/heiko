@@ -178,7 +178,7 @@ impl WatcherPool {
     }
 }
 
-use heiko_ui_plugin::agents::{PollStatus, github};
+use heiko_ui_plugin::agents::PollStatus;
 
 use crate::{PollSource, Trigger, TriggerKind, registry::Declaration};
 
@@ -187,13 +187,7 @@ impl crate::Poll {
         let state = state.filter(|p| p.matches(self));
         let source = match &self.poll {
             PollSource::App(app) => format!("{} app", app.as_str()),
-            PollSource::Github(read) => {
-                let kind = match read.kind {
-                    github::Kind::Pull => "PR",
-                    github::Kind::Issue => "issue",
-                };
-                format!("GitHub {kind} {}#{}", read.repo, read.number.get())
-            }
+            PollSource::Github(read) => read.describe(),
             PollSource::Tool { name, .. } => format!("tool {name}"),
         };
         PollStatus {

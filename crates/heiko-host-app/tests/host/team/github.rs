@@ -3,7 +3,7 @@ use std::{sync::Arc, time::Duration};
 
 use heiko_ui_plugin::{
     agents::{
-        github::{Caller, Kind, Read},
+        github::{Caller, Read},
         work::RepositoryPermission,
     },
     forge::{Checks, Forge, OpenPull, PullState, ReviewDecision},
@@ -107,11 +107,12 @@ fn github_reads_require_the_same_grant_from_dispatch_to_delivery() {
     let (host, channels) = host.drive(events);
     let grant = |allow| set_read(&host, milo, allow);
     let chats = host.conversations();
-    let pull = Read {
-        repo: REPO_NAME.parse().unwrap(),
-        kind: Kind::Pull,
-        number: opened.number.get().try_into().unwrap(),
-    };
+    let pull: Read = serde_json::from_value(json!({
+        "repo": REPO_NAME,
+        "kind": "pull",
+        "number": opened.number.get(),
+    }))
+    .unwrap();
     let read = |caller| host.block_on(chats.github(caller, pull.clone()));
     let program = Caller::Program(milo);
     let before = forge.asked();

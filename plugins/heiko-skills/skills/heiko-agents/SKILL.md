@@ -143,14 +143,19 @@ Include the example’s `tests/follow-ups.luau`, then save, test and publish. Ch
 - Any poll can use `notify(snapshot)` to send a notice directly without waking you. Return `nil` to stay quiet or `{key = snapshot.today, text = "..."}` to send on the first occurrence, even on the first poll. Both strings must be nonempty. The key may contain up to 256 bytes and the text up to 4,000 characters. Heiko remembers the latest 10,000 keys. Test with `local agent = t.agent({})` and `agent:notice("followup", snapshot)`, which returns the text or `nil` for silent or repeated results.
 - Omit trigger fields `items` and `key` when using `notify`. To wake yourself for new app records, supply `items(snapshot)` and a stable `key` instead. The first poll establishes a baseline. Later polls wake you for new keys.
 
-## Follow a GitHub pull request or issue
+## Follow GitHub workflows, issues, pull requests, and releases
 
-In your Inbox, use the exact repository name from `tools.agent_repositories({}).github`. If it is missing, ask the person to turn on **Read GitHub** for the exact remote name under **Agent settings → GitHub reads**. This grant is separate from local checkout access.
+In your Inbox, check `tools.agent_repositories({}).github` (read-granted remotes) and `github_grants` (per-repo `read`, `issues_write`, `actions_write` flags). If a repository is missing, ask the person to turn on the needed switches under **Agent settings → GitHub**. These grants are separate from local checkout access.
 
-Load `tools.skill_example({name = "heiko-agents", example = "pr-checks"})`. Set the repository and PR number in `programs/pr-checks.luau` and merge its trigger and tests into your program. Every 15 minutes it checks one open PR and sends a notice once per commit and outcome (passed or failed), without waking you. Remove the trigger when tracking ends.
+In scripts, use the built-in `github` global directly (`github.issues.*`, `github.pulls.*`, `github.actions.*`, `github.repos.*`, `github.search.*`). For example, `github.actions.runs(repo, {workflow = "ci.yml", branch = "main", limit = 5})` lists recent workflow runs and `github.actions.job_logs(repo, job_id, {tail_lines = 120})` fetches tailed logs (with oversized logs spilled to an artifact).
 
-- `poll = {github = {repo = "acme/widgets", kind = "pull", number = 42}}` supplies `repo`, `number`, `state`, `head_sha`, `mergeable`, `review` and `checks` (none, running, passed or failed).
-- Use `kind = "issue"` for `repo`, `number`, `title`, `body`, `state` and `url`. To wake on new items, project the snapshot into a list with `items` and supply a stable `key` instead of `notify`.
+For persistent triggers, load an example with `tools.skill_example({name = "heiko-agents", example = ...})`: `pr-checks` (single PR checks), `ci-watch` (failing workflow runs on a branch), or `issue-watch` (new labeled issues).
+
+- `poll = {github = {repo = "acme/widgets", kind = "workflow_runs", workflow = "ci.yml", branch = "main", status = "completed"}}` supplies `{repo, runs = {...}}`.
+- `poll = {github = {repo = "acme/widgets", kind = "issues", state = "open", labels = {"bug"}}}` supplies `{repo, issues = {...}}`.
+- `poll = {github = {repo = "acme/widgets", kind = "pulls", state = "open", base = "main"}}` supplies `{repo, pulls = {...}}`.
+- `poll = {github = {repo = "acme/widgets", kind = "releases"}}` supplies `{repo, releases = {...}}`.
+- Single-item polls also work: `kind = "pull"` with `number` supplies `repo`, `number`, `state`, `head_sha`, `mergeable`, `review` and `checks`; `kind = "issue"` with `number` supplies `repo`, `number`, `title`, `body`, `state` and `url`.
 
 Use synthetic snapshots in tests. Offline tests need no grant. Program test and publish check the grant without contacting GitHub. Each scheduled read checks access again.
 

@@ -95,52 +95,215 @@ impl Host {
             }
         };
         let grant = self.github_grant(agent, &read.repo)?;
-        let forge = self
-            .forge()
-            .filter(|forge| {
-                forge.id().is_github() && forge.permits_agent_requests()
-            })
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "Enable the built-in GitHub connection to read this repository"
-                )
-            })?;
         let repo = read.repo.as_str();
-        let number = read.number.get();
-        // Never expose a transport error, signed URL or forge diagnostic in
-        // an agent's prompt or persistent poll status.
-        let unavailable = |_| {
-            anyhow::anyhow!(
-                "Could not read {repo}#{number}. Check the number and the GitHub connection."
-            )
-        };
         let value = match read.kind {
-            Kind::Issue => {
-                let issue = forge
-                    .fetch_issue(repo, number)
-                    .await
-                    .map_err(unavailable)?;
-                let url = format!("https://github.com/{repo}/issues/{number}");
-                anyhow::ensure!(
-                    issue.number == number
-                        && issue.url.eq_ignore_ascii_case(&url),
-                    "GitHub returned another issue"
-                );
-                json!({
-                    "repo":repo, "number":number, "title":issue.title, "body":issue.body,
-                    "state":issue.state, "url":url,
-                })
+            Kind::Issue | Kind::Pull => {
+                let forge = self
+                    .forge()
+                    .filter(|forge| {
+                        forge.id().is_github()
+                            && forge.permits_agent_requests()
+                    })
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "Enable the built-in GitHub connection to read this repository"
+                        )
+                    })?;
+                let number = read
+                    .number
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("Missing GitHub item number")
+                    })?
+                    .get();
+                // Never expose a transport error, signed URL or forge
+                // diagnostic in an agent's prompt or persistent poll status.
+                let unavailable = |_| {
+                    anyhow::anyhow!(
+                        "Could not read {repo}#{number}. Check the number and the GitHub connection."
+                    )
+                };
+                match read.kind {
+                    Kind::Issue => {
+                        let issue = forge
+                            .fetch_issue(repo, number)
+                            .await
+                            .map_err(unavailable)?;
+                        let url = format!(
+                            "https://github.com/{repo}/issues/{number}"
+                        );
+                        anyhow::ensure!(
+                            issue.number == number
+                                && issue.url.eq_ignore_ascii_case(&url),
+                            "GitHub returned another issue"
+                        );
+                        json!({
+                            "repo": repo,
+                            "number": number,
+                            "title": issue.title,
+                            "body": issue.body,
+                            "state": issue.state,
+                            "url": url,
+                        })
+                    }
+                    Kind::Pull => {
+                        let pull = forge
+                            .pull_status(repo, number, None)
+                            .await
+                            .map_err(unavailable)?;
+                        json!({
+                            "repo": repo,
+                            "number": number,
+                            "state": pull.state,
+                            "head_sha": pull.head_sha,
+                            "mergeable": pull.mergeable,
+                            "review": pull.review,
+                            "checks": pull.checks,
+                        })
+                    }
+                    _ => unreachable!(),
+                }
             }
-            Kind::Pull => {
-                let pull = forge
-                    .pull_status(repo, number, None)
-                    .await
-                    .map_err(unavailable)?;
-                json!({
-                    "repo":repo, "number":number, "state":pull.state,
-                    "head_sha":pull.head_sha, "mergeable":pull.mergeable,
-                    "review":pull.review, "checks":pull.checks,
-                })
+            Kind::WorkflowRuns
+            | Kind::Issues
+            | Kind::Pulls
+            | Kind::Releases => {
+                let transport = self.github_transport()?;
+                let scope = format!("poll:{agent}");
+                let cancel = CancellationToken::new();
+                let limit = clamp_limit(read.limit);
+                let unavailable = |_| {
+                    anyhow::anyhow!(
+                        "Could not poll GitHub for {repo}. Check the repository name and GitHub connection."
+                    )
+                };
+                match read.kind {
+                    Kind::WorkflowRuns => {
+                        let path = match read
+                            .workflow
+                            .as_deref()
+                            .filter(|w| !w.is_empty())
+                        {
+                            Some(wf) => format!(
+                                "/repos/{repo}/actions/workflows/{}/runs",
+                                percent_encode(wf)
+                            ),
+                            None => format!("/repos/{repo}/actions/runs"),
+                        };
+                        let mut query = BTreeMap::new();
+                        query.insert("per_page".into(), limit.to_string());
+                        if let Some(v) = &read.branch {
+                            query.insert("branch".into(), v.clone());
+                        }
+                        if let Some(v) = &read.event {
+                            query.insert("event".into(), v.clone());
+                        }
+                        if let Some(v) = &read.status {
+                            query.insert("status".into(), v.clone());
+                        }
+                        let data = rest_json_bg(
+                            &transport, &scope, path, query, &cancel,
+                        )
+                        .await
+                        .map_err(unavailable)?;
+                        let runs: Vec<Value> = data
+                            .get("workflow_runs")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .take(limit as usize)
+                            .map(project_run)
+                            .collect();
+                        json!({ "repo": repo, "runs": runs })
+                    }
+                    Kind::Issues => {
+                        let mut query = BTreeMap::new();
+                        query.insert(
+                            "state".into(),
+                            read.state.clone().unwrap_or_else(|| "open".into()),
+                        );
+                        query.insert(
+                            "per_page".into(),
+                            (limit.saturating_mul(2).min(MAX_LIMIT))
+                                .to_string(),
+                        );
+                        if let Some(labels) = &read.labels
+                            && !labels.is_empty()
+                        {
+                            query.insert("labels".into(), labels.join(","));
+                        }
+                        if let Some(v) = &read.assignee {
+                            query.insert("assignee".into(), v.clone());
+                        }
+                        let data = rest_json_bg(
+                            &transport,
+                            &scope,
+                            format!("/repos/{repo}/issues"),
+                            query,
+                            &cancel,
+                        )
+                        .await
+                        .map_err(unavailable)?;
+                        let issues: Vec<Value> = data
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter(|v| v.get("pull_request").is_none())
+                            .take(limit as usize)
+                            .map(project_issue)
+                            .collect();
+                        json!({ "repo": repo, "issues": issues })
+                    }
+                    Kind::Pulls => {
+                        let mut query = BTreeMap::new();
+                        query.insert(
+                            "state".into(),
+                            read.state.clone().unwrap_or_else(|| "open".into()),
+                        );
+                        query.insert("per_page".into(), limit.to_string());
+                        if let Some(v) = &read.base {
+                            query.insert("base".into(), v.clone());
+                        }
+                        let data = rest_json_bg(
+                            &transport,
+                            &scope,
+                            format!("/repos/{repo}/pulls"),
+                            query,
+                            &cancel,
+                        )
+                        .await
+                        .map_err(unavailable)?;
+                        let pulls: Vec<Value> = data
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .take(limit as usize)
+                            .map(project_pull)
+                            .collect();
+                        json!({ "repo": repo, "pulls": pulls })
+                    }
+                    Kind::Releases => {
+                        let mut query = BTreeMap::new();
+                        query.insert("per_page".into(), limit.to_string());
+                        let data = rest_json_bg(
+                            &transport,
+                            &scope,
+                            format!("/repos/{repo}/releases"),
+                            query,
+                            &cancel,
+                        )
+                        .await
+                        .map_err(unavailable)?;
+                        let releases: Vec<Value> = data
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .take(limit as usize)
+                            .map(project_release)
+                            .collect();
+                        json!({ "repo": repo, "releases": releases })
+                    }
+                    _ => unreachable!(),
+                }
             }
         };
         if let Caller::Inbox { run, .. } = caller {
@@ -1162,6 +1325,33 @@ impl Host {
         }
         Ok(output)
     }
+}
+
+async fn rest_json_bg(
+    transport: &GithubTransport,
+    scope: &str,
+    path: String,
+    query: BTreeMap<String, String>,
+    cancel: &CancellationToken,
+) -> anyhow::Result<Value> {
+    let req = GithubRequest {
+        method: "GET".to_owned(),
+        path,
+        query,
+        headers: BTreeMap::new(),
+        body: None,
+        cache: true,
+        background: true,
+        timeout: heiko_net::http::DEFAULT_TIMEOUT,
+    };
+    let resp = transport
+        .request(scope, &req, cancel)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    if !(200..300).contains(&resp.status) {
+        anyhow::bail!("GitHub answered {}", resp.status);
+    }
+    Ok(resp.json)
 }
 
 #[allow(clippy::too_many_arguments)]
