@@ -256,7 +256,7 @@ function scan.section(skills, budget_chars)
 	end
 	local budget = budget_chars or scan.SECTION_BUDGET_CHARS
 	local text = scan.HEADING
-		.. "\n\nLoad a matching skill with `skill` by name. For a Markdown reference, pass its relative path as `reference` with the same name. A message starting with `/name` asks for that skill.\n"
+		.. "\n\nA skill is a guide for one kind of work. When one fits the work in front of you, load it first: call `skill` itself with its name, and not from a script, so that all of it arrives. For a file it names under references/, pass that path as `reference` too. A message that starts with `/name` asks for that skill.\n"
 	local included = 0
 	local omitted = {}
 	local overflowed = false

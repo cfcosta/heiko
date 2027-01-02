@@ -70,6 +70,7 @@
       "subject": "name",
       "kind": "look",
       "exposure": "direct",
+      "whole": true,
       "output_schema": {
         "additionalProperties": false,
         "properties": {

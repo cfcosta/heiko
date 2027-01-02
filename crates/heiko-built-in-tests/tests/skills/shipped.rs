@@ -192,3 +192,35 @@ fn no_shipped_skill_assumes_a_language_or_another_harness() {
     }
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
+
+/// A script's output is moved out of the conversation past 16 KiB. A
+/// guide shorter than that arrives whole however it is loaded, and one
+/// that grows past it has parts only some work needs: move those to a
+/// reference.
+#[test]
+fn every_shipped_guide_is_short_enough_to_arrive_whole() {
+    for (name, files) in shipped() {
+        for (path, text) in files {
+            if path.ends_with(".md") {
+                assert!(
+                    text.len() < 15 * 1024,
+                    "{name}/{path} is {} bytes",
+                    text.len()
+                );
+            }
+        }
+    }
+}
+
+/// The person knows an agent's chat by the agent's name, and there is no
+/// screen called Inbox or button called New run to send them to.
+#[test]
+fn no_shipped_guide_names_a_screen_that_is_gone() {
+    for (name, files) in shipped() {
+        for (path, text) in files {
+            for gone in ["Inbox", "New run", "Full chat", "Personal"] {
+                assert!(!text.contains(gone), "{name}/{path} says {gone}");
+            }
+        }
+    }
+}

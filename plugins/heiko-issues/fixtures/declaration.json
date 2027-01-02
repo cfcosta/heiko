@@ -325,7 +325,7 @@
     },
     {
       "name": "issue_open",
-      "description": "For code changes in this checkout, open an issue with a title or join one by id. This assigns the current run and prevents a separate checkout. Never use in an agent Inbox. Investigation needs no issue.",
+      "description": "For code changes in this checkout, open an issue with a title or join one by id. This assigns the current run and prevents a separate checkout. It does not work outside a checkout. Investigation needs no issue.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -556,7 +556,7 @@
     },
     {
       "name": "issue_show",
-      "description": "One local issue whole: its description, criteria, links, what blocks it, its runs, its comments and the move that waits for the person. With no id, the issue this run works on, or that it has none yet.",
+      "description": "One local issue whole: its description, criteria, links, what blocks it, its runs, its comments, the move that waits for the person and, for work handed to you, the request that agent_reply takes. With no id, the issue this run works on, or that it has none yet.",
       "parameters": {
         "additionalProperties": false,
         "properties": {

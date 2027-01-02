@@ -377,10 +377,15 @@ impl Runner {
                 heiko_store::ExchangeError::Missing(call.id.clone())
             })?;
             let output = if let Some(config) = &self.symbolic_io {
+                let whole = self
+                    .tools
+                    .for_model(&call.name)
+                    .is_ok_and(|tool| tool.tool.whole());
                 let (output, handles) =
                     crate::symbolic_io::externalize_tool_output(
                         config,
                         &call.name,
+                        whole,
                         output,
                         &self.sink.cancel,
                     )

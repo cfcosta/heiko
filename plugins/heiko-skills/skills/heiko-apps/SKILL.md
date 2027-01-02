@@ -5,7 +5,9 @@ description: Build an interactive app in Heiko, add a view or action, edit its r
 
 # Build an app
 
-Start with the task the person wants to do again. Use their words for the page, fields, and actions. For a single reminder, use a schedule. For work that belongs to a teammate, send a local issue. An app is useful when the person needs to revisit records and interact with them.
+Start with the task the person wants to do again. Use their words for the page, fields, and actions. An app fits whatever they come back to: records, a tracker, a form, a dashboard over live data, a control panel for the team, or a page that shows what a connected service holds. For a single reminder, use a schedule.
+
+Build it now, with sensible choices, and improve it with them. Do not ask for a specification first.
 
 Apps belong to no agent. You, your teammates and the person use and change the same ones, so never keep private records in an app that not everyone may see.
 
@@ -14,6 +16,20 @@ Apps belong to no agent. You, your teammates and the person use and change the s
 Use `tools.app_list({})` for installed apps, with who made and last changed each one, and `tools.workspace_list({})` for all app folders, including unpublished work. If an app already covers the task, inspect the published files, target and records with `tools.app_read({app = id})`. Keep existing records and write a test for the requested change.
 
 For a new app, `tools.app_guide({})` gives the interface, limits and a notebook example. An app needs no repository. Its short lowercase id stays fixed. The title in its view becomes its name in the sidebar.
+
+## Make it worth opening
+
+Picture the person opening the app on a busy day, on a computer and on a phone.
+
+- The first page answers the question they come with, at a glance: who owes money, what is late, what needs them. Put the few numbers that matter first, then the records behind them, with the ones that need action on top.
+- Show much in little room. Use a table for records of one kind, with the amounts, dates and states they compare. Keep a card or a page of its own for what needs it.
+- Say what a number means in its label, with its unit or currency. Use a tone only where something is good, late or wrong.
+- Let them act where they look: mark it paid in its row, and do not send them to another page for it.
+- Ask only for fields the task needs, and fill in what can be known, such as today's date.
+- Leave out text that explains the app, invented sample records, and numbers that nobody will use. When it is empty, say in one line what to add first.
+- A dashboard shows what the data says. If something is not measured yet, leave it out.
+
+`app_test` returns the view as the person will see it. Read it with real records in it and with none, before you publish.
 
 ## Resume an edit
 
@@ -93,7 +109,7 @@ Restore the previous program with `tools.app_revert(current.app.target)`. It mus
 
 Each app has one chat. The person writes in it beside the app, and @mentions the agents that should answer. You answer in a session of your own for that app, and hear everything that was said since your last answer, with who said it. Read older messages with `tools.app_chat({app = id})`, above all before you change an app that others work on.
 
-- Say what you changed or found in one or two lines. The chat already shows each new version, and your answer leads to your steps.
+- When the person asks for something here, change the app and publish it. Then say what is different in one or two lines. The chat already shows each new version, and your answer leads to your steps.
 - Write `@name` to let a teammate answer after you. They read your message in the same chat. Ask for one concrete thing, and do not mention anyone just to be polite. Heiko stops a chain of agents that goes on without the person.
 - The person can point at records. Each one is an `<about>` line after their text, with the page, record key and name.
 
@@ -113,7 +129,7 @@ return tools.agent_handoff({
 - `customers`: a customer list, sales pipeline, and daily follow-ups.
 - `team-console`: a live agent activity dashboard subscribing to `reads` (`agents`, `notices`, `schedules`, `handoffs`, `issues`, `mcp`) and controlling agents, notices, and issues via returned `effects`.
 
-Load an example from the skill in Codemode. Read the modules and tests, then adapt them to the workflow the person requested. If the person wants an Inbox reminder when follow-ups are due, publish the app first, then load the `due-follow-ups` program example from the `heiko-agents` skill.
+Load an example from the skill in Codemode. Read the modules and tests, then adapt them to the workflow the person requested. If the person wants a reminder when follow-ups are due, publish the app first, then load the `due-follow-ups` program example that the `heiko-agents` skill describes in its guide to programs.
 
 ```luau
 local example = tools.skill_example({ name = "heiko-apps", example = "customers" })

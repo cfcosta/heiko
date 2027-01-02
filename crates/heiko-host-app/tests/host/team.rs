@@ -150,7 +150,7 @@ fn a_message_can_build_and_reopen_an_app_without_a_repository() {
     let requests = model.requests();
     assert_eq!(requests.len(), 2);
     let prompt = instructions_of(&requests[0]);
-    assert!(prompt.contains("Your name is milo."));
+    assert!(prompt.contains("You are milo, an agent in heiko."));
     assert!(prompt.contains("workspace_read"), "{prompt}");
     let published = |host: &Host| {
         let catalog = host.block_on(host.catalog());
@@ -368,7 +368,59 @@ fn assert_tools_succeeded(model: &ScriptedModel, expected: &str) {
     assert!(found, "missing tool result {expected}");
 }
 
+/// The guide to teams was once longer than what a tool's output keeps in
+/// the conversation, so every agent that loaded it read only its start.
+#[test]
+fn an_agent_reads_the_whole_of_a_guide_it_loads() {
+    let home = tempfile::tempdir().unwrap();
+    let skills = home.path().join("skills/long-guide");
+    std::fs::create_dir_all(&skills).unwrap();
+    let long = format!(
+        "---\nname: long-guide\ndescription: Long.\n---\n{}The last line.",
+        "A line of a long guide.\n".repeat(2000)
+    );
+    std::fs::write(skills.join("SKILL.md"), long).unwrap();
+    let model = ScriptedModel::new()
+        .turn(|t| t.tool_call("skill", json!({"name": "heiko-agents"})))
+        .turn(|t| {
+            t.tool_call(
+                "skill",
+                json!({
+                    "name": "heiko-agents",
+                    "reference": "references/repository-work.md",
+                }),
+            )
+        })
+        .turn(|t| t.tool_call("skill", json!({"name": "long-guide"})))
+        .turn(|t| t.text("Read."));
+    let (host, events) = reopen(home.path(), model.clone());
+    let milo = register(&host, "milo");
+    let (host, _channels) = host.drive(events);
+    first_message(&host, milo, "Read your guides.");
+    let read: Vec<String> = model
+        .requests()
+        .last()
+        .unwrap()
+        .transcript
+        .iter()
+        .filter_map(|message| match message {
+            heiko_ai::message::Message::ToolResult(result) => {
+                Some(heiko_ai::message::text_of(&result.content))
+            }
+            _ => None,
+        })
+        .collect();
+    let [team, work, long] = read.as_slice() else {
+        panic!("{read:?}");
+    };
+    assert!(team.contains("## Hand work over"), "{team}");
+    assert!(team.contains("## Events"), "{team}");
+    assert!(work.contains("## Open or merge"), "{work}");
+    assert!(long.ends_with("The last line."), "{}", long.len());
+}
+
 mod changes;
 mod github;
 mod live;
+mod rehearsal;
 mod restore;

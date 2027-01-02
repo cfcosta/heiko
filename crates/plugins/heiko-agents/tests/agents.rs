@@ -2824,6 +2824,50 @@ fn an_assignee_returns_work_to_the_original_sender_after_a_rename() {
     assert_eq!(result["key"], "order");
 }
 
+/// The person asked for a team, its lead gave that to another agent, and
+/// that agent gave parts of it away. It wrote their results in its own
+/// chat and closed the issue, and nobody told the lead.
+#[test]
+fn a_result_says_which_work_the_agent_still_has_to_answer() {
+    let f = Fixture::with(QUIET);
+    let tracker = common::issue_tracker(f._home.path());
+    assert!(f.host.tracker.set(tracker.tracker()).is_ok());
+    let lead = f.id();
+    let atlas = f.create("atlas", "Hires the team").id;
+    f.create("milo", "Builds");
+    let hand = |from: &str, to: &str, key: &str| {
+        let brief = json!({"title": key});
+        let args = json!({"to": to, "key": key, "brief": brief});
+        call_as(&f, from, "agent_handoff", args).unwrap();
+        f.tick();
+        f.clock.advance(30);
+        f.tick();
+    };
+    hand("greet", "atlas", "team");
+    hand("atlas", "milo", "first");
+    hand("atlas", "milo", "second");
+    let asked = json!({"sender": lead, "key": "team"});
+    let answer = |from: &str, request: &Value| {
+        let args = json!({"request": request, "summary": "Ready"});
+        call_as(&f, from, "agent_reply", args).unwrap();
+        f.clock.advance(30);
+        f.tick();
+    };
+    let last = || -> Value {
+        serde_json::from_str(&heard(f.turns().last().unwrap())[0].1).unwrap()
+    };
+    answer("milo", &json!({"sender": atlas, "key": "first"}));
+    let owed = last()["you_still_owe"].clone();
+    assert_eq!(owed[0]["request"], asked);
+    assert_eq!(owed[0]["title"], "team");
+    assert_eq!(owed.as_array().unwrap().len(), 1);
+    // Once it has answered, the next result asks nothing of it.
+    answer("atlas", &asked);
+    answer("milo", &json!({"sender": atlas, "key": "second"}));
+    assert_eq!(last()["key"], "second");
+    assert_eq!(last().get("you_still_owe"), None);
+}
+
 /// Every app is everyone's. An agent that hands work on an app over names
 /// the app, and the other one changes the app itself.
 #[test]

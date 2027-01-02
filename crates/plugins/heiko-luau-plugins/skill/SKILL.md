@@ -96,6 +96,10 @@ allows both the model and its scripts. Use `"model_only"` for tools
 that wait for a person, since a call from a script ends with the script.
 Use `"nested"` to offer a tool only to scripts and other tools.
 
+A tool whose output the model must read from start to end, such as a guide,
+sets `whole = true`. The model then calls it itself and not from a script,
+and its output stays in the conversation up to 64 KiB. Any other output
+moves to an artifact past 16 KiB, with a preview in its place.
 A tool with an `output_schema` (JSON Schema) returns structured data to
 Codemode. For `heiko.reply(text, data)` the script gets `data`. A tool
 without a result schema returns text. In a tool's `call`, `env.run.call`
@@ -355,15 +359,15 @@ For type checking, load `heiko.d.luau` in Luau LSP. The definitions
 export `HookEnv` for hook arguments, `Heiko` for the plugin API and
 `HeikoCmd` for the command constructors.
 
-| Field          | What it is                                                                                                                                                                                           |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `env.owner`    | The workspace's stable `id` and display `name`. Absent for app hooks and jobs.                                                                                                                       |
-| `env.run`      | Present only in a session. Includes `id` and optional `checkout = { id, name }`. Turns provide `model`, `turn`, `external` and the tool's `call` ID when applicable. Session actions provide `live`. |
-| `env.decide`   | Whether the host reports a configured decider for this invocation.                                                                                                                                   |
-| `env.now`      | `{ unix, iso, weekday, local, offset, ms }`; `weekday` is `"Monday"` and so on, `local` the host's time as `YYYY-MM-DD HH:MM`, `offset` its seconds from UTC, `ms` milliseconds since 1970           |
-| `env.settings` | what the person set, over `settings.default`; per workspace when one keeps its own copy                                                                                                              |
-| `env.models`   | the plan's models, newest of each family: `{ id, family, efforts }`                                                                                                                                  |
-| `env.drafts`   | in a command's `run`: what its popover's inputs say, by input id                                                                                                                                     |
+| Field          | What it is                                                                                                                                                                                                                                                         |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `env.owner`    | The workspace's stable `id` and display `name`. Absent for app hooks and jobs.                                                                                                                                                                                     |
+| `env.run`      | Present only in a session. Includes `id` and optional `checkout = { id, name }`. Turns provide `model`, `turn`, `external`, `inbox` in an agent's own chat, `app` in the chat of an app, and the tool's `call` ID when applicable. Session actions provide `live`. |
+| `env.decide`   | Whether the host reports a configured decider for this invocation.                                                                                                                                                                                                 |
+| `env.now`      | `{ unix, iso, weekday, local, offset, ms }`; `weekday` is `"Monday"` and so on, `local` the host's time as `YYYY-MM-DD HH:MM`, `offset` its seconds from UTC, `ms` milliseconds since 1970                                                                         |
+| `env.settings` | what the person set, over `settings.default`; per workspace when one keeps its own copy                                                                                                                                                                            |
+| `env.models`   | the plan's models, newest of each family: `{ id, family, efforts }`                                                                                                                                                                                                |
+| `env.drafts`   | in a command's `run`: what its popover's inputs say, by input id                                                                                                                                                                                                   |
 
 The commands, in `heiko.cmd`:
 
@@ -740,15 +744,10 @@ await. What it returns goes in these places:
   goes on and waits on the person's own words: the composer stays, says
   `placeholder`, and what the person sends from it goes to the plugin's
   `action` with `args` and `text`, not to the run. Only one plugin's counts, the first by name.
-- `row`: `{ line, count?, tone?, icon?, phone_line?, waits? }`, the
+- `row`: `{ line, count?, tone?, icon?, phone_line? }`, the
   run's line under its title in the sidebar; `tone` is `"good"`,
   `"warn"` or `"bad"`, `icon` one of the interface's icons, and
-  `phone_line` the line on a phone, when it differs. `waits`, `{ line,
-  prompt?, answer? }`, words the run's item in the inbox once the run
-  rests: `line` is the item's line, `prompt` the bold line of a stopped
-  run's card, and `answer`, `{ label, action, args?, said? }`, the
-  plugin's own first answer there, one of its `actions` carried out on
-  the run; `said` is what the inbox's Done tab says once it was given.
+  `phone_line` the line on a phone, when it differs.
 - `calls`: `{ [call_id] = { subject?, receipt?, action?, waits?, line?, badge?, body?, stat?, mark?, reason?, dropped?, cut? } }`,
   what a view says of a call, live. On its own tool's call, `subject`,
   `receipt` and `action` replace its step's (`action = false` takes the
@@ -898,27 +897,10 @@ and a move's `action`s name the plugin's own `actions`, carried out in
 the workspace (`save` with `{ text }`); a view opens one of its pages
 there.
 
-What waits on the person's decision is an item in the workspace's inbox,
-never a mark on a sidebar row. `owner_data.inbox` is the plugin's
-items there: `{ { id, icon or status, title, line, at?, run?, issue?,
-detail?, prompt?, actions?, open? } }`. `id` is the item's own and
-stays the same while the thing waits; `icon` names one of the
-interface's icons, or `status` a state (`"asks"`); `title` says whose
-it is and `line` what waits; `at` is when, in seconds; `run` names the
-run it holds, which makes it that run's one item, and `issue` the issue
-it is about; `detail` is a tree drawn beside the list; `prompt` is the
-bold line of its card of answers; each of `actions` is `{ label,
-action, args?, primary?, said? }`, one of the plugin's own `actions`
-carried out in the workspace, `said` being what the Done tab says once
-that answer was given (`"You sent it back"`); and `open` is `{ label,
-page, params? }`, one of its pages of the workspace. List an item while
-the thing waits, exactly one per thing, and leave it out once it is
-answered: every answer on the card must take the item away. The same
-list in `app.inbox` appears across workspaces. Its actions run at app
-scope. In tests, obtain the inbox with `run:owner_data()` or `run:app()`.
-Use `run:page_action(name, args)` for workspace entries and
-`run:app_action(name, args)` for app entries. Check the detail view on
-desktop and phone with `t.screen`.
+What waits on the person's decision belongs where they already look: a
+form under the tool's call or in the composer, as below, or the plugin's
+own page, opened from its sidebar entry. An agent can also ask with
+`heiko.cmd.agents`, and the question waits in its chat.
 
 Use `heiko.cmd.agents.handoff` to offer an issue to a teammate.
 With `uses.chats` a plugin can steer a session owned by the same workspace using
@@ -1008,8 +990,7 @@ commands = {                         -- in place of a table of commands
 ```
 
 The host runs `app` as it draws the catalog, at most once a second; its
-`nav` gives the sidebar entry's `detail`, a count, and its `inbox` what
-of the app waits on the person. `page` draws in
+`nav` gives the sidebar entry's `detail`, a count. `page` draws in
 place of the plugin's card on the plugins page, and its buttons are its
 actions, run with no run and no workspace; `heiko.reveal` shows a folder
 `uses.files` names in the file manager. `commands.list` gives the

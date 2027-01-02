@@ -14,7 +14,7 @@ use heiko_ui_plugin::agents::{
     work::{Checkout, CheckoutResult, IssueId, Request, RequestKey},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{
     SqliteConnection,
     SqlitePool,
@@ -124,8 +124,15 @@ impl Notice {
         Ok(())
     }
 
-    fn deliver(self, kept: &mut Kept, at: i64) {
-        let event = match self {
+    /// Whether this is the result of work the agent gave away or started.
+    fn is_result(&self) -> bool {
+        matches!(self, Self::Change { .. } | Self::Answer { .. })
+    }
+
+    /// `owed` is what the agent has still to answer itself.
+    fn deliver(self, kept: &mut Kept, at: i64, owed: &[Value]) {
+        let result = self.is_result();
+        let mut event = match self {
             Self::Change {
                 inbox,
                 checkout,
@@ -187,6 +194,9 @@ impl Notice {
                 data: json!({"key":key, "from":from, "title":title, "answer":answer}),
             },
         };
+        if result && !owed.is_empty() {
+            event.data["you_still_owe"] = json!(owed);
+        }
         kept.enqueue(event);
     }
 }
@@ -196,7 +206,7 @@ type Pending = (i64, i64, Json<Notice>);
 impl Kept {
     /// Save the prefix and its contents in the same atomic Inbox write.
     /// A delayed retry can arrive even after a model has consumed the event.
-    fn receive(&mut self, pending: Vec<Pending>) -> Result<()> {
+    fn receive(&mut self, pending: Vec<Pending>, owed: &[Value]) -> Result<()> {
         for (number, at, Json(notice)) in pending {
             if number <= self.delivered_work {
                 continue;
@@ -205,7 +215,7 @@ impl Kept {
                 self.delivered_work.checked_add(1) == Some(number),
                 "Missing work delivery"
             );
-            notice.deliver(self, at);
+            notice.deliver(self, at, owed);
             self.delivered_work = number;
         }
         Ok(())
@@ -222,10 +232,15 @@ impl Agents {
         let Some(&(last, _, _)) = pending.last() else {
             return Ok(false);
         };
+        let owed = if pending.iter().any(|(_, _, notice)| notice.is_result()) {
+            self.0.work.owed(agent).await?
+        } else {
+            Vec::new()
+        };
         let (_, changed) = self
             .0
             .store
-            .commit(agent, |kept| kept.receive(pending))
+            .commit(agent, |kept| kept.receive(pending, &owed))
             .await?;
         sqlx::query("DELETE FROM pending WHERE recipient=? AND number<=?")
             .bind(recipient)

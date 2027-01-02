@@ -486,6 +486,13 @@ pub trait AgentTool: Send + Sync + 'static {
     fn output_schema(&self) -> Option<&Value> {
         None
     }
+    /// Whether the model must get the whole of what the tool gives, as it
+    /// must for a guide it follows. Such an output stays in the
+    /// conversation up to [`crate::symbolic_io::WHOLE_LIMIT_BYTES`],
+    /// where others are moved out of it much sooner.
+    fn whole(&self) -> bool {
+        false
+    }
     /// The file a call with `args` changes, when it changes one. Calls
     /// that change the same file run one after another, in the order
     /// they were made, while other calls run beside them, as pi's
@@ -658,6 +665,10 @@ impl AgentTool for WithExposure {
 
     fn output_schema(&self) -> Option<&Value> {
         self.tool.output_schema()
+    }
+
+    fn whole(&self) -> bool {
+        self.tool.whole()
     }
 
     fn mutates(&self, args: &Value) -> Option<std::path::PathBuf> {

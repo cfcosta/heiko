@@ -579,6 +579,7 @@ impl RunPlan {
     pub fn nest_direct_tools_except(&mut self, keep_direct: &[String]) {
         for tool in &mut self.tools {
             if tool.exposure() == crate::tool::Exposure::Direct
+                && !tool.whole()
                 && !keep_direct.iter().any(|name| name == tool.name())
             {
                 *tool = crate::tool::with_exposure(

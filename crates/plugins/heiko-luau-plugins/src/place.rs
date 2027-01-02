@@ -54,6 +54,8 @@ pub struct Session {
 pub enum Activity {
     Turn {
         inbox: bool,
+        /// In the chat of an app.
+        app: bool,
         model: String,
         turn: u32,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -120,6 +122,7 @@ impl Chat {
                 checkout: self.checkout.clone(),
                 activity: Activity::Turn {
                     inbox: self.owner.is_inbox(),
+                    app: self.owner.is_app(),
                     model: self.model.clone(),
                     turn,
                     call: call.map(str::to_owned),

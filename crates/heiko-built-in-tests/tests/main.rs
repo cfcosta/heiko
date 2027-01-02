@@ -34,6 +34,7 @@ fn turn(
             checkout: None,
             activity: Activity::Turn {
                 inbox: false,
+                app: false,
                 model: "m".into(),
                 turn: 1,
                 call: Some("call_1".into()),

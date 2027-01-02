@@ -97,7 +97,8 @@ t.case("the instructions list each skill by name without exposing host paths", f
 		},
 	})
 	t.starts_with(section, "# Skills\n\n")
-	t.contains(section, "relative path as `reference`", section)
+	t.contains(section, "as `reference`", section)
+	t.contains(section, "not from a script", section)
 	t.equal(string.find(section, "/s/", 1, true), nil)
 	t.contains(section, "\n- playbook-feature: Ship a feature", section)
 	t.contains(section, "\n- principle-small: Keep it small", section)

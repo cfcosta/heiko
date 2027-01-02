@@ -231,6 +231,8 @@ return heiko.plugin({
 	tools = {
 		skill = {
 			kind = "look",
+			-- A guide with its end cut off is worse than none.
+			whole = true,
 			description = DESCRIPTION,
 			parameters = {
 				type = "object",

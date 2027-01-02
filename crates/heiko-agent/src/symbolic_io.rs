@@ -17,6 +17,15 @@ use crate::tool::ToolOutput;
 /// externalized into `heiko-artifacts` (16 KiB).
 pub const DEFAULT_THRESHOLD_BYTES: usize = 16 * 1024;
 
+/// How much of the output of a tool whose output must arrive whole
+/// ([`crate::tool::AgentTool::whole`]) stays inline (64 KiB).
+pub const WHOLE_LIMIT_BYTES: usize = 64 * 1024;
+
+/// The most a model should read of an artifact at once. What a script
+/// prints is JSON, which is longer than the text it holds, and must stay
+/// under [`DEFAULT_THRESHOLD_BYTES`] or it is moved out again.
+pub const READ_BYTES: usize = 12 * 1024;
+
 /// Default head/tail preview bytes kept inline inside the handle notice.
 pub const DEFAULT_PREVIEW_BYTES: usize = 512;
 
@@ -84,8 +93,10 @@ impl ExternalizedHandle {
     pub fn render_notice(&self) -> String {
         let mut out = format!(
             "[Externalized {source}: {handle} | id={id} | size_bytes={size} | lines={lines}]\n\
-             Read ranges in codemode via `artifacts.read_range({handle:?}, offset, limit)` \
-             or `tools.artifact_read({{ id = {id:?}, offset = 0, limit = 32768 }})`.",
+             Print at most {READ_BYTES} bytes of it at a time in codemode, because \
+             a longer output is moved out again: \
+             `artifacts.read_range({handle:?}, offset, {READ_BYTES}).data` or \
+             `tools.artifact_read({{ id = {id:?}, offset = 0, limit = {READ_BYTES} }})`.",
             source = self.source,
             handle = self.handle,
             id = self.artifact.id(),
@@ -305,10 +316,12 @@ pub async fn externalize_user_content_skipping(
 }
 
 /// Externalizes oversized text blocks inside a top-level [`ToolOutput`],
-/// leaving images and compact outputs untouched.
+/// leaving images and compact outputs untouched, and one that must arrive
+/// `whole` up to [`WHOLE_LIMIT_BYTES`].
 pub async fn externalize_tool_output(
     config: &SymbolicIoConfig,
     tool_name: &str,
+    whole: bool,
     mut output: ToolOutput,
     cancel: &CancellationToken,
 ) -> (ToolOutput, Vec<ExternalizedHandle>) {
@@ -316,6 +329,7 @@ pub async fn externalize_tool_output(
     let source = format!("tool_output:{tool_name}");
     for block in &mut output.content {
         if let InputBlock::Text(TextContent { text, .. }) = block
+            && !(whole && text.len() <= WHOLE_LIMIT_BYTES)
             && let Ok(Some(handle)) =
                 externalize_text_async(config, &source, text, cancel).await
         {

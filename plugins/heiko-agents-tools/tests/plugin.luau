@@ -333,3 +333,27 @@ t.case("only the host supplies the report subject and the review receipt", funct
 		issue = issue, receipt = work.progress.receipt, decision = decision,
 	}).status, "accepted")
 end)
+
+t.case("each session is told what it can start and who leads", function()
+	local team = { { name = "ceo", purpose = "Leads" }, { name = "atlas", purpose = "Data" } }
+	local function told(spec)
+		spec.agents = { peers = spec.peers or team }
+		return t.run(spec):start({ input = "work" }).instructions
+	end
+	local chat = told({ owner_name = "triage", inbox = true })
+	local app = told({ owner_name = "triage", app = true })
+	local lead = told({ owner_name = "ceo", inbox = true, peers = { team[2] } })
+	local alone = told({ owner_name = "triage", inbox = true, peers = array({}) })
+	local change = told({ owner_name = "triage", checkout = { name = "site" } })
+	t.contains(chat, "`ceo` leads the team")
+	t.contains(chat, "starts from this chat")
+	t.contains(app, "cannot start here")
+	t.contains(lead, "You lead the team")
+	t.equal(string.find(alone, "ceo", 1, true), nil)
+	t.contains(change, "tools.agent_report")
+	for _, text in ipairs({ chat, app, lead, alone, change }) do
+		for _, gone in ipairs({ "Inbox", "New run" }) do
+			t.equal(string.find(text, gone, 1, true), nil, gone)
+		end
+	end
+end)

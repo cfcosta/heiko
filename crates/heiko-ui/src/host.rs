@@ -256,6 +256,7 @@ mod hosted;
 pub mod idle;
 mod issues;
 mod onboarding;
+mod prompt;
 mod publication;
 mod pull_request;
 mod repos;

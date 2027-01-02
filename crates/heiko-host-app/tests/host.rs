@@ -1860,8 +1860,14 @@ fn a_registered_agent_keeps_its_sessions_when_its_name_changes() {
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].owner, id.scope());
     let requests = model.requests();
-    assert!(instructions_of(&requests[0]).contains("Your name is triage."));
-    assert!(instructions_of(&requests[1]).contains("Your name is watch."));
+    assert!(
+        instructions_of(&requests[0])
+            .contains("You are triage, an agent in heiko.")
+    );
+    assert!(
+        instructions_of(&requests[1])
+            .contains("You are watch, an agent in heiko.")
+    );
     assert!(
         instructions_of(&requests[1]).contains("Follow the release checklist")
     );

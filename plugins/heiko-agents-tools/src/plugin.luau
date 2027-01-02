@@ -26,6 +26,7 @@ local RECEIPT = author.object({
 
 local apps = require("apps")
 local program = require("program")
+local prompt = require("prompt")
 local workspace = require("workspace")
 
 local text = { type = "string", minLength = 1, maxLength = 4000 }
@@ -66,7 +67,7 @@ local function pull(kind, description, fields, result)
 	return {
 		audience = "inbox",
 		kind = "change",
-		description = "Inbox only, for your own agent_change issue with checkout access. " .. description,
+		description = "Only from your own chat, for your own agent_change issue with checkout access. " .. description,
 		parameters = author.object(params, heiko.values.sorted_keys(params)),
 		output_schema = author.object(result, heiko.values.sorted_keys(result)),
 		call = function(args)
@@ -90,27 +91,10 @@ return heiko.plugin({
 
 	start = function(_, _, env)
 		if heiko.values.opt(env.run.checkout) then
-			return heiko.start({ instructions = "Work only on this checkout. Read its issue with tools.issue_show({}). "
-				.. "If assigned a brief, follow its ordered outcomes and report once with tools.agent_report after committing, or explain the blocker. "
-				.. "A manual follow-up has no report tool. Leave decisions and publication to the Inbox." })
+			return heiko.start({ instructions = prompt.checkout })
 		end
-		local work = if env.run.inbox then "For a requested code change reuse a ready issue with no runs or file one with issue_create. "
-				.. "Never use issue_open in the Inbox. Match the requested repository in agent_repositories before calling agent_change. "
-				.. "If local access to a specific GitHub repository is missing, use agent_request_repository once. "
-				.. "Continue independent work or end the turn. On a granted repository answer, use repository.id with agent_change. "
-				.. "Keep answering other requests while it runs. On a change event, use agent_change_status with the local issue. "
-				.. "Read the actual diff and evidence against each outcome before agent_review_change. A completed turn alone proves nothing. "
-				.. "Report blockers honestly. The decision leaves one note for the person. "
-				.. "For a requested PR, check repositories[].publish and use its repo with github_prepare_pull. Review the proposal before github_open_pull. "
-				.. "Merge only when requested and repositories[].merge allows it, using github_merge_pull with the reviewed head."
-			else "For a new code change, ask the person to send the request to your Inbox."
-		return heiko.start({ instructions = [[
-Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-agents for triggers, delegation and repository work.
-- Find draft app IDs with tools.workspace_list({}).apps. Read copied apps with tools.workspace_read({app=id}) and your program with tools.workspace_read({}).
-- Edit draft.files and save with tools.workspace_save(draft). Test and publish the returned revision. For unchanged files use draft.revision directly. Saving alone leaves the live version running. Publish requested apps before testing a program that polls them.
-- Use tools.save_skill for procedures, tools.memory_context for your brief, tools.agent_peers to find teammates, tools.agent_create to add a specialist agent when needed, and tools.agent_handoff to delegate.
-- Return work with tools.agent_reply and the event's request. Every agent can change every app: publish your change to the app itself.
-- ]] .. work })
+		local peers = heiko.await(cmd.agents.peers({}))
+		return heiko.start({ instructions = prompt.chat(env.owner.name, peers, env.run.inbox) })
 	end,
 
 	tools = {
@@ -240,7 +224,7 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 		agent_repositories = {
 			audience = "inbox",
 			kind = "look",
-			description = "Inbox only. Match GitHub clones by repositories[].repo, local folders by name. Use repositories[].id for agent_change "
+			description = "Only from your own chat. Match GitHub clones by repositories[].repo, local folders by name. Use repositories[].id for agent_change "
 				.. "and github[] names for read-only github_pull or github_issue. For your own PRs use repositories[].repo "
 				.. "when publish or merge allows the requested action.",
 			parameters = author.empty,
@@ -301,7 +285,7 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 		agent_change = {
 			audience = "inbox",
 			kind = "change",
-			description = "Inbox only. Start one checkout for a ready, unblocked local issue with no runs. File new work with issue_create. "
+			description = "Only from your own chat. Start one checkout for a ready, unblocked local issue with no runs. File new work with issue_create. "
 				.. "Retry the same issue and repository to recover its run ID. The change can run shell commands there, and never pushes. On a change event call agent_change_status.",
 			parameters = author.object({
 				issue = { type = "string", description = "Your local issue ID." },

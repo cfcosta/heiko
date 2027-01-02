@@ -17,7 +17,10 @@ use heiko_ui_plugin::{
 };
 use serde_json::Value;
 
-use super::*;
+use super::{
+    prompt::{Seat, opening},
+    *,
+};
 use crate::hosted;
 pub(super) use crate::hosted::Hosted;
 
@@ -562,44 +565,23 @@ impl Registered {
     /// Keep the same identity and work scope on a turn and its compaction.
     /// Enabled plugins supply the guidance for their own capabilities.
     fn instructions(&self) -> String {
-        let identity = format!(
-            "Your name is {}. Your purpose is {}. Your workspace, inbox \
-             and local issues persist across work sessions.",
+        let seat = if self.owner.is_inbox() {
+            Seat::Chat
+        } else if self.owner.is_app() {
+            Seat::App
+        } else if self.checkout.is_some() {
+            Seat::Checkout
+        } else {
+            Seat::Side
+        };
+        opening(
             self.owner.name.as_str(),
             self.owner.purpose.as_str(),
-        );
-        let mut parts = vec![identity.as_str()];
-        if self.owner.is_inbox() {
-            parts.push("This is your Inbox. Ordinary file edits are private to this session.");
-        } else if self.owner.is_app() {
-            parts.push(
-                "You are in the chat of one app, with the person and other agents. \
-                 Each event gives you what they said since your last turn. \
-                 Your last message of this turn is your answer, and heiko posts it \
-                 in the chat for everyone. The others do not see your steps. \
-                 To bring in a teammate, write its name as @name in your answer. \
-                 It answers after you and reads the same chat. \
-                 Write a name without the @ when you only talk about it.",
-            );
-            parts.push("Ordinary file edits are private to this session.");
-        } else if self.checkout.is_some() {
-            parts.push("You are working in the user's repository.");
-            parts.extend(
-                self.hosted
-                    .iter()
-                    .filter_map(|(hosted, _)| hosted.checkout_instructions()),
-            );
-        } else {
-            parts.push("This is a direct chat.");
-            parts.push("Ordinary file edits are private to this session.");
-        }
-        parts.push(
-                "Use the context tool to read the working transcript and its revision, \
-                 add a note, prune, summarize, or rewind whole exchanges. Use op=read with trace_id \
-                 to inspect a recursive inference. File edits never change your context."
-            );
-        parts.push("Be concise. When changing code, say which tests you ran.");
-        parts.join(" ")
+            seat,
+            self.hosted
+                .iter()
+                .filter_map(|(hosted, _)| hosted.checkout_instructions()),
+        )
     }
 
     pub(super) async fn with_tools(

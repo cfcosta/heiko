@@ -784,6 +784,22 @@ cargo nextest run --locked -p heiko -p heiko-agents --test tests \
   --run-ignored only -E 'test(/^(agents|host::team)::live::/)'
 ```
 
+### Rehearsals of the prompts
+
+Tests can check what a prompt says, and not whether it works. A
+rehearsal plays requests from a person to a fresh team on a real model,
+and keeps the whole data folder for reading afterwards. Run it before
+and after a change to what agents are told, more than once each, because
+answers differ from run to run. `HEIKO_LIVE_SCENE` is `company` (hire a
+team, ask for a dashboard, start a company) or `invoices` (a plain
+question, a problem that an app solves, and a request in that app's
+chat). It uses plan quota.
+
+```sh
+HEIKO_LIVE_SCENE=invoices cargo nextest run --release -p heiko-host-app \
+  --run-ignored only -E 'test(rehearsal)'
+```
+
 ### Provider examples
 
 The two `heiko-ai` examples use a saved ChatGPT sign-in with plan

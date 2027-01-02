@@ -870,6 +870,7 @@ function test.run(spec)
 		checkout = { id = spec.checkout.id or name, name = name }
 	end
 	local inbox = spec.inbox == true and checkout == nil
+	local in_app = spec.app == true and checkout == nil and not inbox
 	local stores = spec.stores or {}
 	local kept, app_kept = spec.store or stores[owner] or {}, spec.app_store or {}
 	stores[owner] = kept
@@ -1087,7 +1088,7 @@ function test.run(spec)
 		secrets = secrets, notices = notices, logs = {},
 		data = {
 			run = {
-				id = spec.id or "test", checkout = checkout, inbox = inbox, model = spec.model or "test",
+				id = spec.id or "test", checkout = checkout, inbox = inbox, app = in_app, model = spec.model or "test",
 				turn = 1,
 			},
 			now = now_of(now, offset),

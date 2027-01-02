@@ -226,6 +226,10 @@ pub struct ToolSpec {
     /// How the model accesses the tool, directly or through Codemode.
     #[serde(default)]
     pub exposure: heiko_agent::tool::Exposure,
+    /// The model must get its whole output, so it calls the tool itself
+    /// and not from a script.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
     /// Codemode gets the typed value when the author declares a result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_schema: Option<Value>,

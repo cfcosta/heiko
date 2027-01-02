@@ -823,8 +823,11 @@ A Luau tool's `audience` controls discovery and invocation. `all` is the
 default. Two narrower audiences depend on the session. `inbox`
 is the agent's persistent conversation. `work` is a session with a
 checkout. Neither applies to an action on a standalone plugin page.
-A start hook can use `env.run.inbox` to explain the available tools.
-For example, the Inbox can file an issue and request a separate change.
+A start hook can use `env.run.inbox`, `env.run.app` and
+`env.run.checkout` to explain the tools this session has. What they say
+together is [what an agent is told](../decisions/0097-what-an-agent-is-told.md).
+For example, an agent's own chat can file an issue and request a separate
+change, and the chat of an app cannot.
 Only a work session can attach itself to an issue with `issue_open`.
 The host also checks repository grants when it starts the change.
 

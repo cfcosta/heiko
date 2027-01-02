@@ -87,6 +87,10 @@ impl AgentTool for LuauTool {
         self.spec.exposure
     }
 
+    fn whole(&self) -> bool {
+        self.spec.whole
+    }
+
     fn output_schema(&self) -> Option<&Value> {
         self.spec.output_schema.as_ref()
     }

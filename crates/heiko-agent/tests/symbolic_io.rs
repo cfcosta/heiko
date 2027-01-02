@@ -158,3 +158,45 @@ async fn small_inputs_and_outputs_stay_inline_without_artifacts() {
     };
     assert_eq!(first_user, "small prompt");
 }
+
+/// Whatever its length, an output of a tool that must arrive whole stays
+/// in the conversation up to the limit for such a tool, and any other
+/// only up to the usual one.
+#[hegel::test(test_cases = 60)]
+fn a_whole_output_stays_up_to_its_own_limit(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+    use heiko_agent::{
+        symbolic_io::{
+            DEFAULT_THRESHOLD_BYTES,
+            WHOLE_LIMIT_BYTES,
+            externalize_tool_output,
+        },
+        tool::ToolOutput,
+    };
+
+    let edge = tc.draw(gs::sampled_from(vec![
+        DEFAULT_THRESHOLD_BYTES,
+        WHOLE_LIMIT_BYTES,
+    ]));
+    let len = edge - 20 + tc.draw(gs::integers::<usize>().max_value(40));
+    let whole = tc.draw(gs::booleans());
+    let dir = tempfile::tempdir().unwrap();
+    let store = Bytes::new(dir.path(), Quotas::default()).unwrap();
+    let text = "x".repeat(len);
+    let (output, moved) = tokio::runtime::Runtime::new().unwrap().block_on(
+        externalize_tool_output(
+            &SymbolicIoConfig::new(store),
+            "guide",
+            whole,
+            ToolOutput::text(text.clone()),
+            &Default::default(),
+        ),
+    );
+    let limit = if whole {
+        WHOLE_LIMIT_BYTES
+    } else {
+        DEFAULT_THRESHOLD_BYTES
+    };
+    assert_eq!(moved.is_empty(), len <= limit, "{len} {whole}");
+    assert_eq!(output.text_content() == text, len <= limit);
+}

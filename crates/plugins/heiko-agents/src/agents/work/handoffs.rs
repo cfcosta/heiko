@@ -158,6 +158,33 @@ impl WorkStore {
             .collect())
     }
 
+    /// The work others gave `agent` that it has not answered, oldest
+    /// first. A turn that hears a result reads it: the result is often
+    /// what such an answer waited for, and the agent that only tells it in
+    /// its own chat leaves the one who asked waiting.
+    pub(super) async fn owed(&self, agent: AgentId) -> Result<Vec<Value>> {
+        let rows: Vec<(String, String, Json<Order>)> = sqlx::query_as(
+            "SELECT sender,key,body FROM handoff WHERE due IS NULL
+                ORDER BY rowid",
+        )
+        .fetch_all(&self.db)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(sender, key, Json(order))| match order.phase {
+                Phase::Filed {
+                    issue,
+                    answer: None,
+                } if order.recipient == agent => Some(json!({
+                    "request": {"sender": sender, "key": key},
+                    "issue": issue,
+                    "title": order.brief.title(),
+                })),
+                _ => None,
+            })
+            .collect())
+    }
+
     /// The caller owns a snapshot across the tracker call. A duplicate or
     /// late completion must not overwrite the original filing or an answer.
     async fn filed(

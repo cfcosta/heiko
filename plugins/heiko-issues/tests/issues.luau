@@ -720,7 +720,7 @@ t.case("the band shows the issue the run works on; the row its id", function()
 	person:started({ run = "r1", issue = id, text = "Work on it." })
 	-- What a run is told is the same with an issue as with none: its
 	-- prompt does not change between its turns.
-	t.equal(run:start({ input = "work" }).instructions, t.run({}):start({ input = "work" }).instructions)
+	t.equal(run:start({ input = "work" }).instructions, t.run({ id = run.data.run.id }):start({ input = "work" }).instructions)
 	t.equal(run:tool("issue_show", {}).issue.id, id, "the run reads its issue with no id")
 	run:tool("issue_check", { id = id, criterion = 1 })
 	local found = run:tool("issue_create", { title = "found on the way" }).issue.id
@@ -771,7 +771,14 @@ t.case("an issue's tags say which filters it passes; one Done before today shows
 end)
 
 t.case("the start prompt teaches the tools there are", function()
-	local prompt = t.run({}):start({ input = "work" }).instructions
+	local change = t.run({ checkout = { name = "site" } }):start({ input = "work" }).instructions
+	local chat = t.run({ inbox = true }):start({ input = "work" }).instructions
+	local app = t.run({ app = true }):start({ input = "work" }).instructions
+	-- Only a change in a repository works on an issue of its own.
+	t.contains(change, "no id")
+	t.equal(string.find(chat, "no id", 1, true), nil)
+	t.equal(app, chat)
+	local prompt = change .. chat
 	for _, name in ipairs({ "issue_show", "issue_propose" }) do
 		t.contains(prompt, name)
 	end
@@ -1196,4 +1203,17 @@ t.case("retrying a handoff preserves the recipient's later edits", function()
 	t.equal(retry.store.rev, rev)
 	t.equal(retry.store["issue/" .. id].title, "Scope agreed with reviewer")
 	t.equal(ids(retry:tool("issue_ready", {}).ready), { id })
+end)
+
+t.case("work that was handed over says how to answer it, and its own work does not", function()
+	local run = t.run({ id = "recipient" })
+	local request = { sender = "sender", key = "login" }
+	local given = run:receive_work({ request = request, brief = { title = "Fix login" } })
+	local own = run:tool("issue_create", { title = "Tidy up" }).issue.id
+	t.equal(run:tool("issue_show", { id = given }).issue.request, request)
+	t.equal(run:tool("issue_show", { id = own }).issue.request, nil)
+	local closed = run:tool("issue_propose", { id = given, to = "done", reason = "Fixed" })
+	t.equal(closed.request, request)
+	t.contains(closed.note, "agent_reply")
+	t.equal(run:tool("issue_propose", { id = own, to = "done", reason = "Tidy" }).note, nil)
 end)

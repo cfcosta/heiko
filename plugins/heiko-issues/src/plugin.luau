@@ -72,7 +72,11 @@ local function atomic(f)
 end
 
 -- What a run is told of the issues, as it starts.
-local PROMPT = [[Persistent owner issues use the issue_* tools: call issue_show (no id) to check this run's issue, and move it with issue_propose. Moving an issue to done completes immediately; other moves wait for the user to confirm.]]
+local MOVES = " Moving an issue to done applies at once. Any other move waits for the person to confirm it."
+local PROMPT = "# Your issue\n\nissue_show with no id shows the issue this change works on. Move it with issue_propose." .. MOVES
+-- Outside a checkout no issue is the session's own.
+local LIST_PROMPT = "# Your issues\n\nYour issues are your list of work that outlasts a turn. File one for work that takes several sessions or people, "
+	.. "and not for something you finish now. Read one with issue_show and its id, and move it with issue_propose." .. MOVES
 
 -- One line of an issue, for the model.
 local function brief(all, issue)
@@ -135,6 +139,7 @@ local function whole(all, issue, move)
 	out.close_reason = issue.close_reason
 	out.maker = issue.maker or "person"
 	out.made_in = issue.made_in
+	out.request = issue.request
 	if move ~= nil then
 		out.proposed = { to = move.to, run = move.run, line = move.line }
 	end
@@ -278,7 +283,7 @@ local tools = {
 	issue_show = {
 		kind = "look",
 		output_schema = object({ issue = ISSUE, none = { type = "string" } }),
-		description = "One local issue whole: its description, criteria, links, what blocks it, its runs, its comments and the move that waits for the person. With no id, the issue this run works on, or that it has none yet.",
+		description = "One local issue whole: its description, criteria, links, what blocks it, its runs, its comments, the move that waits for the person and, for work handed to you, the request that agent_reply takes. With no id, the issue this run works on, or that it has none yet.",
 		parameters = object({ id = ID }),
 		call = function(args, model, env, store)
 			-- This direct read needs the assignment first. Once attached,
@@ -407,7 +412,7 @@ local tools = {
 	issue_open = {
 		audience = "work",
 		kind = "change",
-		description = "For code changes in this checkout, open an issue with a title or join one by id. This assigns the current run and prevents a separate checkout. Never use in an agent Inbox. Investigation needs no issue.",
+		description = "For code changes in this checkout, open an issue with a title or join one by id. This assigns the current run and prevents a separate checkout. It does not work outside a checkout. Investigation needs no issue.",
 		parameters = object({
 			id = { type = "string", description = "An issue there is, to join instead of opening a new one." },
 			title = { type = "string", description = "A short line that names the work." },
@@ -589,7 +594,15 @@ local tools = {
 				local closed = issues.confirm(store, heiko.now(env), move.id) or issue
 				store.bump()
 				fold(model, env, closed, "moved to Done")
-				return { issue = brief(issues.all(store), closed), line = "moved " .. id .. " to Done" }
+				return {
+					issue = brief(issues.all(store), closed),
+					line = "moved " .. id .. " to Done",
+					-- Closing it here tells the one who asked nothing.
+					request = closed.request,
+					note = if closed.request ~= nil
+						then "This work was handed to you. If you have not sent the result yet, send it now with agent_reply and this request."
+						else nil,
+				}
 			end
 			store.bump()
 			fold(model, env, issue, "asked to move to " .. graph.TITLES[to])
@@ -830,9 +843,7 @@ return heiko.plugin({
 		-- The same words every turn, so the prompt's prefix stays cached:
 		-- whether the run has an issue yet changes as it works. The run
 		-- reads its issue from issue_show, with no id.
-		return heiko.start({ instructions = if env.run.inbox
-			then "Keep local work in your tracker. Use issue_show with an explicit issue id in the Inbox. Moving an issue to done completes immediately; other moves wait for confirmation."
-			else PROMPT })
+		return heiko.start({ instructions = if heiko.values.opt(env.run.checkout) then PROMPT else LIST_PROMPT })
 	end,
 	-- What another run or the person changed shows in the band by the
 	-- next turn.

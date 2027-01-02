@@ -106,6 +106,7 @@ type ToolEntry = {
 	when: string?,
 	audience: string?,
 	exposure: string,
+	whole: boolean?,
 	output_schema: any?,
 }
 
@@ -1461,6 +1462,7 @@ function heiko._describe(plugin: { [string]: any }): { [string]: any }
 			when = if tool.when then tostring(tool.when) else nil,
 			audience = tool.audience,
 			exposure = tool.exposure or "direct",
+			whole = if tool.whole == true then true else nil,
 			output_schema = tool.output_schema,
 		})
 	end
