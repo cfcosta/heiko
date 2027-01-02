@@ -2,7 +2,8 @@
 //!
 //! Create an account client and share it across runs. Each run opens its
 //! own [session](llm::LlmSession). Choose [ChatGPT](client::OpenAi),
-//! [Google](google::Google) or [OpenRouter](openrouter::OpenRouter).
+//! [Google](google::Google), [OpenRouter](openrouter::OpenRouter) or
+//! [any provider that takes a key](keyed::Keyed).
 //! Use [`call::InferenceCall`] to drive one input through retries under a
 //! shared [`retry::AttemptBudget`]. Append messages to a [`history::Transcript`]
 //! to reuse previous input conversions.
@@ -17,8 +18,9 @@ pub mod files;
 pub mod google;
 pub mod history;
 pub mod http;
+pub mod keyed;
 pub mod llm;
-pub use heiko_ai_types::model;
+pub use heiko_ai_types::{model, providers};
 pub use heiko_messages as message;
 pub mod oauth;
 pub mod openrouter;

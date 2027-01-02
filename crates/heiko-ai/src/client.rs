@@ -137,10 +137,10 @@ impl OpenAi {
             lane,
             fallback,
             fields: Arc::new(session_fields(&settings, &wire)),
+            input: InputCache::for_model(settings.model.as_str()),
             settings,
             wire,
             model,
-            input: InputCache::new(),
         })
     }
 

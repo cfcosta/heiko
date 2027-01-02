@@ -58,6 +58,10 @@ impl Response {
         }
     }
 
+    pub fn started(&self) -> Timestamp {
+        self.timestamp
+    }
+
     pub fn finished(&self) -> bool {
         self.phase == Phase::Finished
     }

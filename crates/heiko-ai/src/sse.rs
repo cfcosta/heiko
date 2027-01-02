@@ -274,11 +274,22 @@ impl SseDecoder {
 
 /// Inference records must be delimited, bounded JSON objects. Keep this
 /// separate from long-lived feeds, where a dropped event can be resumed.
-pub(crate) struct JsonEvents(SseDecoder);
+pub(crate) struct JsonEvents {
+    decoder: SseDecoder,
+    /// The server said `[DONE]`.
+    pub done: bool,
+}
 
 impl JsonEvents {
     pub(crate) fn new() -> Self {
-        Self(SseDecoder::with_limit(None, 16 * 1024 * 1024))
+        Self::with_decoder(SseDecoder::with_limit(None, 16 * 1024 * 1024))
+    }
+
+    fn with_decoder(decoder: SseDecoder) -> Self {
+        Self {
+            decoder,
+            done: false,
+        }
     }
 
     #[inline(always)]
@@ -286,11 +297,12 @@ impl JsonEvents {
         &mut self,
         bytes: &mut &[u8],
     ) -> Result<Option<Value>, &'static str> {
-        while let Some(frame) = self.0.next_frame(bytes, true)? {
+        while let Some(frame) = self.decoder.next_frame(bytes, true)? {
             let SseFrame::Event(event) = frame else {
                 return Err("SSE event exceeded the byte limit");
             };
             let data = event.data.trim();
+            self.done |= data == "[DONE]";
             if data.is_empty() || data == "[DONE]" {
                 continue;
             }
@@ -549,7 +561,8 @@ mod tests {
             b"data: 1234567".as_slice(),
             b"data: 1234\ndata: 5678\ndata: 90\n",
         ] {
-            let mut events = JsonEvents(SseDecoder::with_limit(None, 12));
+            let mut events =
+                JsonEvents::with_decoder(SseDecoder::with_limit(None, 12));
             assert!(events.next(&mut &raw[..raw.len() - 1]).unwrap().is_none());
             assert!(events.next(&mut &raw[raw.len() - 1..]).is_err());
         }

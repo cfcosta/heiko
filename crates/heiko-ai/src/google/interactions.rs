@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
+use heiko_ai_types::providers::seller;
 use serde_json::{Map, Value, json};
 
 use super::{AccountId, GoogleAuth};
@@ -189,6 +190,7 @@ impl Steps {
         };
         Payload {
             fields: request_fields(settings),
+            at: "input",
             input,
         }
     }
@@ -289,6 +291,12 @@ fn convert_message(message: &Message) -> Vec<Value> {
             for block in &assistant.content {
                 match block {
                     AssistantBlock::Thinking(t) => {
+                        // Another provider's, which Google cannot read.
+                        if seller(&assistant.model) != "google-plan"
+                            && t.thinking_signature.is_some()
+                        {
+                            continue;
+                        }
                         let mut step = Map::new();
                         step.insert("type".into(), json!("thought"));
                         if let Some(sig) = &t.thinking_signature {

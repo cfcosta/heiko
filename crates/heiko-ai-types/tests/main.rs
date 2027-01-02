@@ -2,3 +2,4 @@
 
 mod model;
 mod plan_models;
+mod providers;

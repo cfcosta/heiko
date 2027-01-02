@@ -30,8 +30,8 @@ struct Group {
 }
 
 impl Group {
-    fn new(message: &Message) -> Self {
-        let items = build_group(message);
+    fn new(message: &Message, reader: Option<&str>) -> Self {
+        let items = build_group(message, reader);
         let keep = vec![false; items.len()];
         Self {
             items,
@@ -60,6 +60,9 @@ impl Group {
 /// A [`Transcript`] proves the old prefix by ownership.
 #[derive(Debug, Default)]
 pub struct InputCache {
+    /// The model that will read the input, when what others wrote for
+    /// themselves has to be left out.
+    reader: Option<String>,
     revision: Option<Arc<Revision>>,
     exact: Vec<Message>,
     groups: Vec<Group>,
@@ -71,6 +74,14 @@ pub struct InputCache {
 impl InputCache {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Input for `model`, without what only another seller can read.
+    pub fn for_model(model: impl Into<String>) -> Self {
+        Self {
+            reader: Some(model.into()),
+            ..Self::default()
+        }
     }
 
     pub fn work(&self) -> InputWork {
@@ -143,7 +154,9 @@ impl InputCache {
         } else {
             previous
         };
-        self.groups.extend(tail.iter().map(Group::new));
+        let reader = self.reader.as_deref();
+        self.groups
+            .extend(tail.iter().map(|message| Group::new(message, reader)));
         let mut first = begin;
         for i in begin..self.groups.len() {
             let (before, new) = self.groups.split_at_mut(i);

@@ -18,7 +18,7 @@ use crate::{
     message::Message,
     refusal::Refusal,
     responses::{
-        input::{InputCache, to_input},
+        input::{InputCache, to_input_for},
         request::{Settings, Wire, fields_on},
     },
     retry::{Class, Recovery},
@@ -100,7 +100,10 @@ pub fn build_request_body(
     transcript: &[Message],
 ) -> Value {
     let mut fields = request_fields(settings);
-    fields.insert("input".into(), Value::Array(to_input(transcript)));
+    fields.insert(
+        "input".into(),
+        Value::Array(to_input_for(&settings.model, transcript)),
+    );
     Value::Object(fields)
 }
 
@@ -137,6 +140,7 @@ fn payload(
     };
     Payload {
         fields: request_fields(settings),
+        at: "input",
         input,
     }
 }
@@ -243,7 +247,7 @@ impl<D: Dialer> Llm for OpenRouter<D> {
         &self,
         settings: Settings,
     ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
-        let mut cache = InputCache::new();
+        let mut cache = InputCache::for_model(settings.model.as_str());
         self.endpoint.open(
             settings,
             "OpenRouter",

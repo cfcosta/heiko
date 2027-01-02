@@ -121,6 +121,7 @@ use std::{
 };
 
 pub use cache::{InputCache, InputWork};
+use heiko_ai_types::providers::seller;
 pub use items::InputItems;
 use serde_json::{Value, json};
 
@@ -158,8 +159,21 @@ pub fn split_tool_call_id(id: &str) -> (&str, Option<&str>) {
 /// See the module docs for the item mapping, the invariants this
 /// guarantees, and where it differs from pi.
 pub fn to_input(messages: &[Message]) -> Vec<Value> {
-    let groups: Vec<Vec<ConvertedItem>> =
-        messages.iter().map(build_group).collect();
+    convert(messages, None)
+}
+
+/// [`to_input`] for `model`: the reasoning and the item ids of an answer
+/// stay out when another seller's model wrote it. They are encrypted for
+/// that seller, and any other refuses the whole request over them.
+pub fn to_input_for(model: &str, messages: &[Message]) -> Vec<Value> {
+    convert(messages, Some(model))
+}
+
+fn convert(messages: &[Message], reader: Option<&str>) -> Vec<Value> {
+    let groups: Vec<Vec<ConvertedItem>> = messages
+        .iter()
+        .map(|message| build_group(message, reader))
+        .collect();
     let items = select(&groups);
     // The groups hold the other reference to each item: drop them so
     // the items unwrap without a copy.
@@ -257,7 +271,7 @@ pub(crate) fn completed_items(
     response_id: Option<&str>,
     blocks: &[AssistantBlock],
 ) -> Vec<Value> {
-    let mut items = build_assistant_group(response_id, blocks);
+    let mut items = build_assistant_group(response_id, blocks, true);
     trim_trailing_reasoning(&mut items);
     items
         .into_iter()
@@ -300,7 +314,7 @@ impl ConvertedItem {
     }
 }
 
-fn build_group(message: &Message) -> Vec<ConvertedItem> {
+fn build_group(message: &Message, reader: Option<&str>) -> Vec<ConvertedItem> {
     match message {
         Message::User(user) => build_user_item(user)
             .into_iter()
@@ -310,6 +324,9 @@ fn build_group(message: &Message) -> Vec<ConvertedItem> {
         Message::Assistant(assistant) => build_assistant_group(
             assistant.response_id.as_deref(),
             replayable(assistant),
+            reader.is_none_or(|reader| {
+                seller(reader) == seller(&assistant.model)
+            }),
         ),
     }
 }
@@ -372,6 +389,7 @@ fn replayable(assistant: &AssistantMessage) -> &[AssistantBlock] {
 fn build_assistant_group(
     response_id: Option<&str>,
     blocks: &[AssistantBlock],
+    own: bool,
 ) -> Vec<ConvertedItem> {
     let mut items = Vec::new();
     let mut text_block_index = 0usize;
@@ -382,16 +400,17 @@ fn build_assistant_group(
                     response_id,
                     text_block_index,
                     text,
+                    own,
                 ))));
                 text_block_index += 1;
             }
             AssistantBlock::Thinking(thinking) => {
-                if let Some(value) = build_reasoning_item(thinking) {
+                if own && let Some(value) = build_reasoning_item(thinking) {
                     items.push(ConvertedItem::Reasoning(Arc::new(value)));
                 }
             }
             AssistantBlock::ToolCall(call) => {
-                items.push(build_function_call(call));
+                items.push(build_function_call(call, own));
             }
         }
     }
@@ -402,10 +421,12 @@ fn build_text_item(
     response_id: Option<&str>,
     text_block_index: usize,
     text: &TextContent,
+    own: bool,
 ) -> Value {
     let signed = text
         .text_signature
         .as_deref()
+        .filter(|_| own)
         .and_then(parse_text_signature);
     let from_signature = signed.is_some();
     let (mut id, phase) = signed.unwrap_or_else(|| {
@@ -472,11 +493,14 @@ fn parse_text_signature(signature: &str) -> Option<(String, Option<String>)> {
 /// module docs).
 fn build_reasoning_item(thinking: &ThinkingContent) -> Option<Value> {
     let signature = thinking.thinking_signature.as_ref()?;
-    serde_json::from_str::<Value>(signature).ok()
+    serde_json::from_str::<Value>(signature)
+        .ok()
+        .filter(|item| item["type"] == "reasoning")
 }
 
-fn build_function_call(call: &ToolCall) -> ConvertedItem {
+fn build_function_call(call: &ToolCall, own: bool) -> ConvertedItem {
     let (call_id, item_id) = split_tool_call_id(&call.id);
+    let item_id = item_id.filter(|_| own);
     let arguments = serde_json::to_string(&call.arguments)
         .expect("a JSON object always serializes");
     let mut value = json!({

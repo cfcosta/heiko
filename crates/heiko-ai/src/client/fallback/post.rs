@@ -110,7 +110,11 @@ fn request(full: Body, limit: usize) -> Result<Request, BuildError> {
         .collect();
     let url = Url::parse("https://api.openai.com/v1/responses")
         .expect("public plan endpoint");
-    Ok(Payload { fields, input }
-        .request(url, limit)?
-        .header("Accept", "text/event-stream"))
+    Ok(Payload {
+        fields,
+        at: "input",
+        input,
+    }
+    .request(url, limit)?
+    .header("Accept", "text/event-stream"))
 }

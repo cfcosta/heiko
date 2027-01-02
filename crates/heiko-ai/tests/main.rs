@@ -16,6 +16,7 @@ mod files;
 mod google_auth;
 mod google_interactions;
 mod http_stream;
+mod keyed;
 mod lane;
 mod message;
 mod openrouter;

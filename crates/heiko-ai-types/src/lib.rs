@@ -4,6 +4,7 @@
 
 pub use heiko_messages as message;
 pub mod model;
+pub mod providers;
 pub mod request;
 
 pub use request::{Lineage, ReasoningEffort, Settings, Speed, ToolDefinition};

@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use futures_util::{FutureExt, future::BoxFuture};
+use serde::ser::SerializeMap as _;
 use serde_json::{Map, Value};
 use url::Url;
 
@@ -28,7 +29,7 @@ pub(crate) enum Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    fn messages(self) -> &'a [Message] {
+    pub fn messages(self) -> &'a [Message] {
         match self {
             Self::Slice(messages) => messages,
             Self::History(history) => history,
@@ -37,11 +38,25 @@ impl<'a> Source<'a> {
 }
 
 /// Serialize the selected items by reference once admission succeeds.
-#[derive(serde::Serialize)]
 pub(crate) struct Payload<I = InputItems> {
-    #[serde(flatten)]
     pub fields: Map<String, Value>,
+    /// The field the conversation goes in.
+    pub at: &'static str,
     pub input: I,
+}
+
+impl<I: serde::Serialize> serde::Serialize for Payload<I> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.fields.len() + 1))?;
+        for (name, value) in &self.fields {
+            map.serialize_entry(name, value)?;
+        }
+        map.serialize_entry(self.at, &self.input)?;
+        map.end()
+    }
 }
 
 impl<I: serde::Serialize> Payload<I> {
