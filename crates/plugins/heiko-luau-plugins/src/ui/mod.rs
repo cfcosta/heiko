@@ -143,6 +143,7 @@ impl UiPlugin for LuauPluginsUi {
                 heiko_ui_plugin::services::names::OWNER_VIEWS,
                 heiko_ui_plugin::services::names::CLIENT_SERVICES,
                 heiko_ui_plugin::services::names::INFER_PLUGINS,
+                heiko_ui_plugin::services::names::GITHUB_TRANSPORT,
             ])
     }
 

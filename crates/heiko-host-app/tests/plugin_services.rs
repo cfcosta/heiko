@@ -279,3 +279,43 @@ fn the_kernels_slots_are_ones_a_plugin_declares_it_fills() {
         assert!(filled.contains(slot), "nobody declares it fills {slot}");
     }
 }
+
+/// A plugin that provides a service without declaring it is refused, and
+/// what needs the service then fails far from the cause. The GitHub
+/// transport was refused like that.
+#[test]
+fn every_named_service_is_declared_by_who_provides_it() {
+    use std::collections::BTreeSet;
+
+    use heiko_ui_plugin::services::names;
+    let registry = heiko_host_app::plugins();
+    let declared: BTreeSet<&str> = registry
+        .plugins()
+        .flat_map(|plugin| plugin.declaration().reach.provides.iter())
+        .map(String::as_str)
+        .collect();
+    let undeclared: Vec<&str> = names::ALL
+        .iter()
+        .copied()
+        .filter(|name| !declared.contains(name))
+        .collect();
+    assert_eq!(undeclared, KERNEL);
+}
+
+/// The services that the host itself gives.
+const KERNEL: [&str; 14] = [
+    "heiko.workspace-dir",
+    "heiko.skills-dir",
+    "heiko.turn-hooks",
+    "heiko.run-commands",
+    "heiko.run-wake",
+    "heiko.conversations",
+    "heiko.outside-tools",
+    "heiko.outside-resources",
+    "heiko.agent-servers",
+    "heiko.model",
+    "heiko.identity",
+    "heiko.app",
+    "heiko.artifacts",
+    "heiko.repo-tree",
+];
