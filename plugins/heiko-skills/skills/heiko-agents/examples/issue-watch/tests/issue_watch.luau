@@ -8,8 +8,9 @@ t.case("projects open labeled issues by number", function()
 			{ number = 17, title = "Login timeout", author = "alice", url = "https://github.com/acme/widgets/issues/17" },
 		},
 	}
-	local items = agent:items("triage", snapshot)
-	t.equal(#items, 1)
-	t.equal(items[1].id, "17")
-	t.equal(items[1].title, "Login timeout")
+	t.equal(#agent:poll("triage", { repo = "acme/widgets", issues = {} }), 0)
+	local events = agent:poll("triage", snapshot)
+	t.equal(#events, 1)
+	t.equal(events[1].id, "triage:17")
+	t.equal(events[1].data.title, "Login timeout")
 end)

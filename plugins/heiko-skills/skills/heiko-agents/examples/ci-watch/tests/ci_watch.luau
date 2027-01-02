@@ -9,8 +9,9 @@ t.case("wakes only on failed or timed-out workflow runs", function()
 			{ id = 101, name = "CI", branch = "main", sha = "bbb", conclusion = "failure", url = "https://github.com/acme/widgets/actions/runs/101" },
 		},
 	}
-	local items = agent:items("ci", snapshot)
-	t.equal(#items, 1)
-	t.equal(items[1].id, "101")
-	t.equal(items[1].conclusion, "failure")
+	t.equal(#agent:poll("ci", { repo = "acme/widgets", runs = {} }), 0)
+	local events = agent:poll("ci", snapshot)
+	t.equal(#events, 1)
+	t.equal(events[1].id, "ci:101")
+	t.equal(events[1].data.conclusion, "failure")
 end)
