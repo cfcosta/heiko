@@ -76,7 +76,7 @@ local function render_notice_controls(
 	local slot = children[answer_slot(row.agent, row.notice_id)]
 	local field_row: { heiko.Piece } = {}
 	if slot then
-		table.insert(field_row, slot)
+		table.insert(field_row, if compact then slot else kit.grow(kit.stack({ slot }, "none")))
 	end
 
 	if pending then
@@ -131,7 +131,8 @@ local function render_notice(row: Notice, compact: boolean, children: heiko.Root
 		table.insert(body_items, kit.actions(controls, compact))
 		return kit.card(body_items, "small")
 	end
-	if compact then
+	-- The field of an answer needs the whole width.
+	if compact or row.kind == "free_text" then
 		for _, control in controls do
 			table.insert(body_items, control)
 		end
@@ -141,10 +142,11 @@ local function render_notice(row: Notice, compact: boolean, children: heiko.Root
 	local right = kit.stack(controls, "small")
 	return ui.style(
 		ui.row({
-			kit.stack(body_items, "none"),
+			-- A note can be long. It wraps beside its buttons.
+			kit.grow(kit.stack(body_items, "none")),
 			right,
 		}),
-		{ spacing = "normal" }
+		{ spacing = "normal", align = "start" }
 	)
 end
 
@@ -163,7 +165,7 @@ local function render(
 		table.insert(sections, render_notice(row, compact, children))
 	end
 
-	return ui.style(ui.stack(sections), { spacing = "small", max_width = 560 })
+	return ui.style(ui.stack(sections), { spacing = "small" })
 end
 
 return table.freeze({ render = render })

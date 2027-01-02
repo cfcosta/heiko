@@ -310,3 +310,28 @@ t.screen("client_agents_notices opens a named inbox from a desktop notification 
 	t.equal(has_text(app, "First private reminder"), false)
 	app:assert_layout_clean()
 end)
+
+-- A report of an agent is longer than any window is wide.
+t.screen("a note of any length wraps, with its button beside it", function(app)
+	app:open("agents")
+	for _, width in ipairs({ 900, 1440, 1920 }) do
+		app:resize(width, 900)
+		for _, words in ipairs({ 1, 20, 60, 150 }) do
+			local said = string.rep("finding ", words - 1) .. "end"
+			publish(app, { agent_entry("alpha", { notice_entry(note, 300, said, nil) }) })
+			app:assert_layout_clean()
+			local text, title, button
+			for _, el in ipairs(app:elements()) do
+				if el.x >= 244 then
+					if el.text == said then text = text or el end
+					if el.text == "Agents" then title = title or el end
+					if el.kind == "button" and el.text == "Dismiss" then button = el end
+				end
+			end
+			local case = string.format("%d words at %d", words, width)
+			t.equal(math.abs(text.x - title.x) <= 4, true, case .. ": the note starts where the title does")
+			t.equal(text.x + text.w <= button.x, true, case .. ": the note ends before its button")
+			t.equal(button.x + button.w <= width, true, case .. ": the button is in the window")
+		end
+	end
+end)
