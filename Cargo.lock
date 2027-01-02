@@ -3432,6 +3432,7 @@ dependencies = [
  "heiko-decide",
  "heiko-demo",
  "heiko-luau-plugins",
+ "heiko-net",
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",

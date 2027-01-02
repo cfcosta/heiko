@@ -109,6 +109,46 @@ type HttpResponse = {
 	kept: boolean?,
 }
 
+type GithubRateLimit = {
+	remaining: number?,
+	reset: number?,
+	poll_interval: number?,
+}
+
+type GithubRequest = {
+	method: string?,
+	path: string,
+	query: { [string]: string | number | boolean }?,
+	headers: { [string]: string }?,
+	body: any?,
+	cache: boolean?,
+	background: boolean?,
+	timeout: number?,
+}
+
+type GithubResponse = {
+	status: number,
+	headers: { [string]: string },
+	body: string,
+	json: any,
+	truncated: boolean,
+	cached: boolean,
+	rate_limit: GithubRateLimit,
+}
+
+type GithubLogRequest = {
+	repo: string,
+	job_id: number,
+	tail_lines: number?,
+	timeout: number?,
+}
+
+type GithubLogResponse = {
+	text: string,
+	total_lines: number,
+	truncated: boolean,
+}
+
 type InferRequest = {
 	task: string | { string },
 	context: any?,
@@ -464,6 +504,10 @@ export type HeikoCmd = {
 	},
 	http: {
 		request: (request: HttpRequest) -> Command,
+	},
+	github: {
+		request: (request: GithubRequest) -> Command,
+		download_log: (request: GithubLogRequest) -> Command,
 	},
 	decide: {
 		ask: (request: DecideRequest) -> Command,

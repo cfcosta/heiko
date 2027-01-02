@@ -170,6 +170,7 @@ impl HostHalf for LuauPluginsHost {
                     registry: host.clone(),
                     chats: host.chats(),
                 }),
+                github: Some(host.github().clone()),
             },
         )
         .await;

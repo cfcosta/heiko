@@ -172,6 +172,7 @@ impl Inner {
                 .config
                 .as_deref()
                 .map(|config| crate::runtime::secrets_of(config, name)),
+            github: self.bindings.github.clone(),
             ..Default::default()
         }
         .with_data(

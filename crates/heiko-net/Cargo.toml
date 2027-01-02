@@ -13,7 +13,7 @@ heiko-ai.workspace = true
 heiko-identity.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["fs"] }
+tokio = { workspace = true, features = ["fs", "sync"] }
 tokio-util.workspace = true
 
 [dev-dependencies]

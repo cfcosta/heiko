@@ -1490,11 +1490,19 @@ function heiko._describe(plugin: { [string]: any }): { [string]: any }
 			table.insert(files, folder)
 		end
 	end
+	if uses.github == true then
+		for _, host in (uses.network or {}) :: { any } do
+			if type(host) == "string" and string.lower(host) == "api.github.com" then
+				error("uses.github already reaches api.github.com: remove it from uses.network", 0)
+			end
+		end
+	end
 	return {
 		uses = {
 			tools = uses.tools or array({}),
 			decide = uses.decide == true,
 			infer = uses.infer == true,
+			github = uses.github == true,
 			network = uses.network or array({}),
 			secrets = uses.secrets or array({}),
 			model = uses.model or json.null,

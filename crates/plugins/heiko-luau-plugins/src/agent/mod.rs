@@ -157,6 +157,7 @@ pub struct Bindings {
     pub searches: Option<Arc<crate::search::SearchIndexes>>,
     pub folders: crate::files::Folders,
     pub dispatch: Option<Dispatch>,
+    pub github: Option<heiko_net::github::GithubTransport>,
 }
 
 impl LuauPlugins {

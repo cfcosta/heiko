@@ -85,6 +85,9 @@ struct Shared {
     /// Autonomous-agent runtime control bridge (`heiko.agents`, ADR 0071).
     agents:
         std::sync::OnceLock<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>,
+    /// Host-managed GitHub transport sharing the forge token, ETag cache, and
+    /// rate-limit coordinator across plugins and agent runs (ADR 0095).
+    github: heiko_net::github::GithubTransport,
     /// Background watcher and job-ticker tasks aborted when the registry drops.
     background: BackgroundTasks,
 }
@@ -387,6 +390,13 @@ impl Registry {
             }
             changed();
         }));
+        let github = heiko_net::github::GithubTransport::new(
+            setup.config.as_deref().map(|config| {
+                heiko_net::secrets::SecretStore::new(
+                    crate::runtime::secrets_of(config, crate::names::GITHUB),
+                )
+            }),
+        );
         Self(Arc::new(Shared {
             root,
             disabled_path,
@@ -403,6 +413,7 @@ impl Registry {
             allows: crate::chats::Allows::default(),
             forms: crate::forms::Forms::default(),
             agents: std::sync::OnceLock::new(),
+            github,
             background: BackgroundTasks::default(),
         }))
     }
@@ -777,6 +788,11 @@ impl Registry {
         Some(crate::runtime::secrets_of(config, plugin))
     }
 
+    /// The host-managed GitHub transport shared across plugins and agent runs.
+    pub fn github(&self) -> &heiko_net::github::GithubTransport {
+        &self.0.github
+    }
+
     /// Keeps `value` as `plugin`'s secret `name`, one its active version
     /// declares.
     pub async fn set_secret(
@@ -844,6 +860,7 @@ impl Registry {
             settings: active.settings.clone(),
             state: serde_json::json!({}),
             secrets: self.secrets_of(&declaration.name),
+            github: Some(self.0.github.clone()),
             ..Default::default()
         }
         .with_data(declaration, Some(&self.0.stores), Some(&self.0.searches))
@@ -1341,6 +1358,7 @@ impl Registry {
                 let context = crate::runtime::Context {
                     settings: settings.clone(),
                     secrets: self.secrets_of(plugin),
+                    github: Some(self.0.github.clone()),
                     ..Default::default()
                 };
                 let outcome = loaded

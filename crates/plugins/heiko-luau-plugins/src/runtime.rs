@@ -885,6 +885,7 @@ pub struct Context {
     pub settings: Value,
     pub state: Value,
     pub secrets: Option<std::path::PathBuf>,
+    pub github: Option<heiko_net::github::GithubTransport>,
 }
 
 impl Context {
@@ -1202,6 +1203,18 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
                 "{entry}: it fills `{slot}`, which needs {missing}"
             ));
         }
+    }
+    if declaration.uses.github
+        && declaration
+            .uses
+            .network
+            .iter()
+            .any(|host| host.eq_ignore_ascii_case("api.github.com"))
+    {
+        return Err(format!(
+            "{entry}: `uses.github` already reaches `api.github.com`; \
+             remove it from `uses.network`"
+        ));
     }
     if let Some(folder) = declaration
         .uses
@@ -1530,6 +1543,70 @@ impl Executor {
             "kept": kept,
         })))
     }
+
+    /// Sends one GitHub API request through the host-managed forge transport
+    /// (`uses.github`, ADR 0095).
+    async fn github_request(&self, args: &Value) -> Result<ToolReply, String> {
+        let transport = self
+            .github
+            .as_ref()
+            .ok_or("GitHub transport is unavailable on this host")?;
+        let parsed = heiko_net::github::GithubRequest::parse(args)
+            .map_err(|err| err.to_string())?;
+        match transport
+            .request(&self.declaration.name, &parsed, &CancellationToken::new())
+            .await
+        {
+            Ok(response) => Ok(ToolReply::success(response.to_json())),
+            Err(heiko_net::github::GithubError::RateLimited {
+                retry_at,
+                reason,
+            }) => Ok(ToolReply::success(json!({
+                "status": 429,
+                "headers": {},
+                "body": "",
+                "json": Value::Null,
+                "truncated": false,
+                "cached": false,
+                "rate_limited": true,
+                "retry_at": retry_at,
+                "error": {
+                    "kind": "rate_limited",
+                    "retry_at": retry_at,
+                    "message": reason,
+                },
+                "rate_limit": {
+                    "remaining": 0,
+                    "reset": retry_at,
+                    "poll_interval": Value::Null,
+                },
+            }))),
+            Err(err) => Err(err.to_string()),
+        }
+    }
+
+    /// Downloads and tails a GitHub Actions job log through the host-managed
+    /// forge transport (`uses.github`, ADR 0095).
+    async fn github_download_log(
+        &self,
+        args: &Value,
+    ) -> Result<ToolReply, String> {
+        let transport = self
+            .github
+            .as_ref()
+            .ok_or("GitHub transport is unavailable on this host")?;
+        let parsed = heiko_net::github::LogRequest::parse(args)
+            .map_err(|err| err.to_string())?;
+        let response = transport
+            .download_log(&parsed, &CancellationToken::new())
+            .await
+            .map_err(|err| err.to_string())?;
+        Ok(ToolReply::success(json!({
+            "text": response.text,
+            "total_lines": response.total_lines,
+            "truncated": response.truncated,
+        })))
+    }
 }
 
 use crate::command_op::{CommandOp, StoreOp, TimeOp};
@@ -1767,6 +1844,18 @@ impl Executor {
                 }
                 self.request(&call.args).await
             }
+            CommandOp::GithubRequest => {
+                if !self.declaration.uses.github {
+                    return Err(Self::denied(&call.name, Some(op)));
+                }
+                self.github_request(&call.args).await
+            }
+            CommandOp::GithubDownloadLog => {
+                if !self.declaration.uses.github {
+                    return Err(Self::denied(&call.name, Some(op)));
+                }
+                self.github_download_log(&call.args).await
+            }
             CommandOp::SecretHas | CommandOp::SecretForget => {
                 if self.declaration.uses.network.is_empty() {
                     return Err(Self::denied(&call.name, Some(op)));
@@ -1912,6 +2001,7 @@ pub struct Executor {
     declaration: Arc<Declaration>,
     reach: Arc<dyn Reach>,
     secrets: Option<heiko_net::secrets::SecretStore>,
+    github: Option<heiko_net::github::GithubTransport>,
     current: Data,
     app: Data,
     job: Option<JobRef>,
@@ -2019,6 +2109,7 @@ impl Executor {
                 .secrets
                 .as_ref()
                 .map(heiko_net::secrets::SecretStore::new),
+            github: context.github.clone(),
             current,
             app: context.app.clone(),
             job,
@@ -2072,6 +2163,7 @@ mod tests {
             declaration: Arc::new(declaration),
             reach: Arc::new(EmptyReach),
             secrets: None,
+            github: None,
             current: Data {
                 store: Some(own.clone()),
                 search: None,

@@ -88,6 +88,8 @@ pub(crate) enum CommandOp {
     Search(DataScope, SearchOp),
     Time(TimeOp),
     Http,
+    GithubRequest,
+    GithubDownloadLog,
     SecretHas,
     SecretForget,
     Infer,
@@ -122,6 +124,8 @@ impl CommandOp {
             "tool_call" => Some(Self::ToolCall),
             "owner_stores" => Some(Self::StoreOwners),
             "http" => Some(Self::Http),
+            "github_request" => Some(Self::GithubRequest),
+            "github_download_log" => Some(Self::GithubDownloadLog),
             "secret_has" => Some(Self::SecretHas),
             "secret_forget" => Some(Self::SecretForget),
             "time_local" => Some(Self::Time(TimeOp::Local)),
@@ -160,6 +164,8 @@ impl CommandOp {
             | Self::Decide
             | Self::ToolCall
             | Self::Http
+            | Self::GithubRequest
+            | Self::GithubDownloadLog
             | Self::SecretForget
             | Self::Infer
             | Self::FilesWrite
@@ -183,6 +189,7 @@ impl CommandOp {
             Self::StoreOwners | Self::Store(_, _) => "uses.store",
             Self::Search(_, _) => "uses.search",
             Self::Http => "uses.network",
+            Self::GithubRequest | Self::GithubDownloadLog => "uses.github",
             Self::SecretHas | Self::SecretForget => "uses.secrets",
             Self::ToolCall | Self::All | Self::Time(_) | Self::BuiltIn => {
                 "uses.tools"

@@ -303,6 +303,15 @@ cmd.http = {
 	end,
 }
 
+cmd.github = {
+	request = function(request)
+		return command("github_request", request)
+	end,
+	download_log = function(request)
+		return command("github_download_log", request)
+	end,
+}
+
 -- The decider: `ask` answers with `(answers, cost)`, the answers by question.
 cmd.decide = {
 	ask = function(request)

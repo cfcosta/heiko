@@ -4,6 +4,7 @@
 
 mod fake;
 mod real;
+mod transport;
 
 use std::path::PathBuf;
 

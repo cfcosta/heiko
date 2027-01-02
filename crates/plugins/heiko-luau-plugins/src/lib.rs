@@ -370,6 +370,7 @@ mod tests {
                 tools: tools.iter().map(|t| t.to_string()).collect(),
                 decide,
                 infer: false,
+                github: false,
                 network: Vec::new(),
                 secrets: Vec::new(),
                 model: None,

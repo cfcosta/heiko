@@ -586,6 +586,35 @@ local function install_http_fakes(fakes, secrets, allowed_secrets, spec, plugin)
 		end
 		return got
 	end
+	if plugin.uses.github then
+		fakes.github_request = function(request)
+			if spec.github == nil then
+				error("this test's run gives no `github`", 0)
+			end
+			local got = spec.github(request)
+			if type(got) ~= "table" then
+				error("`spec.github` answers a table", 0)
+			end
+			got = table.clone(got)
+			got.status = got.status or 200
+			got.headers = got.headers or {}
+			got.body = got.body or ""
+			got.truncated = got.truncated == true
+			got.cached = got.cached == true
+			got.rate_limit = got.rate_limit or {}
+			return got
+		end
+		fakes.github_download_log = function(request)
+			if spec.github_log == nil then
+				error("this test's run gives no `github_log`", 0)
+			end
+			local got = spec.github_log(request)
+			if type(got) ~= "table" then
+				error("`spec.github_log` answers a table", 0)
+			end
+			return got
+		end
+	end
 	if next(allowed_secrets) ~= nil then
 		fakes.secret_has = function(args)
 			check_secret(args.name)

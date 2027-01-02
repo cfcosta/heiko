@@ -518,6 +518,7 @@ impl Looped {
                     ..Default::default()
                 },
                 dispatch: None,
+                github: None,
             },
         );
         // The turns' commits, told before the plugins hear a turn end, as

@@ -24,6 +24,9 @@ pub struct Uses {
     pub decide: bool,
     #[serde(default)]
     pub infer: bool,
+    /// Reaches GitHub's API through the host-managed forge token (ADR 0095).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub github: bool,
     /// The hosts its HTTP requests may reach, by name: `ntfy.sh`.
     #[serde(default)]
     pub network: Vec<String>,
@@ -181,6 +184,9 @@ impl Uses {
         }
         if self.agents {
             reaches.push("reaching autonomous agents".into());
+        }
+        if self.github {
+            reaches.push("reaching GitHub's API".into());
         }
         reaches.extend(
             self.network.iter().map(|host| format!("reaching `{host}`")),
